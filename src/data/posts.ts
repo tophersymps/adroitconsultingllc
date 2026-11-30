@@ -2,6 +2,31 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "cell-based-architecture-shuffle-sharding-2026",
+    "title": "Replicas Do Not Save You From a Bad Deploy",
+    "excerpt": "Replicas cover a dead server, not a bad change that retries across every copy. Cells bound the failure; shuffle sharding shrinks the blast radius.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "November 30, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "9 min read",
+    "featured": false,
+    "tags": [
+      "DevOps",
+      "Reliability",
+      "Architecture",
+      "Kubernetes",
+      "Platform Engineering",
+      "Observability",
+      "Enterprise"
+    ],
+    "bannerImage": "/banners/cell-based-architecture-shuffle-sharding-2026.webp",
+    "ogImage": "/banners/cell-based-architecture-shuffle-sharding-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "kv-cache-aware-routing-prefix-reuse-2026",
     "title": "Your Load Balancer Is Throwing Away the KV Cache",
     "excerpt": "A prefix cache only pays when a request lands on the replica that already holds it, so inference routers now read cache state to decide where each request goes.",
