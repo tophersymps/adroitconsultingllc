@@ -35,6 +35,7 @@ export const articleAudio: ArticleAudio[] = [
   { slug: "ai-in-ux-research-2026", voice: "af_heart", storagePath: "blog/ai-in-ux-research-2026/af_heart.mp3", timingsStoragePath: "blog/ai-in-ux-research-2026/af_heart.timing.json" },
   { slug: "ai-requirements-bottleneck-2026", voice: "af_heart", storagePath: "blog/ai-requirements-bottleneck-2026/af_heart.mp3", timingsStoragePath: "blog/ai-requirements-bottleneck-2026/af_heart.timing.json" },
   { slug: "ai-strategy-2026", voice: "af_heart", storagePath: "blog/ai-strategy-2026/af_heart.mp3", timingsStoragePath: "blog/ai-strategy-2026/af_heart.timing.json" },
+  { slug: "anchor-positioning-native-popovers-2026", voice: "af_heart", storagePath: "blog/anchor-positioning-native-popovers-2026/af_heart.mp3", timingsStoragePath: "blog/anchor-positioning-native-popovers-2026/af_heart.timing.json" },
   { slug: "apex-summer-26-security-v67-migration", voice: "af_heart", storagePath: "blog/apex-summer-26-security-v67-migration/af_heart.mp3", timingsStoragePath: "blog/apex-summer-26-security-v67-migration/af_heart.timing.json" },
   { slug: "async-batch-inference-2026", voice: "af_heart", storagePath: "blog/async-batch-inference-2026/af_heart.mp3", timingsStoragePath: "blog/async-batch-inference-2026/af_heart.timing.json" },
   { slug: "backlog-refinement-story-slicing-2026", voice: "af_heart", storagePath: "blog/backlog-refinement-story-slicing-2026/af_heart.mp3", timingsStoragePath: "blog/backlog-refinement-story-slicing-2026/af_heart.timing.json" },
