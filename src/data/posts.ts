@@ -3,7 +3,7 @@ import { BlogPost } from "./types";
 export const posts: BlogPost[] = [
   {
     "slug": "cell-based-architecture-shuffle-sharding-2026",
-    "title": "Replicas Do Not Save You From a Bad Deploy",
+    "title": "One Bad Deploy, and the Cells That Bound It",
     "excerpt": "Replicas cover a dead server, not a bad change that retries across every copy. Cells bound the failure; shuffle sharding shrinks the blast radius.",
     "category": "AI & Consulting",
     "categoryColor": "ai",
@@ -74,7 +74,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "node-type-stripping-erasable-typescript-2026",
-    "title": "Your TypeScript Runs on Node. Your Enums Do Not.",
+    "title": "Node Erases Types: Four Constructs It Refuses",
     "excerpt": "Node runs .ts files by erasing type syntax instead of compiling it. That moves the type check out of the runtime and rules out enums and runtime namespaces.",
     "category": "React & Web Dev",
     "categoryColor": "react",
@@ -144,7 +144,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "pmbok-8th-edition-2026",
-    "title": "PMBOK 8 Hands You Decisions, Not a Method",
+    "title": "PMBOK 8: Six Principles, Seven Domains, One Coverage Test",
     "excerpt": "PMI's eighth edition keeps six principles, seven domains, and the restored processes, then declines to tell you how to run the project.",
     "category": "Project Management",
     "categoryColor": "pm",
@@ -169,7 +169,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "reflow-zoom-text-resize-2026",
-    "title": "You Tested Every Breakpoint. WCAG Tests 320 and 200.",
+    "title": "What Breaks at 320 Pixels and 200 Percent Text?",
     "excerpt": "Breakpoints guess the device. WCAG 2.2 measures a 320 CSS pixel viewport and 200 percent text, two numbers design systems rarely test. What breaks, and the fix.",
     "category": "UI/UX",
     "categoryColor": "ux",
@@ -194,7 +194,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "kubernetes-qos-class-requests-limits-2026",
-    "title": "Kubernetes Resizes Pods. The QoS Class Is Still Frozen.",
+    "title": "One Ratio Decides Which Pod Is Evicted First",
     "excerpt": "In-place pod resize is stable. The QoS class your requests-to-limits ratio picked at creation is not, and it decides who gets evicted when the node runs out.",
     "category": "AI & Consulting",
     "categoryColor": "ai",
@@ -219,7 +219,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "text-to-sql-semantic-layer-2026",
-    "title": "The SQL Was Valid. The Number Was Wrong.",
+    "title": "Where the Metric Definition Lives for a SQL Agent",
     "excerpt": "An analytics agent can run a valid query and return a wrong number. The schema cannot define your metrics, so the definition needs a home the agent can read.",
     "category": "AI & Consulting",
     "categoryColor": "ai",
@@ -243,7 +243,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "salesforce-flow-run-context-inheritance-2026",
-    "title": "The Flow Said User Context. The Caller Said Otherwise.",
+    "title": "Your Flow's Run Context Is a Property of the Path",
     "excerpt": "A Flow's run context is a setting on the flow, but the caller can override it. Winter '27 adds the option that makes user context an actual boundary.",
     "category": "Salesforce",
     "categoryColor": "sf",
@@ -289,7 +289,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "timeout-deadline-budget-agent-pipeline-2026",
-    "title": "One Timeout Cannot Tell Slow Work From a Hang",
+    "title": "Two Clocks for Slow Work and a Stuck Request",
     "excerpt": "Your stack will wait ten minutes on an answer the user abandoned at ten seconds. Five local timeouts cannot fix that. One inherited deadline can.",
     "category": "AI & Consulting",
     "categoryColor": "ai",
@@ -313,7 +313,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "salesforce-field-encryption-boundary-2026",
-    "title": "Your Field Was Encrypted. Your Archive Was Not.",
+    "title": "Salesforce Shield: Mapping the Field-Encryption Boundary",
     "excerpt": "Winter '27 extends Shield key management to archives and backups. That makes it the moment to map what field-level encryption changes, and what still leaves it.",
     "category": "Salesforce",
     "categoryColor": "sf",
@@ -336,7 +336,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "benefits-realization-consulting-delivery-2026",
-    "title": "On Time, On Budget, and No Benefit",
+    "title": "Output, Outcome, Benefit: Three Addresses for One Project",
     "excerpt": "A project can hit every milestone and still return nothing. Benefits realization is the discipline that makes the value claim measurable, owned, and reviewable.",
     "category": "Project Management",
     "categoryColor": "pm",
@@ -360,7 +360,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "component-state-contract-2026",
-    "title": "One Loading Flag Cannot Describe Four Kinds of Waiting",
+    "title": "Waiting Has More States Than the Loading Flag",
     "excerpt": "A loading boolean cannot tell an initial load from a refresh, a pending save, or an optimistic update. The state contract that can, and what each state owes.",
     "category": "UI/UX",
     "categoryColor": "ux",
@@ -479,7 +479,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "component-api-design-2026",
-    "title": "Your Button Has Fourteen Props. That Is the Bug.",
+    "title": "Component API Design: Variants, Composition, State Ownership",
     "excerpt": "A prop list is an API, and most teams never review it. How to design component APIs with variants, composition, and clear state ownership.",
     "category": "UI/UX",
     "categoryColor": "ux",
@@ -503,7 +503,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "portfolio-resource-contention-2026",
-    "title": "Every Project Plan Was Fine. The Portfolio Was Not.",
+    "title": "A Plan Is a Claim on Someone Else's Capacity",
     "excerpt": "A consulting project runs late because of a project its own team cannot see. Allocation is a portfolio decision, and it needs a record, a rule, and a cadence.",
     "category": "Project Management",
     "categoryColor": "pm",
@@ -671,7 +671,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "post-response-side-effects-2026",
-    "title": "Your Response Went Out. The Rest Is Best-Effort.",
+    "title": "Your after() Callback Spends the Request's Own Clock",
     "excerpt": "Next.js after() and waitUntil run side effects on the invocation's clock, with no queue and no retry. Here is how to tell which work can afford to be lost.",
     "category": "React & Web Dev",
     "categoryColor": "react",
@@ -695,7 +695,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "salesforce-record-lock-contention-2026",
-    "title": "Your Save Failed on a Record Nobody Touched",
+    "title": "Which Row Locks a Salesforce Save Actually Takes",
     "excerpt": "Salesforce takes locks on records your save never named: the parent, the roll-up master, the lookup target. Contention is a data model question with an order.",
     "category": "Salesforce",
     "categoryColor": "sf",
@@ -743,7 +743,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "salesforce-dual-write-outbox-2026",
-    "title": "Your Save Committed. Your Event Never Arrived.",
+    "title": "Publish After Commit: The Three Hops an Event Must Make",
     "excerpt": "Salesforce publishes a platform event only when the transaction commits. That is atomicity, not delivery. The dual write, and what an outbox still has to do.",
     "category": "Salesforce",
     "categoryColor": "sf",
@@ -789,7 +789,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "project-recovery-subtraction-2026",
-    "title": "A Late Project Does Not Get Faster by Adding",
+    "title": "Recovering a Late Project by Subtraction",
     "excerpt": "When a project slips, the reflex is to add people, hours, or process. Every addition pushes the date out. Recovery is a subtraction discipline.",
     "category": "Project Management",
     "categoryColor": "pm",
@@ -838,7 +838,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "stop-reason-output-budget-2026",
-    "title": "Length Is a Stop Reason, Not an Error",
+    "title": "Finish Reason: Reading the Field That Ends an Answer",
     "excerpt": "A 200 response with a valid body is not a finished answer. The API tells you when it ran out of room, and almost nobody reads that field.",
     "category": "AI & Consulting",
     "categoryColor": "ai",
@@ -861,7 +861,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "supabase-auth-proxy-session-2026",
-    "title": "Your Supabase Session Dies When proxy.ts Never Runs",
+    "title": "Where the Session Refresh Lives After the proxy Rename",
     "excerpt": "Next.js 16 renamed middleware to proxy. Miss the rename, or write the cookie to the wrong response, and every session expires on schedule.",
     "category": "React & Web Dev",
     "categoryColor": "react",
