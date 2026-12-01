@@ -67,7 +67,7 @@ The rule is clean and worth memorizing: keep data for the record and state for t
 
 ### State variables are scoped to the card and its children
 
-State is not global. A state variable lives on the card that declares it, and it is visible to that card's children. A parent FlexCard can pass state down to a child FlexCard, and the child can update state that the parent then observes. This is how nested cards coordinate, and it ties state management directly to the composition model you learned in the child-card lesson.
+State is not global. A state variable lives on the card that declares it, and it is visible to that card's children. A parent FlexCard can pass state down to a child FlexCard, either by overriding the child's data source with a data node or by passing an attribute the child reads through the `{Parent.attr}` context variable,[^5] and the child can update state that the parent then observes, by firing a custom event the parent listens for and handling it with a Set Values action.[^6] This is how nested cards coordinate, and it ties state management directly to the composition model you learned in the child-card lesson.
 
 Think of the parent card and child card as cooperating through state. The parent holds a shared value, say the currently selected record. It passes that to the child. The child acts on it and, through its actions, updates it. The parent observes the change and re-renders its own elements accordingly. Neither card holds the whole story. Each holds the piece it owns, and the state flows between them.
 
@@ -85,7 +85,7 @@ Start with the default. Every state variable needs a value before it is read, be
 
 Then the owner. Every state variable should have one clear owner: one interaction that sets it, one meaning it carries, one reason it exists. When several interactions update the same variable from different places, you lose the ability to predict its value. You cannot trace why the card looks the way it does, because the value could have been set by any of several paths. The fix is not more variables. The fix is defining what each variable means and exactly which interaction changes it.
 
-The exam trap is specific here. A card behaves unpredictably because a state variable is updated in many places. The wrong fixes are to add more state variables (which compounds the problem), to move all state into the data source (which breaks the data and state separation you just learned), or to remove conditional rendering (which does not fix the ownership at all). The right fix is to define what each state variable means and which interaction changes it, so the card becomes predictable again.[^5]
+The exam trap is specific here. A card behaves unpredictably because a state variable is updated in many places. The wrong fixes are to add more state variables (which compounds the problem), to move all state into the data source (which breaks the data and state separation you just learned), or to remove conditional rendering (which does not fix the ownership at all). The right fix is to define what each state variable means and which interaction changes it, so the card becomes predictable again.[^3]
 
 ### The build sequence in four steps
 
@@ -93,11 +93,11 @@ The exam trap is specific here. A card behaves unpredictably because a state var
 
 <Step title="In the FlexCard editor">
 
-In the FlexCard editor, define the state variables the card needs, such as a selected item, an expanded flag, or an input value, and set a sensible default for each.
+In the FlexCard editor, define the states the card needs, such as a selected item, an expanded flag, or an input value, by dragging a State element onto the canvas and giving each state a condition and a sensible default.[^4]
 
 </Step>
 
-<Step title="Bind elements to the state variables so the card's appearanc">
+<Step title="Bind elements to the state variables">
 
 Bind elements to the state variables so the card's appearance and active elements reflect the current state.
 
@@ -109,7 +109,7 @@ Wire user interactions, such as a click or an input change, to update the releva
 
 </Step>
 
-<Step title="Add conditions that read the state variables to drive the dy">
+<Step title="Add conditions that read the state and verify re-renders">
 
 Add conditions that read the state variables to drive the dynamic behavior, and verify the card re-renders correctly as the state changes.
 
@@ -125,7 +125,7 @@ The data source fetches the product list. That is data, and it stays in the sour
 
 The card declares a state variable to hold the selected product, initialized to empty. On first load, no product is selected, so no row highlights, the summary reads blank, and the confirmation action is disabled. That is the sensible default. The card renders cleanly before the user does anything, because the state variable has a defined starting value.
 
-Now wire the interaction. Each product row is selectable. When the user clicks a row, an atomic action or interaction updates the state variable to that product's identifier. One owner: the row click. The state variable has a clear meaning, the selected product, and a single interaction, the click, that changes it. Nothing else writes to it, so its value is always traceable.
+Now wire the interaction. Each product row is selectable. When the user clicks a row, a Set Values card action on the row writes that product's identifier to the value the card tracks for the selection.[^7] One owner: the row click. The state variable has a clear meaning, the selected product, and a single interaction, the click, that changes it. Nothing else writes to it, so its value is always traceable.
 
 The appearance follows the state. Every row carries a condition that compares its own identifier to the state variable. The selected row's identifier matches, so it highlights. Every other row's does not, so it stays plain. As the user clicks from row to row, the highlight moves live, because each click updates the state variable and every row re-evaluates against the new value. The card needs no server request to move the highlight. The state lives on the card and the card re-renders instantly.
 
@@ -138,13 +138,13 @@ Now test what you built, and watch the traps surface. First, remove the initiali
 ## Configuration Walkthrough
 Walk through setting up state variables on a FlexCard, in the order you would actually do it.
 
-1. **In the FlexCard editor, define the state variables the card needs and set a sensible default for each.** Open the card's setup and add the state variables that track the interaction: a selected item, an expanded flag, an input value, a toggle. For each one, decide its meaning and give it a correct initial state. The default defines what the card looks like on first load, so it must be deliberate. A selection starts empty, an expansion starts collapsed, a toggle starts off, unless the card should load differently. Never leave one uninitialized, because the card would render against an undefined value.
+1. **In the FlexCard editor, define the states the card needs and give each a sensible default.** Drag a State element from the elements panel onto the canvas for each interaction the card tracks, such as a selected item, an expanded flag, an input value, or a toggle, then give the state an internal name and a condition.[^4] Omnistudio runs the states from top to bottom and shows the first one whose condition is met, so the state with no condition is the default. For each state, decide its meaning and give it a correct starting condition. The default defines what the card looks like on first load, so it must be deliberate. A selection starts empty, an expansion starts collapsed, a toggle starts off, unless the card should load differently. Never leave one uninitialized, because the card would render against an undefined value.
 
-2. **Bind elements to the state variables so the card's appearance and active elements reflect the current state.** Take the elements that should change with the interaction and connect them to the relevant state variable. The row that should highlight reads the selection state. The section that should expand reads the expansion flag. The action that should enable reads the input value. Binding means the element re-evaluates against the state variable every time it changes, so appearance and activity follow the state automatically.
+2. **Bind elements to the state so the card's appearance and active elements reflect the current interaction.** Attach a condition to each element that should change with the interaction, and point that condition at the data field, session variable, or private variable the interaction updates.[^2] A private variable is written in the `Flex.varname` format and read the same way in the condition, which is how an element can react to a value other than raw record data.[^7] Binding means the element re-evaluates its condition every time the value changes, so appearance and activity follow the state automatically.
 
-3. **Wire user interactions, such as a click or an input change, to update the relevant state variable.** Attach the interaction to the element and configure it to write to the state variable. The row click sets the selection. The toggle sets the flag. The input change updates the typed value. Give each variable one clear owner, meaning one interaction that updates it, so its value stays traceable. This is the step where the card starts to behave: the user acts, and the state changes.
+3. **Wire user interactions, such as a click or an input change, to update the relevant state.** Attach an Action to the element and use a Set Values card action to write the new value the condition will read.[^7] The row click sets the selection. The toggle sets the flag. The input change updates the typed value. Give each value one clear owner, meaning one interaction that updates it, so it stays traceable. This is the step where the card starts to behave: the user acts, and the state changes.
 
-4. **Add conditions that read the state variables to drive the dynamic behavior, and verify the card re-renders correctly as the state changes.** Every appearance change and every active-element rule is a condition reading a state variable. Add them, then test. Click each row and confirm the highlight moves and the summary updates. Expand and collapse and confirm the layout reacts. Type into the field and confirm the hint and button react. Open the card in its initial state and confirm it renders cleanly at the defaults. The card should respond instantly to every interaction, with no server call, because all of it runs on state the card already holds.
+4. **Add conditions that read the state to drive the dynamic behavior, and verify the card re-renders correctly as the state changes.** Every appearance change and every active-element rule is a condition reading the value the interaction wrote.[^2] Add them, then test. Click each row and confirm the highlight moves and the summary updates. Expand and collapse and confirm the layout reacts. Type into the field and confirm the hint and button react. Open the card in its initial state and confirm it renders cleanly at the defaults. The card should respond instantly to every interaction, with no server call, because all of it runs on state the card already holds.
 
 ## Exam Traps
 
@@ -153,7 +153,7 @@ Walk through setting up state variables on a FlexCard, in the order you would ac
 ![The three state-variable exam traps: using the data source to hold the user's interaction, giving a variable no clear owner so several interactions write to it, and forgetting to initialize a variable to a sensible default before it is read](</diagrams/day-18-r-9b-state-variables-driving-dynamic-appearance-and-int/5-exam-traps.png>)
 
 - **Using the data source to hold interaction state.** Data reflects the record and should not be written back for a transient user action. A selection, an expansion, or a typed value is not record data and should not be persisted to the source. Keep interaction state in state variables and data in the source; the two do not mix.[^2]
-- **Leaving a state variable with no clear owner or updating it in many places.** When several interactions write to the same variable, you cannot trace why the card behaves the way it does, and the behavior becomes unpredictable. Define what each state variable means and which interaction changes it. Adding more variables compounds the problem; it does not fix it.[^5]
+- **Leaving a state variable with no clear owner or updating it in many places.** When several interactions write to the same variable, you cannot trace why the card behaves the way it does, and the behavior becomes unpredictable. Define what each state variable means and which interaction changes it. Adding more variables compounds the problem; it does not fix it.[^3]
 - **Forgetting to initialize a state variable to a sensible default.** The card renders on first load against whatever the variables hold. A variable read before it is initialized renders in an undefined state. Initialize every state variable before it is read, and choose the default deliberately, because it defines the card's first appearance.[^4]
 
 </Callout>
@@ -188,6 +188,8 @@ This lesson covered state variables: what they are, how they drive dynamic appea
 ## References
 [^1]: [OmniStudio Consultant Certification Guide, Salesforce Help](https://help.salesforce.com/s/articleView?id=005298970&language=en_US&type=1)
 [^2]: [Set Up Conditions to a Flexcard Element, Salesforce Help](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_add_conditions_to_a_flexcard_element_35370.htm&type=5)
-[^3]: [FlexCard Selectable Item Enhancements, Apex Hours](https://www.apexhours.com/omnistudio-flexcards-advanced-concepts/)
+[^3]: [OmniStudio FlexCards Advanced Concepts, Apex Hours](https://www.apexhours.com/omnistudio-flexcards-advanced-concepts/)
 [^4]: [Set Up Conditions Based on Flexcard States, Salesforce Help](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_add_conditions_to_a_flexcard_state_35695.htm&type=5)
-[^5]: [FlexCards Advanced Concepts: Debug Window and Conditional Styles, Apex Hours](https://www.apexhours.com/omnistudio-flexcards-advanced-concepts/)
+[^5]: [Embed Flexcard Inside Another Flexcard (Managed Package), Salesforce Help](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_embed_flexcard_inside_another_flexcard.htm&type=5)
+[^6]: [Pass Data From a Child Flexcard to a Parent Flexcard (Managed Package), Salesforce Help](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_pass_data_from_a_child_flexcard_to_a_parent_flexcard.htm&type=5)
+[^7]: [Set Up Card Actions to Update a Flexcard, Salesforce Help](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_flexcard_card_actions_26671.htm&type=5)
