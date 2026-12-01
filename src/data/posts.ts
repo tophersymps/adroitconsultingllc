@@ -2,6 +2,29 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "anchor-positioning-native-popovers-2026",
+    "title": "Anchor Positioning Retires the Measuring Loop",
+    "excerpt": "Naming an anchor is three declarations instead of a measuring loop. How CSS anchor positioning and the popover attribute replace a positioning library.",
+    "category": "UI/UX",
+    "categoryColor": "ux",
+    "categoryGradient": "from-violet to-violet-dark",
+    "date": "December 01, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "9 min read",
+    "featured": false,
+    "tags": [
+      "Design Systems",
+      "Interface Patterns",
+      "Accessibility",
+      "CSS",
+      "UI/UX"
+    ],
+    "bannerImage": "/banners/anchor-positioning-native-popovers-2026.webp",
+    "ogImage": "/banners/anchor-positioning-native-popovers-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "cell-based-architecture-shuffle-sharding-2026",
     "title": "Replicas Do Not Save You From a Bad Deploy",
     "excerpt": "Replicas cover a dead server, not a bad change that retries across every copy. Cells bound the failure; shuffle sharding shrinks the blast radius.",

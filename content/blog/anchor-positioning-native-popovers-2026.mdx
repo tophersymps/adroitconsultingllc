@@ -1,0 +1,130 @@
+---
+title: "Anchor Positioning Retires the Measuring Loop"
+slug: anchor-positioning-native-popovers-2026
+excerpt: "Naming an anchor is three declarations instead of a measuring loop. How CSS anchor positioning and the popover attribute replace a positioning library."
+category: "UI/UX"
+categoryColor: ux
+categoryGradient: "from-violet to-violet-dark"
+date: "December 01, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "9 min read"
+tags: [Design Systems, Interface Patterns, Accessibility, CSS, UI/UX]
+bannerImage: "/banners/anchor-positioning-native-popovers-2026.webp"
+ogImage: "/banners/anchor-positioning-native-popovers-2026-og.jpg"
+---
+
+<TLDR>
+- A tooltip or menu that sits beside its trigger used to need script that measured the trigger and rewrote its coordinates on every scroll and resize.
+- CSS anchor positioning moved that loop into the engine. Chrome, Edge, Safari 26 and Firefox 147 now run it.
+- The engine also handles overflow fallbacks and conditional hiding. The dismiss and focus behavior WCAG 1.4.13 expects is still yours.
+</TLDR>
+
+## The measuring loop your dropdown still ships
+
+Every layered component runs the same errand. A tooltip, a menu, a date picker, a dropdown: content that has to appear beside the control that summoned it, and stay there while the page moves underneath.
+
+Floating UI is the reference implementation of the answer, and its `computePosition()` documentation shows what the errand costs. You hand it a reference element and a floating element. It measures both and resolves with x and y coordinates that you then write onto the floating element.
+
+Three constraints follow from that design, and each one is a small tax. The floating element has to be rendered and measurable before the call, so a hidden element must lose its `display: none` first. The call positions the element once, so keeping it tethered through scroll and resize means wrapping it in `autoUpdate()`. Overflow is a separate stack of middleware: `flip`, `shift`, `size`.[^1]
+
+None of that is careless work. These libraries have refined the loop for a decade, and it holds up in production. The problem is duplication. The same measuring pass runs in every component library, in every design system that vendored one, and in the polyfill that covers browsers without a native answer. Your product ships a layout algorithm because the platform would not.
+
+The constraints are also paid per surface. A page with a toolbar of menus, a table of row actions and a row of hover cards runs the same measuring pass for each one, and each pass reads layout. An ancestor with a CSS transform quietly changes the containing block those coordinates assume, which is the bug that sends teams hunting for a workaround.
+
+That is the layer that changed, and it is why a design system no longer needs to own position math at all.
+
+![Left: a script measures the trigger and rewrites coordinates on scroll and resize. Right: a named anchor the browser keeps the surface attached to.](</diagrams/anchor-positioning-native-popovers-2026/1-measuring-loop-vs-anchor.png>)
+
+## Build the tether from three declarations
+
+The replacement is smaller than the thing it replaces. On the trigger, name the anchor. On the surface, associate with it. Then place it.
+
+The spec's own example is a tooltip centered above a control: `anchor-name: --tooltip` on the anchor, then `position: fixed` and `position-anchor: --tooltip` on the tooltip.[^2] `fixed` matters more than it looks. The tooltip can sit anywhere in the DOM, and containing blocks stop mattering.
+
+Placement is the third declaration. `position-area` maps an implicit 3x3 grid onto the anchor, with the anchor in the centre cell. `position-area: top` puts the surface above and centered. `top right` picks a corner cell. `span-left` widens one tile, and a single keyword implies its partner: `top` means `top span-all`.[^3]
+
+The grid also replaces the placement vocabulary the libraries invented. Floating UI exposes twelve placement strings; these are the same choices written as cells of one grid.
+
+Two functions cover anything the grid cannot express. `anchor()` reads an edge of the anchor into an inset property, and `anchor-size()` reads its width or height. When you only need to centre a surface, `anchor-center` does it in one value.
+
+```html
+<button popovertarget="menu">Menu</button>
+
+<div id="menu" popover>
+  <a href="/reports">Reports</a>
+  <a href="/settings">Settings</a>
+</div>
+```
+
+```css
+#menu {
+  position: fixed;
+  position-anchor: --trigger;
+  position-area: top;
+  position-try-fallbacks: flip-block, bottom right;
+}
+```
+
+With the `popover` attribute you often name nothing at all. A button with `popovertarget` and a `div` with `popover` get an implicit anchor relationship, which is why Chrome DevTools can now let you right-click a popover adorner and jump straight to its anchor. The November 2026 DevTools release also added a visual editor for `position-area` and an overlay for the inset-modified containing block.[^12]
+
+One rename to know while you are reading older examples. Chromium shipped this grid as `inset-area` before the name settled on `position-area`, and both still parse.[^3]
+
+![The position-area grid: nine cells around the anchor, with top above centre, top right in a corner, and span-left widening a tile.](</diagrams/anchor-positioning-native-popovers-2026/2-position-area-grid.png>)
+
+## When the surface does not fit
+
+A trigger near the viewport edge is the case the measuring loop existed to solve, so the native answer has to be at least as good. It is, and it is declarative.
+
+`position-try-fallbacks` takes an ordered list. When the surface would overflow its containing block or the viewport, the browser tries each entry until one fits. Entries can be `position-area` keywords (`top, right, bottom`), the transform tactics `flip-block`, `flip-inline` and `flip-start`, or a named option you define in an `@position-try` rule.[^4] `position-try-order` decides whether a fallback with more available width or height is preferred before the first paint.
+
+`position-visibility` is the give-up switch. `anchor-valid` hides the surface when its anchor reference no longer resolves, `anchor-visible` hides it when the anchor has scrolled fully out of view, and `no-overflow` hides it rather than let it render clipped.[^5]
+
+Treat the fallback order as a design decision rather than a default. Which edge the surface prefers when space runs out is a product choice, and hiding is a legitimate answer for a surface whose meaning depends on the anchor it points at. Two or three entries is usually enough: flip along the block axis first, then a corner cell. The browser re-evaluates the list on scroll and resize, which is the work `autoUpdate()` was doing by hand.
+
+The implementations arrived in waves, and the waves are the part a support table hides. Safari shipped anchor positioning in 26.0, in September 2025.[^6] Safari 26.1 then fixed fallbacks so they respond to scrolling;[^13] and 26.2 added `position-visibility`, the `flip-x` and `flip-y` options, and `position-try` on pseudo-elements.[^7] Firefox enabled the module by default in 147, on 13 January 2026.[^8] So the core feature is present everywhere, and the overflow layer is the newest part of it.
+
+That is an argument for testing a capability rather than a version. Meta's Astryx design system publishes tiers instead of one floor: Tier 1 names Chrome and Edge 125+, Safari 26+ and Firefox 147+, where everything works; Tier 2 is Baseline minus two years, where a surface still opens and dismisses but lands unpositioned because anchor positioning is absent. Astryx tells its consumers to feature-detect rather than hard-code version numbers.[^9] The same instinct is what makes a [component that knows its own width](/field-notes/container-queries-design-system-2026) durable.
+
+![An overflow ladder: try the declared position, then each fallback in order, then hide the surface with position-visibility rather than clip it.](</diagrams/anchor-positioning-native-popovers-2026/3-overflow-ladder.png>)
+
+## Ship the dismiss contract with the surface
+
+A layered surface is not finished when it is positioned. WCAG 1.4.13 Content on Hover or Focus, at Level AA, covers this whole family: custom tooltips, sub-menus and other non-modal popups that appear on hover or focus. It names three conditions a hover or focus surface must satisfy.[^10]
+
+Dismissible means a mechanism removes the content without moving the pointer or the keyboard focus, and Escape is the usual one. Hoverable means a pointer can travel onto the content without it disappearing. Persistent means it stays visible until the trigger goes away, the user dismisses it, or the information is no longer valid.
+
+This is where the `popover` attribute earns its place, because it satisfies part of the contract for free. An `auto` popover renders in the top layer, so it is never clipped, and the browser supplies light dismiss on an outside click plus `Esc` handling without a listener.[^11] A `manual` popover keeps full control with none of that behavior, and `hint` sits between the two for surfaces that should not close another popover.
+
+Hover is the remaining gap. A popover opens on a click, so a design system that shows a tooltip on hover still owns hoverable and persistent itself. A tooltip that vanishes when the pointer moves toward it fails 1.4.13 no matter how well it is anchored.
+
+The wider rule belongs in the component contract. If a piece of information matters, hover is the wrong container for it, and 1.4.13 only governs the narrower case where temporary content is the right choice at all.
+
+![The popover states: auto supplies the top layer with light dismiss, hint opens without closing another, manual hands control back to you.](</diagrams/anchor-positioning-native-popovers-2026/4-popover-states.png>)
+
+<KeyTakeaways>
+- The measuring loop is now the engine's job: `anchor-name`, `position-anchor` and `position-area` replace a script that measured, wrote coordinates and re-measured.
+- Overflow handling is declarative too, through `position-try-fallbacks` and `position-visibility`, but that layer is the newest part of the implementations.
+- Positioning is half the component. The dismiss and focus conditions in WCAG 1.4.13 are authored behavior, and hover surfaces are where it breaks.
+- Publish a support tier with a feature test, not a version list, so the component ages with the platform instead of against it.
+</KeyTakeaways>
+
+Three moves for this week:
+
+1. Take one layered component and replace its measuring code with `anchor-name`, `position-anchor` and a `position-area`, then delete the positioning library import if nothing else uses it.
+2. Give every hover or focus surface a dismiss path that does not require moving the pointer, and verify that a pointer can travel onto the content and stay there.
+3. Write the browser decision into the component docs as a tier plus an `@supports` test, the way Astryx does, in place of a version list that ages badly.
+
+[^1]: Floating UI, "computePosition": the element pair, `autoUpdate`, and the flip, shift and size middleware. [floating-ui.com](https://floating-ui.com/docs/computePosition)
+[^2]: W3C CSS Working Group, "CSS Anchor Positioning Module Level 1," Working Draft, 27 March 2026. [w3.org](https://www.w3.org/TR/css-anchor-position-1/)
+[^3]: MDN, "position-area": the 3x3 grid centered on the anchor, and the former `inset-area` name. [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/position-area)
+[^4]: MDN, "position-try-fallbacks": the ordered try list, the flip tactics and named `@position-try` options. [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/position-try-fallbacks)
+[^5]: MDN, "position-visibility": anchor-valid, anchor-visible and no-overflow. [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/position-visibility)
+[^6]: Apple, "Safari 26.0 Release Notes": added support for CSS anchor positioning. [developer.apple.com](https://developer.apple.com/documentation/safari-release-notes/safari-26-release-notes)
+[^7]: WebKit, "WebKit Features for Safari 26.2": position-visibility, flip-x and flip-y fallbacks, position-try on pseudo-elements. [webkit.org](https://webkit.org/blog/17640/webkit-features-for-safari-26-2/)
+[^8]: Mozilla, "Firefox 147 release notes for developers": anchor positioning enabled by default, 13 January 2026. [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/147)
+[^9]: Meta, "Astryx browser support": the three tiers, the Chrome 125, Safari 26 and Firefox 147 floor, and the feature-detect guidance.  [astryx.atmeta.com](https://astryx.atmeta.com/docs/browser-support)
+[^10]: W3C WAI, "Understanding SC 1.4.13 Content on Hover or Focus": the dismissible, hoverable and persistent conditions. [w3.org](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html)
+[^11]: MDN, "Using the Popover API": the auto state, light dismiss, Escape, and top-layer rendering. [developer.mozilla.org](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using)
+[^12]: Chrome for Developers, "New in DevTools, November 2026": the visual position-area editor and implicit anchor selection. [developer.chrome.com](https://developer.chrome.com/blog/new-in-devtools-november-2026)
+[^13]: WebKit, "WebKit Features for Safari 26.1": Fixed anchor positioning fallbacks to respond to scrolling. (158451016). [webkit.org](https://webkit.org/blog/17541/webkit-features-for-safari-26-1/)
