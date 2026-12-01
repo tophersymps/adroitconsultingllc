@@ -3,167 +3,181 @@ title: "R-6b: FlexCard Setup Properties and How They Govern Behavior"
 slug: day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha
 series: sf-omni-consultant
 lesson: 12
-excerpt: "Explain how FlexCard setup properties govern card behavior: context record binding, load and refresh timing, display state, and the interaction surface. Day 12 of the Salesforce OmniStudio Consultant exam prep."
+excerpt: "Explain how a FlexCard's setup properties govern behavior: context variables into the data source, refresh and record change, Repeat Records, and actions and access. Day 12 of the Salesforce OmniStudio Consultant exam prep."
 date: "September 25, 2026"
 author: "Adroit Consulting"
 readTime: "12 min read"
-tags: [OmniStudio, FlexCards, Setup Properties, Context Record, Load Behavior]
+tags: [OmniStudio, FlexCards, Setup Properties, Context Variables, Record Change]
 ---
 
-A FlexCard's data source gives it the data, and its elements give it a face, but the setup properties decide when the card lives. They sit above both: a layer of card-level configuration that controls how the card loads, refreshes, and behaves before any element renders. Every card the consultant names in that FlexCards domain, which is 18 percent of the OmniStudio Consultant exam, carries these properties, and the exam asks you to explain what they do more often than you might expect. Data source selection (Lesson 11) answers the question of where the data comes from. Setup properties answer the question of when the data is fetched, what record it is fetched for, and how the card presents itself while it waits. This lesson covers that second contract, because a card can have a flawless data source and still fail entirely if its setup properties fight the requirement.
+A FlexCard's data source gives it data and its elements give it a face, but the Setup panel decides how the card behaves as a whole: which record it is about, when its source runs again, whether it renders one card per record, and who can see it and act on it. Every card a consultant builds in the FlexCards domain, which is 18 percent of the OmniStudio Consultant exam, carries these settings, and the exam asks you to explain what they do more often than you might expect. Data source selection (Lesson 11) answers where the data comes from. The setup properties answer the questions around it: what record the source runs against, when it runs again, how a set of records renders, and what the user is allowed to do. This lesson covers that second contract, because a card can have a flawless data source and still misbehave if its setup settings fight the requirement.
 
 <TLDR>
 
-- Setup properties are the card's contract with its environment: context, load and refresh, display, and interaction
-- The context record anchors the card: it decides which record the card binds to and what data the source returns
-- Read the setup before the query or layout: stale, wrong, or slow pages each map to a property
+- The Setup panel holds the card-level settings; the Properties panel holds the per-element ones
+- Context reaches the data source through context variables such as `{recordId}`, mapped to a Key and Value in the source Input Map
+- The source re-checks on a Refresh Interval(ms), and a Record Change event listener re-runs the card and can copy changed field values onto it
+- Repeat Records plus a render key renders one card per record; states and flyouts deliver detail on demand
+- Custom permissions decide who sees the card; actions are wired element by element
 
 </TLDR>
 
 
 ## Deep Dive
 
-### Setup properties are the card's contract with its environment
+### The Setup panel is where card-level behavior is configured
 
-Think of a FlexCard as three layers stacked together. The data source produces a JSON payload. The elements render that payload as fields, images, repeats, and action buttons. And the setup properties determine how those first two layers interact with the page around them. The setup sits above both. It does not hold data and it does not draw anything, but it controls the lifecycle of the whole card: when a fetch fires, how the card reacts when the user navigates to a different record, whether the card shows collapsed or expanded, and what the user is allowed to do with it.[^1]
+A FlexCard has two configuration surfaces, and the exam expects you to know which one owns what. The Setup panel holds the card-level settings: the data source and its maps, event listeners, session variables, public attributes, Repeat Records, styling, and the custom permissions that restrict who sees the card. The Properties panel holds the per-element settings you reach by selecting an element on the canvas, such as a field's label, a menu's options, or an element's style.[^1][^2]
 
-This is why a setup misconfiguration is so easy to chase in production. When a card misbehaves, the instinct is to blame the query or the layout. Usually it is neither. A card that shows stale data is not running a wrong query; it is failing to re-fetch at the right time. A card that loads slowly on a list page is not querying too much data by accident; its setup is telling it to fetch a heavy payload before the user has even looked at it. Because the setup properties define the contract between the card and its environment, they are the first thing to audit when a card goes wrong. Read the setup before you touch the query or the layout, every time.
+A card has a data source and a layout, but neither of those is where card-level behavior lives. The query belongs to the data source, the look belongs to the elements, and the behavior between them belongs to the Setup panel. That split is why a setup misconfiguration is so easy to misdiagnose. When a card misbehaves, the instinct is to open the query or restyle an element. Usually the fix is a switch in the Setup panel that was never set.
 
-![The three-layer contract of a FlexCard: setup properties sit above the data source and the elements and govern the card's lifecycle, so a stale card is a setup problem, not a query problem](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/1-three-layer-contract.png>)
+Read the setup before you touch the query or the layout, every time. A card that shows stale values after a record edit is not running a wrong query, it is missing the setting that reacts to the change. A card that renders one row for a list of records is not short of data, it is missing the setting that repeats the card per record. The query is correct in both cases, and the setup is what decides behavior.
 
-### The context record is the anchor of the card
+![The two FlexCard designer surfaces: the Setup panel holds the card-level settings such as the data source, event listeners, session variables, Repeat Records, styling and custom permissions, while the Properties panel holds the per-element settings you reach by selecting an element on the canvas](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/1-setup-vs-properties-panel.png>)
 
-The single most important setup decision is the context. A FlexCard is typically bound to a record: an account, a case, a contact, an order. That record is the anchor. The card does not fetch a self-contained dataset in a vacuum; it fetches the data that belongs to the record it is placed on. The setup properties define which record type the card binds to and which fields identify that record, and the data source runs against that context.[^2]
+### How context reaches the data source
 
-This has a practical consequence that decides success or failure. A card with the wrong context will fetch the wrong data no matter how well the source is written. Suppose a card is meant to show a case's escalation history, but its context is set to the account record. The card runs on the case page, and it asks its source for the data that belongs to the current account, not the current case. The source does exactly what it is told, and it returns the wrong rows. The query is correct; the setup is wrong. The reverse is just as common: bind a card to the case context when it needs account-level data, and you get a card that comes back empty on every page where the context record has no matching records.
+There is no card-level property that binds the card to a record type and a set of identifying fields. Context is delivered by context variables, and those variables are passed into the data source. The most important one is `{recordId}`, which returns the context Id of the Salesforce record on the page. Around it sit `{objectApiName}`, which passes the object's API name, `{Params.fieldName}`, which reads a value from the page URL, and `{Parent.attributeName}`, which reads an attribute off a parent card. All of these variables are case-sensitive.[^3]
 
-So the context selection determines what data is even available. Before wiring a single merge field, confirm which record the card is bound to and which fields drive it. Every element that pulls from the source draws from that context. Get the context right and the card is coherent with its page. Get it wrong and every downstream step is built on a broken foundation. The setup properties own the context, and the consultant owns the responsibility of setting it correctly.
+The variable does its work inside the data source. On a Data Mapper, for example, you open the Input Map and enter the Key the mapper expects, such as `AccountId`, paired with the Value `{recordId}`. The mapper then runs its query against whichever record the page handed it.[^3] The Key name is the whole ballgame: the variable flows into the source only when the Key matches the parameter the source declares, and a mismatch leaves the source waiting for a value that never arrives.
 
-### Load and refresh behavior govern when the source runs
+That is how a card fetches the wrong data with a perfectly correct query. A card meant to show a case's escalation history, dropped onto a page whose context is an account, still sends the page's `{recordId}` to the source. The source does exactly what it is told and returns account data. The query is right, the variable is right, and the card is bound to the wrong record because the card sits on the wrong page or the Key does not match. Confirm which context variable feeds the source, and confirm that the Key name matches, before wiring a single merge field. Every element that reads from the source reads through that one path.[^3]
 
-Beyond the context, the setup properties decide when the card fetches and whether it re-fetches. Three dimensions matter: when the first fetch fires, whether the card fetches on a schedule, and whether it re-fetches when the context record changes.
+![How context reaches a FlexCard data source: the page context supplies a context variable such as recordId or objectApiName, and the variable is passed into the data source Input Map as a Key and Value pair, where the Key must match the parameter the source declares](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/2-context-to-input-map.png>)
 
-The first fetch can happen on record load, on demand, or on a timer.[^3] A card that fetches on record load grabs its data the moment the page renders. That is the right choice for a card the user must see immediately with current data, like an account summary or a case header. A card that fetches on demand waits until the user triggers it, which suits a card buried behind an expand, tab, or action. A timer-based fetch refreshes on an interval, which fits a dashboard value that must stay roughly current without a page reload.
+### Refresh and record change: when the source runs again
 
-The refresh behavior on context change is the dimension the exam traps on most. A FlexCard placed on a record page lives in an environment where the context changes whenever the user navigates to a different record. The setup property decides whether the card re-fetches for the new record or keeps showing the old values. A card that must stay current with record edits, and with record navigation, should re-fetch on context change. A card that shows static reference data does not need to, and forcing it to re-fetch on every context change creates needless repeated queries for data that never moves.
+Two documented mechanisms decide when a card's data is renewed, and neither of them is a load-time mode. The first lives on the data source. Refresh Interval(ms) sets the frequency for checking the data, and at each refresh, if the source's records changed, the card and its child components reload. Delay(ms) is its companion: it prevents the call from bundling with other server requests and sets the call's priority.[^4] Together they describe a card that re-checks its data on a schedule rather than a card that fetches on record load.
 
-Misconfiguring this pair produces two familiar failure modes. A card that never re-fetches on context change goes stale: the user edits the record, the card keeps showing the pre-edit values, and nobody can explain why. A card that re-fetches on every context change for data that never changes floods the server with queries that all return the same result. The fix for the first is to enable re-fetch on context change for live record data. The fix for the second is to recognize that static data should load once, full stop. Matching the refresh behavior to whether the data actually moves is the whole game.
+The second mechanism lives in the Setup panel as an event listener. A Record Change listener fires when a record on the card changes: you enter the record's ID as `{recordId}` or as an ID value, select the record type, and then select which field values to copy onto the card when the record changes. In Advanced Mode you can also name fields across related objects.[^2] This is the setting that keeps a card in step with its record, because it does not only re-run the source, it copies the changed values straight onto the card.
 
-![Load and refresh behavior: the first fetch fires on record load, on demand, or on a timer, and whether the card re-fetches on context change depends on whether the underlying data moves](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/2-load-refresh-decision.png>)
+One caveat matters for the exam. A record change made through an Experience Cloud page takes effect only when the record is edited within the same browser tab, not through a backend process.[^2] If the requirement says the card must reflect a change some other system made, a listener alone will not deliver it, and the refresh interval is the mechanism that re-checks on its own.
 
-### Display properties shape the user experience
+The failures fall straight out of these two settings. A card that keeps showing the old phone number after the agent edits it has no Record Change listener copying the field. A card that hammers the server has a Refresh Interval set so short that every tick finds something to reload. Match the mechanism to the requirement: a listener for changes the user makes in the tab, an interval for data that must re-check on its own.
 
-The setup properties also govern how the card presents itself. Two decisions matter most: whether the card is collapsed or expanded by default, and whether it shows a header.
+![When a FlexCard source runs again: Refresh Interval sets how often the source is checked and reloads the card when its records change, Delay controls how the call is bundled and its priority, and a Record Change event listener copies selected field values onto the card when the record is edited in the same browser tab](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/3-refresh-and-record-change.png>)
 
-Collapsed versus expanded changes the user's first impression and interacts with performance. A collapsed card shows a compact summary and hides the detail until the user expands it. An expanded card shows everything at once. This is not purely cosmetic. The display state and the data source interact, because a collapsed card may not need to fetch its heavy detail data until the user expands it. A card that renders on a list page, where dozens of rows each carry a card, should default to collapsed and defer its heavy fetch. Making every one of those cards expand eagerly on load would double the cost of the page for data most users never open.
+### Repeat Records, states and flyouts: many records and detail on demand
 
-![Collapsed versus expanded: the display state and the load depth must agree, so a card collapsed by default defers its heavy fetch until the user expands it](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/3-collapsed-expanded-load.png>)
+When a data source returns several records, the Setup panel decides whether the card renders once per record or once for the whole set. Selecting Repeat Records generates a card container for each record instead of a single card that shows all of them, and the render key you enter identifies each repeated card record in the DOM, so an update regenerates only the card record that changed.[^2] That render key is the performance lever: without it, one change can regenerate every repeated card on the page.
 
-The header controls what context the user has at a glance. A card with a header shows the record name or an identifying title, which is important when the card is part of a larger page and the user needs to know which record a summary belongs to. The header choice interacts with the context record, because a good header often displays a field from the context record itself. A card without a header uses that space for other content or keeps the surface minimal, which suits a card meant to blend into a page rather than stand out.
+Repeat Records is not a default. Deselect it for a data table, and for charts or lists that pull from multiple records, because repeating there produces several cards showing the same information. Deselect it too for container elements such as a child FlexCard or a custom Lightning web component that runs its own data source.[^2] The rule behind that list is simple: repeat when the card represents one record per row, and skip it when the card represents a set or a container.
 
-Display properties also cover how the card behaves in a list versus a single-record view. A card in a list context renders as one row among many and should stay lean. A card on a detail page renders as the focus of the screen and can afford to show more. The setup properties let you adapt to both, and getting the display state right is what keeps the card usable across the different places it can live.
+OmniStudio also gives a card states, and if a card has multiple states the platform applies the state's condition. When Repeat Records is on and the available records do not meet a state's condition, OmniStudio hides those records rather than rendering an empty card.[^2] That is one documented form of detail on demand: a state decides what a card shows. The other is the flyout. A flyout is an action that opens a child FlexCard, an OmniScript, or a custom Lightning web component when the user clicks, which is how a card shows a summary and hands the deeper detail to a surface that opens on request.[^5][^6]
 
-### The interaction surface governs what the user can do
+So the instinct that a card should be collapsed by default has a documented home, and it is not a display property on the card. Detail on demand is delivered by states and flyouts, and list performance is delivered by Repeat Records with a render key. There is no toggle that defers a heavy payload behind an expand arrow, because that property does not exist in the Setup panel.
 
-Setup properties also define the interaction layer: whether the card is read-only or supports actions, and how those actions are exposed. This ties the setup directly to the action layer, because a card that must launch an OmniScript, open a modal, or fire an event needs the interaction behavior enabled and the action wired to the right element.
+![Rendering many records and detail on demand: Repeat Records with a render key generates one card per record and regenerates only the changed record, states apply a condition that hides records that do not meet it, and flyouts open a child card or OmniScript when the user asks for detail](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/4-repeat-records-and-detail.png>)
 
-A read-only card displays data and stops there. A card with actions adds buttons that open OmniScripts, navigate to records, show flyouts, or fire events that other components listen for.[^4] Enabling that surface is a setup decision, and it must be consistent with the card's job. A summary card on a service console often needs an action that launches an OmniScript to start a guided process from the context record. A read-only reference card has no business carrying a workflow action it will never use.
+### Actions and access: what the user can do and who can see the card
 
-The interaction properties matter to the exam because they connect the setup to the rest of OmniStudio. The card's action layer is where a FlexCard stops being a passive display and starts being an entry point into a process. That entry point only works if the setup enables it and the action is wired to the right element. When the exam describes a card that must open an OmniScript from a button, it is testing whether you know the setup properties are the contract that makes that possible.
+There is no card-level read-only switch. Actions are configured element by element: you add an action to a supported element such as an image, a block, an icon, or a toggle, or you drag an Action element onto a state and then configure the action settings. The action type decides what happens, and the options cover navigating to a URL or a record page, launching an OmniScript, opening a flyout, calling a data source, and firing a custom or pub/sub event.[^5] A card that must start a guided process carries an action that launches an OmniScript; a card that only displays data carries no action at all. The card's interactivity is the sum of its elements' actions, not a card-level mode.
 
-### Why the contract matters for the exam
+Order matters once a card carries more than one action. OmniStudio runs a sequence from top to bottom, waiting for each action to complete before the next begins, and a failed action stops the actions after it. An action can use the previous action's response, which is how an update flows into a later navigation or an OmniScript launch.[^5]
 
-These four groups, context, load and refresh, display, and interaction, are the card's contract with its environment. The exam rewards the candidate who reads a behavior requirement and maps it to the correct setup property. Stale data maps to the refresh behavior. A slow list page maps to the display state and the deferred fetch. Wrong data maps to the context record. Missing actions map to the interaction surface. Each of those is a distinct property, and the trap in every question is picking the wrong one: blaming the query for a refresh problem, blaming the layout for a context problem, blaming the action wiring for a load problem.
+Access is the one piece that is genuinely card-level. The Setup panel takes a comma-separated list of custom permissions, and the card is visible only to users who hold them; left blank, every user sees it.[^2] That setting controls visibility only. It does not restrict data access, which stays with field-level security, so a card restricted to a permission still shows whatever fields the viewer is permitted to read.[^2]
 
-![Map the symptom to the setup property: stale data points to refresh behavior, a slow list page to display state and deferred fetch, wrong data to the context record, and missing actions to the interaction surface](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/4-symptom-property-map.png>)
+![Actions and access on a FlexCard: actions are added to individual elements or as an Action element and run top to bottom, while access is the one card-level setting, a comma-separated list of custom permissions that controls who sees the card without restricting data access](</diagrams/day-12-r-6b-flexcard-setup-properties-and-how-they-govern-beha/5-actions-and-access.png>)
 
-Hold that map in your head and the exam collapses into pattern recognition. When a card misbehaves, read the setup properties before the query or the layout. Load, refresh, context, and display are the contract. The source does what the setup tells it, and the elements render what the source returns. Fix the setup and the card falls in line.
+### Why the setup map matters for the exam
 
-### The build sequence in four steps
+Hold the setup map and the exam collapses into pattern recognition. Stale values after an edit point to the Record Change listener that copies changed fields onto the card. Data that must re-check on its own points to the data source's Refresh Interval(ms). A list where each row should carry its own card points to Repeat Records with a render key. Detail the user asks for points to a state or a flyout. Wrong data points to the context variable and its Input Map Key. A card the wrong people can see points to the custom permissions list. Strip away the invented vocabulary and every question maps to a setting that exists.
+
+The trap in every question is naming the wrong surface: blaming the query for a refresh problem, blaming the layout for a context problem, blaming the card for an action that lives on an element. Read the setup before the query or the layout, and read the element before the card.
+
+
+## Worked Example: the stale account summary
+Work through the most common real-world symptom. A service agent opens an account, edits the account phone number, saves, and the account summary FlexCard on the page keeps showing the old phone number for the rest of the session.
+
+Read it against the setup. The card sits on the account record, so `{recordId}` is the account Id and the data source returns the account fields, including the phone number. The elements render them. So where does the staleness live? It is not the query, which returns correct data at the moment it runs. It is not the layout, which renders exactly what it is given. The card ran its source once and has nothing telling it to react when the record changes. The agent edited the record, the card did not, and now they disagree.[^2]
+
+The fix is a setup setting: add a Record Change event listener, enter `{recordId}` and the account record type, and select the phone field to copy onto the card. The card now updates as the record is edited, without a page reload and without touching the query. If the data must also stay fresh when a backend process changes it, add a Refresh Interval on the source, because the listener's tab caveat means it will not see a server-side edit. The diagnosis still starts in the setup, not in the source or the elements.
+
+## Worked Example: the list page that re-renders everything
+Now a performance symptom. A customer puts a FlexCard on a list page where each row shows a record. Every time any record changes, the whole card repaints, and the page drags.
+
+Read it against the setup. The data source returns a set of records, the card renders them, and every change regenerates all of the repeated cards rather than the one that moved. The cost is not a slow query, it is a render that is wider than the change.
+
+The fix is the Repeat Records setting and its render key. Select Repeat Records so OmniStudio generates a card container per record, then enter a render key that identifies each record, so an update regenerates only the card record that changed.[^2] The same check runs the other way: if this card is actually a chart, a table, or a container element with its own source, leaving Repeat Records off is the correct setting, because repeating it would duplicate content. Either way the lever is a setup option, not a query rewrite.
+
+## Configuration Walkthrough
+Walk through the card-level settings for a FlexCard in the OmniStudio FlexCard editor.
 
 <Steps>
 
-<Step title="In the FlexCard editor">
+<Step title="Open the Setup panel">
 
-In the FlexCard editor, open the card's setup properties. Set the context record type and the fields that identify the record the card is bound to.
-
-</Step>
-
-<Step title="Configure the load behavior: choose whether the card fetches">
-
-Configure the load behavior: choose whether the card fetches on record load, on demand, or on a timer, and set whether it re-fetches when the context record changes.
+The Setup panel holds the card-level settings, distinct from the per-element Properties panel you use when you select a field or an action on the canvas.[^1]
 
 </Step>
 
-<Step title="Set the display properties: choose the default expanded or c">
+<Step title="Wire the context">
 
-Set the display properties: choose the default expanded or collapsed state, whether the header shows, and how the card behaves in list versus single-record contexts.
+On the data source, open the Input Map and enter the Key the source expects, such as `AccountId`, with the Value `{recordId}` for the record on the page.[^3] Confirm the Key name matches the source's parameter, because the variable flows only when the names agree.
 
 </Step>
 
-<Step title="Enable the interaction properties needed for the card's acti">
+<Step title="Set the refresh behavior">
 
-Enable the interaction properties needed for the card's actions, then verify the data source and elements are consistent with the chosen load and display behavior.
+Enter a Refresh Interval(ms) if the card must re-check its data on a schedule, and a Delay(ms) if the call must not bundle with other server requests.[^4]
+
+</Step>
+
+<Step title="Add a Record Change listener">
+
+Enter the record's ID as `{recordId}`, select the record type, and select which field values to copy onto the card when the record changes.[^2]
+
+</Step>
+
+<Step title="Decide how a set renders">
+
+Select Repeat Records and enter a render key when each record should carry its own card; leave it off for a table, a chart, or a container element with its own source.[^2]
+
+</Step>
+
+<Step title="Restrict access">
+
+Enter a comma-separated list of custom permissions to control who sees the card, and remember that the setting governs visibility, not data access.[^2]
 
 </Step>
 
 </Steps>
 
 
-## Worked Example: the stale account summary
-Work through the most common real-world symptom. A service agent opens an account, edits the account phone number, saves, and the account summary FlexCard on the page keeps showing the old phone number for the rest of the session.
-
-Read it against the setup contract. The card is bound to the account context, so it knows which record it represents. The data source returns the account fields including the phone number. The elements render them. So where does the staleness live? It is not the query, which returns correct data at the moment it runs. It is not the layout, which renders exactly what it is given. The card fetched once when the record loaded, and it has no instruction to re-fetch when the context record changes. The user edited the record, the card did not, and now they disagree.
-
-The fix is a setup property: set the card to re-fetch when the context record changes. Live record data should refresh with the record, and the re-fetch-on-context-change property is exactly what delivers that. The lesson is that the diagnosis starts in the setup, not in the source or the elements. A consultant who opens the data source query looking for the bug finds nothing, because the query never had a bug. The setup property governing refresh did.
-
-## Worked Example: the heavy collapsed card
-Now a performance symptom. A customer puts a FlexCard on a list page where each row renders the card. The card is collapsed by default, showing only a short summary. Yet every row fetch pulls a large integration procedure payload full of detail the expanded view would use. The page grinds to a halt.
-
-Read it against the contract again. The card is collapsed, so the user only sees the summary until they expand. But the load behavior fetches the full heavy payload on initial render, paying for detail data nobody has looked at yet. The display state and the load behavior are fighting each other: the display says keep it lean, the load says grab everything now. On a list page with many renders, that mismatch multiplies into a slow page.
-
-The fix is to make the two setup properties agree. A collapsed card that does not need its detail until expanded should defer the heavy fetch until the expansion. Load what the collapsed summary needs, and fetch the rest on demand. The performance win is not a faster query; it is a setup change that stops paying for data the user never sees. This is the exact scenario Quiz Question 1 tests, and the reasoning is identical: static or deferrable data should not be loaded eagerly just because a card happens to render.
-
-## Configuration Walkthrough
-Walk through setting the setup properties for a FlexCard in the OmniStudio FlexCard editor.
-
-1. Open the FlexCard and go to the Setup panel. This is where the card-level details and behavior live, distinct from the per-element Properties panel you use when you select a field or an action on the canvas.[^1]
-2. Set the context. Choose the record type the card binds to and the fields that identify the record. This pins the card to the correct object before any data source runs, so the source queries against the right context.
-3. Configure the load behavior. Choose whether the card fetches on record load, on demand, or on a timer, and decide whether it re-fetches when the context record changes. Match this to whether the underlying data actually moves: live record data re-fetches on context change, static reference data loads once.
-4. Set the display properties. Choose the default expanded or collapsed state, whether the header shows, and how the card behaves in a list versus a single-record context. If the card is collapsed and its detail is heavy, defer that fetch until expansion.
-5. Enable the interaction properties the card needs. If the card must launch an OmniScript or open a modal, turn on the interactions and wire the action to the right element. Verify the data source and elements are consistent with the load and display behavior you chose, so the card does not fetch data its collapsed state hides or display fields its context cannot supply.
-
 ## Exam Traps
 
 <Callout kind="warning">
 
-- **Setting a card to re-fetch on every context change when the data is static reference data.** Reference data never moves, so re-fetching on every context change just fires repeated queries that all return the same values. Static data should load once. Reserve re-fetch-on-context-change for live record data that actually changes as records are edited and navigated.
-- **Leaving a card collapsed by default but still fetching a heavy payload on load.** A collapsed card shows a summary, and if its detail data is only needed on expansion, make the fetch defer until then. Otherwise every render on a list page pays for data the user never opens. Match the load depth to the display state.
-- **Binding the card to the wrong context record type.** The setup properties define the context, and the data source runs against it. A card bound to the wrong object, or to the wrong identifying fields, queries against the wrong data regardless of how correct the query text is. Confirm the context before wiring a single element.
+- **Assuming a card-level read-only toggle exists.** Actions are configured element by element, so a card's interactivity is whatever its elements carry, and a read-only card is simply a card with no actions.
+- **Repeating a card that represents a set or a container.** Repeat Records generates a card per record, so selecting it for a data table, a chart, or a child FlexCard with its own source duplicates content.
+- **Expecting a Record Change listener to catch a backend edit.** The listener responds to a record change made in the same browser tab, not to a change written by a backend process.
+- **Setting a Refresh Interval that is too short.** Each refresh that finds a changed record reloads the card and its children, so an interval tuned too tight turns a display into a polling loop.
+- **Mismatching the Input Map Key to the source's parameter.** Context variables are case-sensitive, and a Key that does not match the parameter the source declares leaves the source with no value to query.
 
 </Callout>
 
 
 ## Exam Tip
-When a card misbehaves, read the setup properties before the query or the layout. They are the contract between the card and its environment: context decides what data is available, load and refresh decide when the source runs, display decides how the card presents, and interaction decides what the user can do. Map every symptom to the property that governs it. Stale data points to the refresh behavior. A slow page points to the display state and deferred fetch. Wrong data points to the context. Missing actions point to the interaction surface. If the card fetches too often, drill into the load and refresh behavior first, because that is where fetch frequency lives.
+When a card misbehaves, name the surface before you name the fix. The query belongs to the data source, the appearance belongs to the elements, and behavior belongs to the Setup panel: context rides in through a context variable and its Input Map Key, refresh runs on a Refresh Interval and reacts through a Record Change listener, a set of records renders through Repeat Records and a render key, detail on demand opens through a state or a flyout, and access is a custom permissions list. Map the symptom to one of those settings and the answer stops being a guess.
 
 ## Try It
-Open a sandbox with OmniStudio enabled and build a FlexCard bound to the account record that shows the account name, phone, and five recent cases. In the Setup panel, set it to re-fetch when the context record changes, and confirm that editing the account phone number updates the card after a refresh. Then build a second card that shows reference data from an integration procedure, leave it collapsed by default, and configure the load behavior so the heavy fetch defers until the user expands. Run both in the editor and watch the network calls: the first card fires on context change, the second does not fire until you expand it. Finally, deliberately bind the first card to the wrong context record type and confirm the elements come back empty or wrong, which demonstrates why the setup is the first thing to audit.
+Open a sandbox with OmniStudio enabled and build a FlexCard on the account record that shows the account name, phone, and five recent cases. In the data source Input Map, set the Key AccountId to the Value `{recordId}` and confirm the card shows the current account's cases. Add a Record Change event listener that copies the account phone onto the card, edit the phone in the same browser tab, and watch the card update. Then place the card on a list page, select Repeat Records with a render key, and confirm each row renders its own card. Finally, enter a custom permission list and confirm the card is visible only to a user who holds it.
 
 ## What a consultant should walk away with
 
 <KeyTakeaways>
 
-- The first fetch fires on record load, on demand, or on a timer, and load behavior decides when the source actually runs
-- Live record data should re-fetch when the context record changes; static reference data should load once and not re-fetch
-- A card collapsed by default should defer a heavy payload until expansion, otherwise every render on a list page pays for unseen data
-- The context record type defines the card's anchor; the wrong context queries the wrong object regardless of how correct the query is
+- The Setup panel holds card-level settings and the Properties panel holds per-element settings, so behavior problems are usually setup problems
+- Context reaches the data source as a context variable such as `{recordId}` mapped to a Key in the source Input Map, and the Key name must match the source's parameter
+- Refresh Interval(ms) re-checks the data on a schedule, and a Record Change event listener copies changed field values onto the card when the record is edited in the same tab
+- Repeat Records with a render key renders one card per record and regenerates only the changed record; leave it off for tables, charts, and container elements
+- Custom permissions control who sees the card, while actions are wired element by element
 
 </KeyTakeaways>
 
 
 ## What's Next
-This lesson covered how FlexCard setup properties govern the card's behavior: its context record, load and refresh timing, display state, and interaction surface. The next lesson, Lesson 13, covers Multi-Source FlexCard Design: Layering Data and Elements. Where this lesson explained how a single card's setup controls its lifecycle, Lesson 13 extends that to cards that pull from more than one source and layer the resulting data and elements together. The setup contract you learned here, context, load, display, and interaction, is exactly what makes a multi-source card coherent, because each source and each layer still answers to the same card-level properties.
+This lesson covered how a FlexCard's setup properties govern the card's behavior: how context reaches the data source, how the source refreshes and reacts to a record change, how a set of records renders through Repeat Records, and how actions and access are configured. The next lesson, Lesson 13, covers Multi-Source FlexCard Design: Layering Data and Elements. Where this lesson explained how a single card's setup controls its behavior, Lesson 13 extends that to cards that pull from more than one source and layer the resulting data and elements together. The setup settings you learned here, context, refresh, Repeat Records, and access, still govern each source on a multi-source card, because every source answers to the same card-level settings.
 
 ## Related Requirements
 - Day 11, FlexCard Data Source Selection: Performance vs Data Complexity
@@ -171,6 +185,8 @@ This lesson covered how FlexCard setup properties govern the card's behavior: it
 
 ## References
 [^1]: [Configure Your FlexCard, Salesforce Trailhead](https://trailhead.salesforce.com/content/learn/modules/omnistudio-flexcard-fundamentals/configure-your-flexcard)
-[^2]: [FlexCards Context Variables, Salesforce Help](https://help.salesforce.com/s/articleView?id=sf.os_omnistudio_flexcards_24388.htm&language=en_US&type=5)
-[^3]: [Data Source Wizard Steps and FlexCard Configuration, Salesforce Trailhead](https://trailhead.salesforce.com/content/learn/modules/omnistudio-flexcards/meet-the-data-source-wizard)
-[^4]: [Discover the Key Capabilities of FlexCards, Salesforce Trailhead](https://trailhead.salesforce.com/content/learn/modules/omnistudio-flexcards/discover-the-key-capabilities-of-flexcards)
+[^2]: [Configure Flexcard Settings, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_set_up_a_flexcard_in_the_flexcard_designer_37646.htm&language=en_US&type=5)
+[^3]: [FlexCards Context Variables, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_flexcards_context_variables_42922.htm&language=en_US&type=5)
+[^4]: [Flexcards Data Source Common Properties, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_flexcards_data_source_properties_36016.htm&language=en_US&type=5)
+[^5]: [Set Up Actions on a Flexcard, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_add_an_action_to_a_flexcard_25672.htm&language=en_US&type=5)
+[^6]: [Discover the Key Capabilities of FlexCards, Salesforce Trailhead](https://trailhead.salesforce.com/content/learn/modules/omnistudio-flexcards/discover-the-key-capabilities-of-flexcards)
