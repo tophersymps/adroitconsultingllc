@@ -11,7 +11,7 @@ import MarketingPage from "@/components/Marketing/MarketingPage";
 const pageSEO = buildMetadata({
   title: "Operational Intelligence",
   description:
-    "Turn process complexity into operational advantage with intelligent automation, cross-system integration, AI-augmented workflows, and real-time operational analytics.",
+    "Turn process complexity into operational advantage with intelligent automation, cross-system integration, and real-time operational analytics.",
   path: "/operational-intelligence",
 });
 
@@ -74,7 +74,7 @@ const OUTCOMES = [
   "Fewer operational errors and rework cycles",
   "Faster response times for internal and external stakeholders",
   "Greater process transparency and real-time visibility for leadership",
-  "Intelligent systems that handle the routine and flag the exceptions",
+  "Systems that resolve routine work automatically and escalate what needs a person",
 ];
 
 export default function OperationalIntelligence() {
@@ -94,14 +94,14 @@ export default function OperationalIntelligence() {
         <ScrollReveal>
           <div className="mx-auto max-w-3xl">
             <h2 className="text-3xl font-bold tracking-tight text-[var(--ink-heading)] sm:text-4xl">
-              Automation That Improves Decisions, Not Tasks
+              Automation Judged by Decision Quality and Speed
             </h2>
             <p className="mt-6 text-lg leading-relaxed text-[var(--ink-muted)]">
               Automation pays off when it improves decision quality and
-              execution speed, not task completion alone. Adroit maps processes
-              end to end, finds the high-friction bottlenecks, and builds automation you can monitor, not a black box. We embed
-              intelligence into your workflows so systems handle the routine,
-              flag the exceptions, and surface the insights your teams need to
+              execution speed. Adroit maps processes end to end, finds the
+              high-friction bottlenecks, and builds automation you can monitor.
+              We embed intelligence into your workflows so systems handle the
+              routine, flag the exceptions, and give your teams the insight to
               act.
             </p>
           </div>

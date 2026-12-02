@@ -11,7 +11,7 @@ import MarketingPage from "@/components/Marketing/MarketingPage";
 const pageSEO = buildMetadata({
   title: "Salesforce Platform Strategy",
   description:
-    "Salesforce implementation, architecture, and optimization, from org design and integrations to AI readiness and Agentforce planning.",
+    "Salesforce implementation, architecture, and optimization: org design, integrations, AI readiness, and Agentforce planning.",
   path: "/platform-strategy",
 });
 
@@ -74,7 +74,7 @@ const OUTCOMES = [
   "Faster cycle times across sales and service motions",
   "Improved data quality, reporting confidence, and decision speed",
   "Higher user adoption through process-fit design",
-  "AI-ready data and architecture for Agentforce and beyond",
+  "AI-ready data and architecture, with a clear path to Agentforce",
 ];
 
 export default function PlatformStrategy() {
@@ -82,7 +82,7 @@ export default function PlatformStrategy() {
     <MarketingPage>
       <HeroSection
         title="Architect the Salesforce Foundation Your Business Runs On"
-        subtitle="We design and implement Salesforce orgs that unify data, automate processes, and make AI adoption practical, not aspirational."
+        subtitle="We design and implement Salesforce orgs that unify data, automate processes, and make AI adoption practical."
         primaryCta={{
           label: "Schedule a Salesforce Assessment",
           href: "/contact",
@@ -98,12 +98,11 @@ export default function PlatformStrategy() {
             </h2>
             <p className="mt-6 text-lg leading-relaxed text-[var(--ink-muted)]">
               Adroit delivers Salesforce engagements that connect platform
-              capabilities to real business processes, not feature deployments.
-              We focus on clear data models, automation logic, and user
-              experience so teams work faster with confidence. As your org
-              matures, we help you evaluate and adopt AI capabilities like
-              Agentforce so your CRM moves from system of record to system of
-              action.
+              capabilities to the business processes they serve. We focus on
+              clear data models, automation logic, and user experience so teams
+              work faster with confidence. As your org matures, we help you
+              evaluate and adopt AI capabilities like Agentforce on a realistic
+              timeline.
             </p>
           </div>
         </ScrollReveal>
@@ -146,7 +145,7 @@ export default function PlatformStrategy() {
 
       <ScrollReveal direction="none">
         <CTABlock
-          headline="Build a Salesforce org your teams actually use, and that gets smarter over time."
+          headline="Build a Salesforce org your teams actually use, with the governance to keep it that way."
           ctaLabel="Request a Salesforce Assessment"
           ctaHref="/contact"
         />
