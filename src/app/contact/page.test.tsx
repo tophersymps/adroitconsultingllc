@@ -7,7 +7,7 @@
  * true, making the "Thank you for your inquiry" success panel unreachable.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 // Marketing chrome renders real HTML via framer-motion; stub it to keep the
 // test focused on the contact form branch logic and avoid motion/effect deps.
@@ -111,7 +111,12 @@ describe("/contact submit status announcement (t_befe5aac F2)", () => {
     const status = await screen.findByRole("status");
     expect(status).toHaveTextContent("Thank you for your inquiry");
     // Focus was moved to the success heading for screen-reader + keyboard users.
-    expect(screen.getByRole("heading", { name: "Thank you for your inquiry" })).toHaveFocus();
+    // That move happens in a useEffect, so it lands in a task after the commit
+    // that inserts the status region: `findByRole` can resolve before React has
+    // flushed the passive effect, so a bare toHaveFocus() here is a race. Await it.
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Thank you for your inquiry" })).toHaveFocus(),
+    );
 
     vi.unstubAllGlobals();
   });
