@@ -82,7 +82,7 @@ export default function DigitalExperience() {
     <MarketingPage>
       <HeroSection
         title="Build Digital Experiences That Drive Conversion and Connect to Your Systems"
-        subtitle="We build secure, performant digital experiences that generate qualified demand and connect directly to your business systems."
+        subtitle="We build digital experiences that generate qualified demand and connect directly to your business systems, on React, Next.js, or Salesforce Experience Cloud."
         primaryCta={{
           label: "Discuss Your Digital Strategy",
           href: "/contact",
@@ -98,9 +98,11 @@ export default function DigitalExperience() {
             </h2>
             <p className="mt-6 text-lg leading-relaxed text-[var(--ink-muted)]">
               Your digital experience should work as both a brand asset and an
-              operational system. Adroit designs and builds experiences that stay fast under load and are maintainable, with the security and governance your business requires. We build sites that do more than inform: they
-              adapt, personalize, and connect directly to your operational
-              systems.
+              operational system. Adroit designs and builds experiences that
+              stay fast under load and are maintainable, with the security and
+              governance your business requires. We build sites that adapt to
+              each visitor, personalize their path, and connect directly to your
+              operational systems.
             </p>
           </div>
         </ScrollReveal>
@@ -143,7 +145,7 @@ export default function DigitalExperience() {
 
       <ScrollReveal direction="none">
         <CTABlock
-          headline="Build a digital presence backed by the same delivery process we hold ourselves to on every build."
+          headline="Build a digital presence backed by the audited delivery process we run on every build: security, accessibility, and performance checks before release."
           ctaLabel="Request a Digital Strategy Session"
           ctaHref="/contact"
         />
