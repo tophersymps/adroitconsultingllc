@@ -10,7 +10,7 @@ readTime: "14 min read"
 tags: [OmniStudio, Integration Procedures, Named Credentials, OAuth 2.0]
 ---
 
-Lesson 35 gave you the high-level shape of the HTTP Action. Requirement r-18b asks you to go one level deeper and explain how that action connects securely, which means understanding named credentials as the security boundary, the authentication protocols they hold, and the request and response mapping that turns a raw call into data a client component can read. This is still the Integration Procedures domain, worth 17% of the exam, and the questions here reward consultants who can say not just what to configure but why the configuration is secure. The recurring theme is that security is decided in the named credential, and data shape is decided in the mapping, and the two never mix.
+Lesson 35 gave you the high-level shape of the HTTP Action. Requirement r-18b asks you to go one level deeper and explain how that action connects securely, which means understanding named credentials as the security boundary, the authentication protocols they hold, and the request and response mapping that turns a raw call into data a client component can read. This is still the Integration Procedures domain, worth 17% of the exam [^5], and the questions here reward consultants who can say not just what to configure but why the configuration is secure. The recurring theme is that security is decided in the named credential, and data shape is decided in the mapping, and the two never mix.
 
 <TLDR>
 
@@ -59,17 +59,17 @@ The exam trap here is subtle. A GET call that returns a 400 because the filter n
 
 ### Response mapping shapes the incoming payload for the client
 
-Response mapping shapes the incoming payload into the IP's output variables. This often requires a Data Mapper Transform action to flatten nested JSON, rename fields, or convert types before the data reaches the client-side component [^5]. The mapping is driven by what the client component actually needs, not by what the external system happens to return.
+Response mapping shapes the incoming payload into the IP's output variables. This often requires a Data Mapper Transform action to flatten nested JSON, rename fields, or convert types before the data reaches the client-side component [^6]. The mapping is driven by what the client component actually needs, not by what the external system happens to return.
 
-The classic failure is mapping a nested JSON response directly into flat output variables. The client component then receives a structure it cannot read, and the failure appears only at render time, when the fields show up empty. The fix is to add a Data Mapper Transform action to reshape the response, flattening the nested structure and renaming the fields into the flat output variables the component expects [^5]. The HTTP method, the timeout, and the authentication protocol have nothing to do with how the response is structured, so none of them fix the problem.
+The classic failure is mapping a nested JSON response directly into flat output variables. The client component then receives a structure it cannot read, and the failure appears only at render time, when the fields show up empty. The fix is to add a Data Mapper Transform action to reshape the response, flattening the nested structure and renaming the fields into the flat output variables the component expects [^6]. The HTTP method, the timeout, and the authentication protocol have nothing to do with how the response is structured, so none of them fix the problem.
 
-The exam tests this directly. A consultant maps a nested JSON response directly into flat output variables and the client component shows empty fields. Add a Data Mapper Transform action to reshape the response, not to change the HTTP method, increase the timeout, or switch to basic authentication [^5].
+The exam tests this directly. A consultant maps a nested JSON response directly into flat output variables and the client component shows empty fields. Add a Data Mapper Transform action to reshape the response, not to change the HTTP method, increase the timeout, or switch to basic authentication [^6].
 
 ![Request mapping shapes the outgoing call to match the external contract, choosing the data surface by method, the Content-Type header, and the field names, while response mapping reshapes a nested JSON payload through a Data Mapper Transform into the flat output variables the client component can read](</diagrams/day-36-r-18b-secure-external-connections-authentication-and-req/3-request-response-mapping.png>)
 
 ### Security best practices for the mapping layer
 
-The mapping layer has its own security rules. Never log the full request or response when it contains tokens or personally identifiable information. Never pass secrets through output variables. Always validate that the response schema matches the contract before relying on a field, because a field that is absent in a real response is a runtime failure, not a mapping error [^4].
+The mapping layer has its own security rules. Never log the full request or response when it contains tokens or personally identifiable information. Never pass secrets through output variables. Always validate that the response schema matches the contract before relying on a field, because a field that is absent in a real response is a runtime failure, not a mapping error [^4][^6].
 
 These rules protect against the two ways integrations leak data. The first is logging: a debug log that captures the full request body can capture a token or a customer's personal data, and that log is then stored where it can be read. The second is over-exposure: passing a secret through an output variable sends it to the client component, where it is no longer protected by the server boundary. The third rule is about resilience: a response that omits a field you assumed was always present fails at runtime, and the failure looks like a mapping bug when it is really a contract mismatch. Validating the schema, or handling the absent field explicitly, turns that silent failure into a handled one.
 
@@ -77,7 +77,7 @@ These rules protect against the two ways integrations leak data. The first is lo
 
 Put the pieces together with a concrete scenario. A customer wants an Omniscript to look up a customer's profile from an external customer data platform, and the platform exposes a REST endpoint that authenticates with OAuth 2.0 using a client credentials grant. The consultant starts by creating a named credential. In the external credential, they select OAuth 2.0 as the authentication protocol. In the named credential, they enter the platform's base URL, the client ID, the client secret, the token endpoint, and the scopes the platform requires. The platform handles the token exchange and refresh, so the IP never sees the token [^1].
 
-Next, the consultant adds an HTTP Action to the IP and selects the named credential. The action applies the authentication automatically, so the request carries the token without any configuration in the action itself. The consultant maps the IP input variable that holds the customer identifier into the request, matching the field name and the query parameter the platform's documentation specifies. On the response side, the platform returns a nested JSON object with the customer's profile. The consultant adds a Data Mapper Transform action after the HTTP Action to flatten the nested object and rename the fields into the flat output variables the Omniscript expects [^5].
+Next, the consultant adds an HTTP Action to the IP and selects the named credential. The action applies the authentication automatically, so the request carries the token without any configuration in the action itself. The consultant maps the IP input variable that holds the customer identifier into the request, matching the field name and the query parameter the platform's documentation specifies. On the response side, the platform returns a nested JSON object with the customer's profile. The consultant adds a Data Mapper Transform action after the HTTP Action to flatten the nested object and rename the fields into the flat output variables the Omniscript expects [^6].
 
 The result is a secure, readable integration. The secret lives only in the named credential, the request matches the contract, and the response is reshaped before it reaches the client. If the platform later changes its base URL or rotates its client secret, the change happens in the named credential, and the IP keeps working without an edit.
 
@@ -87,7 +87,7 @@ Try it yourself. In a sandbox, create a named credential against a public API th
 
 <Steps>
 
-<Step title="Create a named credential with the external endpoint and sel">
+<Step title="Create a named credential with the external endpoint">
 
 Create a named credential with the external endpoint and select OAuth 2.0, then enter the client ID, client secret, token endpoint, and scopes from the external system's developer portal.
 
@@ -99,13 +99,13 @@ In the HTTP Action, select the named credential and confirm the authentication p
 
 </Step>
 
-<Step title="Map the request body and headers to match the external contr">
+<Step title="Map the request body and headers to match the contract">
 
 Map the request body and headers to match the external contract, including the Content-Type header the endpoint expects.
 
 </Step>
 
-<Step title="Add a Data Mapper Transform action after the HTTP Action to ">
+<Step title="Add a Data Mapper Transform action">
 
 Add a Data Mapper Transform action after the HTTP Action to reshape the response into the output variables the client component expects.
 
@@ -123,7 +123,7 @@ The secure connection flow maps onto four concrete steps.
 
 3. Map the request body and headers to match the external contract, including the Content-Type header the endpoint expects. Match the field names and the data surface, query parameters for a GET and the body for a POST or PUT, to what the endpoint documentation specifies [^4].
 
-4. Add a Data Mapper Transform action after the HTTP Action to reshape the response into the output variables the client component expects. Flatten nested structures, rename fields, and convert types so the component receives data it can read [^5].
+4. Add a Data Mapper Transform action after the HTTP Action to reshape the response into the output variables the client component expects. Flatten nested structures, rename fields, and convert types so the component receives data it can read [^6].
 
 Test the IP from the Preview tab with a real payload and inspect the debug log to confirm the request reached the endpoint and the output variables received the expected values before you activate the version.
 
@@ -137,7 +137,7 @@ Three traps dominate this requirement, and each is a specific, avoidable mistake
 
 **Storing the client secret in the IP or in a custom setting instead of the named credential.** The secret then lives in multiple places and can leak through logs or exports. The named credential is the single security boundary, and the secret belongs there and nowhere else [^1].
 
-**Mapping the response directly to output variables without a transform when the payload is nested.** The client component receives a structure it cannot read, and the failure appears only at render time. Add a Data Mapper Transform to reshape the response before it reaches the output variables [^5].
+**Mapping the response directly to output variables without a transform when the payload is nested.** The client component receives a structure it cannot read, and the failure appears only at render time. Add a Data Mapper Transform to reshape the response before it reaches the output variables [^6].
 
 The exam tip that ties these together: match the external contract exactly on the request side and reshape on the response side. The request must be what the endpoint expects; the response must be what your client component can read.
 
@@ -162,5 +162,6 @@ This lesson covered the security boundary and the mapping surfaces of an externa
 [^1]: Salesforce, "Create Named Credentials and External Credentials": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.nc_named_creds_and_ext_creds.htm&type=5
 [^2]: Salesforce, "Create or Edit an External Credential": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.nc_create_edit_external_credential.htm&type=5
 [^3]: Salesforce, "Named Credentials as Callout Endpoints" (Apex Developer Guide): https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_callouts_named_credentials.htm
-[^4]: Salesforce, "Build Simple Integration Procedures" (Trailhead module): https://trailhead.salesforce.com/content/learn/modules/omnistudio-integration-procedures/build-simple-integration-procedures
+[^4]: Salesforce, "HTTP Action for Integration Procedures": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_http_action_for_integration_procedures_53002.htm&type=5
 [^5]: Salesforce, "Salesforce Certified OmniStudio Consultant Exam Guide": https://help.salesforce.com/s/articleView?id=005298970&language=en_US&type=1
+[^6]: Salesforce, "Omnistudio Data Mapper Transform Data Mappings (Managed Package)": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_dataraptor_transform_data_mappings.htm&type=5
