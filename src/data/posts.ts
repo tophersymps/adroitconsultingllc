@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "non-functional-requirements-2026",
+    "title": "Non-Functional Requirements: The Half Your Spec Forgot",
+    "excerpt": "A functional requirement says what the system does. The one that says how well it must work decides the architecture, the estimate and the acceptance test.",
+    "category": "Project Management",
+    "categoryColor": "pm",
+    "categoryGradient": "from-teal to-teal-dark",
+    "date": "December 2, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "8 min read",
+    "featured": false,
+    "tags": [
+      "Project Management",
+      "Requirements",
+      "Delivery",
+      "Quality Attributes",
+      "Estimation",
+      "Consulting Delivery"
+    ],
+    "bannerImage": "/banners/non-functional-requirements-2026.webp",
+    "ogImage": "/banners/non-functional-requirements-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "anchor-positioning-native-popovers-2026",
     "title": "Anchor Positioning Retires the Measuring Loop",
     "excerpt": "Naming an anchor is three declarations instead of a measuring loop. How CSS anchor positioning and the popover attribute replace a positioning library.",
