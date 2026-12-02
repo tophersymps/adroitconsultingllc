@@ -22,7 +22,7 @@ export const metadata: Metadata = {
     type: "website",
     title: "Adroit Consulting: Modern Operations for Growing Businesses",
     description:
-      "Salesforce platform strategy, operational intelligence, and digital experience consulting for organizations modernizing with AI, at a pace that fits the business.",
+      "Salesforce platform strategy, operational intelligence, and digital experience consulting for organizations modernizing with AI, at a pace that fits.",
   },
 };
 
@@ -54,7 +54,7 @@ const PILLARS = [
   {
     title: "Salesforce Platform Strategy",
     description:
-      "Architect your Salesforce foundation: implementation, integration, and AI readiness from Agentforce to day-to-day operations.",
+      "Architect your Salesforce foundation: implementation, integration, and AI readiness, Agentforce included.",
     href: "/platform-strategy",
     icon: <PlatformIcon />,
   },
@@ -68,7 +68,7 @@ const PILLARS = [
   {
     title: "Digital Experience",
     description:
-      "Build secure, performant digital experiences that drive conversion and connect directly to your operational systems.",
+      "Build digital experiences that drive conversion, stay fast under load, and connect directly to your operational systems.",
     href: "/digital-experience",
     icon: <ExperienceIcon />,
   },
@@ -78,7 +78,7 @@ const WHY_ITEMS = [
   {
     title: "Outcome-Driven Architecture",
     description:
-      "Every technical decision is tied to a measurable business outcome, not just a feature deployment.",
+      "Every technical decision is tied to a measurable business outcome, and a deployment only counts when that outcome moves.",
     icon: (
       <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
@@ -111,7 +111,7 @@ export default function Home() {
   return (
     <MarketingPage>
       <HeroSection
-        title="Precision Consulting for Growing Businesses"
+        title="Modernize Operations with Salesforce and AI"
         subtitle="Adroit Consulting modernizes operations through Salesforce strategy, intelligent automation, and AI-enhanced digital experiences that connect your systems to how your teams actually work."
         primaryCta={{
           label: "Schedule a Strategy Consultation",
