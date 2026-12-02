@@ -8650,7 +8650,7 @@ export const learnSeries: LearningSeries[] = [
         "title": "R-6a: FlexCard Data Source Selection: Performance vs Data Complexity",
         "series": "sf-omni-consultant",
         "lesson": 11,
-        "excerpt": "Recommend the most efficient data source for a FlexCard by weighing performance requirements against data complexity, and explain how FlexCard setup properties govern behavior. Day 11 of the Salesforce OmniStudio Consultant exam prep.",
+        "excerpt": "Recommend the most efficient data source for a FlexCard by weighing performance requirements against data complexity, and explain how FlexCard data source properties govern behavior. Day 11 of the Salesforce OmniStudio Consultant exam prep.",
         "date": "September 24, 2026",
         "author": "Adroit Consulting",
         "readTime": "12 min read",
@@ -8658,7 +8658,8 @@ export const learnSeries: LearningSeries[] = [
           "OmniStudio",
           "FlexCards",
           "Data Sources",
-          "Turbo Extract",
+          "SOQL Query",
+          "Data Mapper",
           "Integration Procedures"
         ],
         "status": "published"
@@ -8668,7 +8669,7 @@ export const learnSeries: LearningSeries[] = [
         "title": "R-6b: FlexCard Setup Properties and How They Govern Behavior",
         "series": "sf-omni-consultant",
         "lesson": 12,
-        "excerpt": "Explain how FlexCard setup properties govern card behavior: context record binding, load and refresh timing, display state, and the interaction surface. Day 12 of the Salesforce OmniStudio Consultant exam prep.",
+        "excerpt": "Explain how a FlexCard's setup properties govern behavior: context variables into the data source, refresh and record change, Repeat Records, and actions and access. Day 12 of the Salesforce OmniStudio Consultant exam prep.",
         "date": "September 25, 2026",
         "author": "Adroit Consulting",
         "readTime": "12 min read",
@@ -8676,8 +8677,8 @@ export const learnSeries: LearningSeries[] = [
           "OmniStudio",
           "FlexCards",
           "Setup Properties",
-          "Context Record",
-          "Load Behavior"
+          "Context Variables",
+          "Record Change"
         ],
         "status": "published"
       },
@@ -18972,7 +18973,7 @@ export const learnLessons: LearnLesson[] = [
     "title": "R-6b: FlexCard Setup Properties and How They Govern Behavior",
     "series": "sf-omni-consultant",
     "lesson": 12,
-    "excerpt": "Explain how FlexCard setup properties govern card behavior: context record binding, load and refresh timing, display state, and the interaction surface. Day 12 of the Salesforce OmniStudio Consultant exam prep.",
+    "excerpt": "Explain how a FlexCard's setup properties govern behavior: context variables into the data source, refresh and record change, Repeat Records, and actions and access. Day 12 of the Salesforce OmniStudio Consultant exam prep.",
     "date": "September 25, 2026",
     "author": "Adroit Consulting",
     "readTime": "12 min read",
@@ -18980,8 +18981,8 @@ export const learnLessons: LearnLesson[] = [
       "OmniStudio",
       "FlexCards",
       "Setup Properties",
-      "Context Record",
-      "Load Behavior"
+      "Context Variables",
+      "Record Change"
     ],
     "status": "published"
   },
@@ -19288,7 +19289,7 @@ export const learnLessons: LearnLesson[] = [
     "title": "R-6a: FlexCard Data Source Selection: Performance vs Data Complexity",
     "series": "sf-omni-consultant",
     "lesson": 11,
-    "excerpt": "Recommend the most efficient data source for a FlexCard by weighing performance requirements against data complexity, and explain how FlexCard setup properties govern behavior. Day 11 of the Salesforce OmniStudio Consultant exam prep.",
+    "excerpt": "Recommend the most efficient data source for a FlexCard by weighing performance requirements against data complexity, and explain how FlexCard data source properties govern behavior. Day 11 of the Salesforce OmniStudio Consultant exam prep.",
     "date": "September 24, 2026",
     "author": "Adroit Consulting",
     "readTime": "12 min read",
@@ -19296,7 +19297,8 @@ export const learnLessons: LearnLesson[] = [
       "OmniStudio",
       "FlexCards",
       "Data Sources",
-      "Turbo Extract",
+      "SOQL Query",
+      "Data Mapper",
       "Integration Procedures"
     ],
     "status": "published"
