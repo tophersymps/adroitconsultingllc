@@ -152,7 +152,7 @@ export default function Contact() {
         />
       )}
       <HeroSection
-        title="Let's Talk About Your Next Initiative"
+        title="Let's Talk About Your Next Project"
         subtitle="Share your goals and constraints. We'll respond with a focused recommendation and clear next steps."
         compact
       />
@@ -162,8 +162,9 @@ export default function Contact() {
           <ScrollReveal>
             <p className="text-lg leading-relaxed text-[var(--ink-muted)]">
               Planning a Salesforce project, an automation program, AI adoption,
-              or digital experience work? Adroit helps you define scope,
-              priorities, and execution sequencing. Start the conversation below.
+              or digital experience work? Adroit helps you define scope, set
+              priorities, and pick the right first move. Start the conversation
+              below.
             </p>
           </ScrollReveal>
 
