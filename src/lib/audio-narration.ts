@@ -14,6 +14,10 @@
  *     This is exactly the text the Figure component already uses as the
  *     accessible caption + aria-label (alt IS the diagram description).
  *   - collapse markdown emphasis / links / inline code to plain prose
+ *   - speak a GFM table AS a table: one `Table: a, b, c.` lead-in naming the
+ *     columns, then one `Row n: cell. cell.` line per body row, so a listener
+ *     can tell which value belongs to which column. Delimiter rows (`| --- |`),
+ *     pipes and alignment markers are never spoken (t_58c81fcf)
  *   - drop footnote markers `[^n]` and the trailing `## Sources` citation
  *     list (spoken as a single summary sentence instead)
  *
@@ -116,6 +120,60 @@ const normalizeHeading = (text: string): string =>
   text.trim().toLowerCase().replace(/\s+/g, " ");
 
 /**
+ * GFM table markup — a delimiter row (`| --- | :-- |`, `---|---`, `| :---: |`).
+ * Pure markup: it must never be spoken. A line qualifies when, after removing
+ * pipes, colons, hyphens and whitespace, nothing is left, and it carries at
+ * least one pipe or hyphen. `flattenLine`'s horizontal-rule check cannot see
+ * it, because `--- ---` has interior spaces, so real lessons used to be read
+ * aloud as `--- --- ---` (t_58c81fcf).
+ */
+function isTableSeparatorRow(line: string): boolean {
+  const s = line.trim();
+  if (!s || !/[|-]/.test(s)) return false;
+  return s.replace(/[|:\s-]+/g, "") === "";
+}
+
+/** A line that carries a GFM cell delimiter (a table header or body row). */
+const isTableRowLine = (line: string): boolean => line.trim().includes("|");
+
+/**
+ * Split a table row into its raw cells. The outer pipes are dropped, and a
+ * pipe that is CONTENT rather than a delimiter — inside an inline-code span
+ * or backslash-escaped (`\|`) — is kept in the cell instead of splitting it.
+ */
+const splitTableRow = (line: string): string[] => {
+  const s = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let inCode = false;
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (ch === "\\" && s[k + 1] === "|") {
+      cell += "|";
+      k += 1;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      cell += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(cell);
+      cell = "";
+      continue;
+    }
+    cell += ch;
+  }
+  cells.push(cell);
+  // the outer pipes leave an empty first/last cell — drop those, but keep a
+  // genuinely empty middle cell's neighbours intact
+  if (cells.length > 1 && cells[0].trim() === "") cells.shift();
+  if (cells.length > 1 && cells[cells.length - 1].trim() === "") cells.pop();
+  return cells;
+};
+
+/**
  * Strip a single trailing sentence-ending punctuation (`.`, `!`, `?`) from a
  * diagram's resolved text before the lead-in wraps it. Real lesson diagram
  * alts already end in a period, so without this the default lead-in's own `.`
@@ -137,6 +195,12 @@ export function stripFrontmatter(raw: string): string {
 
 /** Collapse a single markdown line into plain spoken prose. */
 export function flattenLine(line: string): string {
+  // A GFM table delimiter row (`| --- | :-- |`, `---|---`) is pure markup and
+  // must never be spoken. This has to run before the horizontal-rule check
+  // below, which rejects `--- ---` because of its interior spaces and let the
+  // delimiter be read aloud as raw dashes (t_58c81fcf).
+  if (isTableSeparatorRow(line)) return "";
+
   let s = line;
 
   // Code-fence delimiters carry no prose — drop a line that opens/closes a
@@ -320,6 +384,46 @@ export function mdxToNarration(
       }
       continue;
     }
+
+    // GFM table block: a header row followed by a delimiter row. Speak it AS a
+    // table — one lead-in naming the columns, then one line per body row with
+    // each cell its own clause — instead of flattening the header and body
+    // rows into unlabeled word runs (t_58c81fcf). The delimiter row and the
+    // header row are never read as data.
+    if (isTableRowLine(trimmed) && isTableSeparatorRow(lines[i + 1] ?? "")) {
+      const headers = splitTableRow(trimmed)
+        .map(flattenLine)
+        .filter(Boolean);
+      if (headers.length > 0) {
+        out.push(
+          `Table: ${headers.map(stripTrailingSentencePunctuation).join(", ")}.`,
+        );
+        if (lesson) learningEmitted = true;
+      }
+      let rowNumber = 0;
+      let j = i + 2;
+      while (j < lines.length && isTableRowLine(lines[j])) {
+        const cells = splitTableRow(lines[j])
+          .map(flattenLine)
+          .filter(Boolean);
+        if (cells.length > 0) {
+          rowNumber += 1;
+          out.push(
+            `Row ${rowNumber}: ${cells
+              .map(stripTrailingSentencePunctuation)
+              .join(". ")}.`,
+          );
+          if (lesson) learningEmitted = true;
+        }
+        j += 1;
+      }
+      i = j - 1; // resume at the first line after the table body
+      continue;
+    }
+
+    // A bare delimiter row (table syntax without its header, or a horizontal
+    // rule written with gaps) is never spoken.
+    if (isTableSeparatorRow(trimmed)) continue;
 
     if (trimmed.startsWith("description::")) continue; // stray override line
 

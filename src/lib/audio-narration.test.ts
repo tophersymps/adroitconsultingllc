@@ -365,6 +365,125 @@ Requirement REQ-2 is listed here.
   });
 });
 
+describe("mdxToNarration — GFM tables (t_58c81fcf)", () => {
+  // Every Learn lesson and 10 articles carry a GFM comparison table. The
+  // renderer used to speak the delimiter row as `--- --- ---` and flatten the
+  // header + body rows into one unlabeled word run, so a listener could not
+  // tell which value belonged to which column.
+  const TABLE = `| Relationship | Ownership and sharing | Parent delete behavior |
+| --- | --- | --- |
+| Lookup | Child keeps its own Owner and sharing rules. | Clears field, blocks delete. |
+| Master-detail | Child inherits Owner and sharing from the parent. | Cascades the delete to the child. |
+| Many-to-many | Junction record owns its own sharing. | Deletes the junction row only. |`;
+
+  it("never speaks a GFM delimiter row (every alignment variant)", () => {
+    // The defect: `--- ---` slipped past the horizontal-rule check because of
+    // its interior spaces and was read aloud as raw dashes.
+    expect(flattenLine("--- --- ---")).toBe("");
+    expect(flattenLine("| --- | :-- |")).toBe("");
+    expect(flattenLine("|---|---|")).toBe("");
+    expect(flattenLine("---|---")).toBe("");
+    expect(flattenLine("| :---: | ---: | :--- |")).toBe("");
+  });
+
+  it("speaks one lead-in before the first row that names the columns", () => {
+    const narration = mdxToNarration(TABLE);
+    expect(narration.split("\n")[0]).toBe(
+      "Table: Relationship, Ownership and sharing, Parent delete behavior.",
+    );
+    // exactly one lead-in for the table, and it comes first
+    expect(narration.match(/^Table: /gm)).toHaveLength(1);
+  });
+
+  it("speaks one line per body row, each cell its own clause", () => {
+    const lines = mdxToNarration(TABLE).split("\n");
+    expect(lines).toHaveLength(4); // lead-in + 3 body rows
+    expect(lines[1]).toBe(
+      "Row 1: Lookup. Child keeps its own Owner and sharing rules. Clears field, blocks delete.",
+    );
+    expect(lines[2]).toBe(
+      "Row 2: Master-detail. Child inherits Owner and sharing from the parent. Cascades the delete to the child.",
+    );
+    expect(lines[3]).toBe(
+      "Row 3: Many-to-many. Junction record owns its own sharing. Deletes the junction row only.",
+    );
+  });
+
+  it("does not read the header row again as a data row", () => {
+    const narration = mdxToNarration(TABLE);
+    expect(narration.match(/Ownership and sharing/g)).toHaveLength(1);
+    expect(narration).not.toContain("Row 1: Relationship");
+    // the first data row really is row 1 (numbering starts at the first body row)
+    expect(narration).toContain(
+      "Row 1: Lookup. Child keeps its own Owner and sharing rules.",
+    );
+  });
+
+  it("speaks no pipes, delimiter dashes or alignment markers", () => {
+    const narration = mdxToNarration(TABLE);
+    for (const line of narration.split("\n")) {
+      expect(line).not.toContain("|");
+      expect(line).not.toMatch(/^[\s\-*_|]+$/);
+      expect(line).not.toMatch(/:-{2,}|-{2,}:/);
+    }
+  });
+
+  it("handles an aligned delimiter row and markdown formatting inside cells", () => {
+    const mdx = `| Field | Meaning |
+|:-- | --:|
+| \`AccountId\` | **Required** join key |
+| ParentId | Optional, *lookup* to self |`;
+    expect(mdxToNarration(mdx)).toBe(
+      [
+        "Table: Field, Meaning.",
+        "Row 1: AccountId. Required join key.",
+        "Row 2: ParentId. Optional, lookup to self.",
+      ].join("\n"),
+    );
+  });
+
+  it("returns to normal prose after the table body ends", () => {
+    const mdx = `${TABLE}
+
+Prose after the table.`;
+    const lines = mdxToNarration(mdx).split("\n");
+    expect(lines).toHaveLength(5);
+    expect(lines[4]).toBe("Prose after the table.");
+  });
+
+  it("speaks a table inside ## Deep Dive in lesson mode and keeps the KC hand-off last", () => {
+    const mdx = `## Deep Dive
+Read the comparison carefully.
+${TABLE}
+## Try It
+1. Open your sandbox.`;
+    const narration = mdxToNarration(mdx, { lesson: true });
+    expect(narration).toContain("Section: Deep Dive.");
+    expect(narration.indexOf("Table: Relationship")).toBeGreaterThan(
+      narration.indexOf("Read the comparison carefully."),
+    );
+    expect(narration).toContain("Row 3: Many-to-many.");
+    // Try It is still cut, and the table does not break the final hand-off
+    expect(narration).not.toContain("Section: Try It.");
+    expect(narration).not.toContain("Open your sandbox.");
+    const lines = narration.split("\n");
+    expect(lines[lines.length - 1]).toBe(
+      "That's the lesson. When you're ready, return to the lesson page to complete the knowledge check and test what you've heard.",
+    );
+  });
+
+  it("keeps a table's rows silent when they sit inside a cut interactive section", () => {
+    const mdx = `## Deep Dive
+Learning body.
+## Try It
+${TABLE}`;
+    const narration = mdxToNarration(mdx, { lesson: true });
+    expect(narration).toContain("Learning body.");
+    expect(narration).not.toContain("Table: Relationship");
+    expect(narration).not.toContain("Row 1: Lookup.");
+  });
+});
+
 describe("flattenLine — clean-text narration (no \\n / html / bullet artifacts)", () => {
   it("drops bare code-fence lines (``` / ~~~ / with language tag)", () => {
     expect(flattenLine("```")).toBe("");
