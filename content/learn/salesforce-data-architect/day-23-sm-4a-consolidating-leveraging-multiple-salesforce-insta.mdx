@@ -61,6 +61,17 @@ The third is hub and spoke. A global org holds the master data, and the spoke or
 
 ![A comparison of the three consolidation options: merge into one (big-bang) is fastest but highest risk with the longest downtime, best for small orgs; gradual consolidation moves one division at a time with contained failures, best for large enterprises; hub and spoke keeps a global master org that spokes sync against, best when orgs cannot fully merge](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/2-three-consolidation-options.png>)
 
+### Why record IDs change on migration
+
+The exam trap about record IDs is worth its own section, because it is the most common way a consolidation breaks.
+
+A Salesforce record ID is unique within its org. The Account `001A0000001` in org A is a different record from the Account `001A0000001` in org B, even if both represent the same company. When you consolidate, you move records from org B into org A, and the moved records get new IDs in org A. The old org B IDs no longer exist.
+
+Anything that referenced the old ID breaks. Related records that pointed at the org B Account now point at nothing, because their lookup field still holds the old ID. Downstream systems that stored the org B ID to track the customer now have a stale reference. If you do not plan for this, the consolidation succeeds at the data level and silently breaks every link that depended on the old IDs.
+
+The fix is external IDs and cross-references. Before the migration, you capture each record's source external ID. During the migration, you use those external IDs to relink related records to their new homes and to re-key downstream systems so they point at the new IDs. The external ID is the stable bridge between the old world and the new one, because it does not change when the record moves. This is what the exam's Q3 scenario is testing: downstream systems break because record IDs changed, and the prevention is using external IDs and cross-references to relink records and keep downstream links valid. Enabling more duplicate rules, turning off CDC, and increasing API limits do not preserve identity across orgs.
+
+
 ### Org-to-org integration
 
 When you cannot merge, you sync. Org-to-org integration moves the shared entities between orgs so each one has the data it needs. The entities that usually need syncing are the ones every org touches: Accounts, Contacts, and Products. A support org needs to see the customer's account even if the sales org owns it.
@@ -166,16 +177,6 @@ Here is the numbered walkthrough the exam expects you to be able to reason throu
 5. Use Data Pipelines and Data Connect for the managed sync and zero-copy sharing. Use Data Pipelines to move and transform the shared entities between orgs or from external stores. Use Data Connect to expose data to external platforms and query external data in place, without copying it. This is how you share data without building point-to-point ETL.
 
 6. For consolidation, build the migration plan around external IDs and cross-references. Because record IDs change on migration, you must capture the source external IDs and use them to relink related records and to re-key downstream systems. Plan for duplicate resolution across the merging orgs, since the same customer may exist in both source orgs under different records.
-
-## Why record IDs change on migration
-
-The exam trap about record IDs is worth its own section, because it is the most common way a consolidation breaks.
-
-A Salesforce record ID is unique within its org. The Account `001A0000001` in org A is a different record from the Account `001A0000001` in org B, even if both represent the same company. When you consolidate, you move records from org B into org A, and the moved records get new IDs in org A. The old org B IDs no longer exist.
-
-Anything that referenced the old ID breaks. Related records that pointed at the org B Account now point at nothing, because their lookup field still holds the old ID. Downstream systems that stored the org B ID to track the customer now have a stale reference. If you do not plan for this, the consolidation succeeds at the data level and silently breaks every link that depended on the old IDs.
-
-The fix is external IDs and cross-references. Before the migration, you capture each record's source external ID. During the migration, you use those external IDs to relink related records to their new homes and to re-key downstream systems so they point at the new IDs. The external ID is the stable bridge between the old world and the new one, because it does not change when the record moves. This is what the exam's Q3 scenario is testing: downstream systems break because record IDs changed, and the prevention is using external IDs and cross-references to relink records and keep downstream links valid. Enabling more duplicate rules, turning off CDC, and increasing API limits do not preserve identity across orgs.
 
 ## Exam Traps
 
