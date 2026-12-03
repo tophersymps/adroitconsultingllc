@@ -14,7 +14,19 @@ Lesson 35 gave you the method: profile, cleanse, deduplicate, transform, load th
 
 The exam frames the requirement as a decision task: given a customer scenario, recommend the techniques that ensure high data quality at load time, applying profiling, cleansing, dedup, transformation, mapping, and reconciliation to that situation. [^2] Every scenario question rewards the same move: start from what must be true after the migration, then work backward to the controls that make it true. That is the whole lesson, and everything below is practice at it.
 
-## The scenario approach: start from the outcome that must be true
+<TLDR>
+
+- Start every scenario from post-migration business truths and derive the exact quality controls that guarantee each outcome
+- Resolve identity across multiple sources via shared keys or normalized fields, apply survivorship, and load one golden record per entity
+- Map every source picklist to a valid target value or documented default, load parents before children, and resolve lookups by External ID
+- Route undecidable conflicts to a steward pre-load review queue and prove `loaded + merged + rejected = source count` before go-live
+
+</TLDR>
+
+
+## Deep Dive
+
+### The scenario approach: start from the outcome that must be true
 
 A migration is not successful because records loaded. It is successful because the org, after go-live, behaves a certain way. [^1] The way to design quality controls is to write down those post-migration truths first, then derive the checks that guarantee each one. [^1]
 
@@ -26,7 +38,7 @@ Each truth maps to one or more controls, and no control exists without a truth i
 
 ![Each post-migration business truth derives a concrete quality control: no duplicate customers maps to cross-source identity resolution, every account with a valid owner to an owner completeness check with a fallback, intact history to parent-before-child load order with external ID lookup, and reconciling pipeline totals to a post-load aggregate check against each source's reported total.](</diagrams/day-36-mg-1b-high-data-quality-at-load-scenarios/1-truth-to-control.png>)
 
-## Multi-source consolidation: resolve identity before you load
+### Multi-source consolidation: resolve identity before you load
 
 The hardest scenario is multi-source consolidation, and the exam returns to it because it is where migrations create their own problems. When you merge customer data from three source systems into a single Salesforce Account object, the same customer will almost certainly appear in all three extracts, each carrying a slightly different view. [^1] If you load each source's rows as they arrive, you load the same company three times, and the migration itself becomes the cause of the duplicates. [^1][^3]
 
@@ -38,7 +50,7 @@ The stewardship connection is direct. When survivorship cannot decide, when two 
 
 ![Three source extracts, each holding a slightly different view of the same customer, flow through a canonical model into cross-source matching by shared key or normalized fields, then survivorship picks the authoritative value per field, and one golden Account record is loaded per entity with undecidable conflicts routed to a steward before load.](</diagrams/day-36-mg-1b-high-data-quality-at-load-scenarios/2-identity-resolution.png>)
 
-## Field mapping and transformation: map the picklists and resolve the lookups
+### Field mapping and transformation: map the picklists and resolve the lookups
 
 Every migration that touches two different systems has to reconcile two data shapes, and the two places transformation fails most are picklist values and lookups. The exam tests both. [^1]
 
@@ -50,7 +62,7 @@ The mapping document is where all of this is recorded, and the exam treats it as
 
 ![Parent objects load before children: Accounts load first with the source key stored in an external ID field, Contacts upsert by that external ID as the lookup key, then Cases resolve their lookup to the already-loaded Account, so every parent exists before any child points at it.](</diagrams/day-36-mg-1b-high-data-quality-at-load-scenarios/3-load-order.png>)
 
-## Reject handling: every row is loaded, merged, or rejected with a reason
+### Reject handling: every row is loaded, merged, or rejected with a reason
 
 A migration that drops rows silently is a migration that has lost data it does not yet know is missing. [^1] The rule the exam rewards is simple and absolute: every source row must be accounted for as loaded, merged, or rejected with a documented reason. [^1]
 
@@ -62,7 +74,7 @@ The clean statement to hold for the exam: the migration is complete when loaded 
 
 ![The migration reconciles when loaded rows plus merged rows plus rejected rows equals the total in the source extract, rejected rows carry a documented reason and go to the error file, and key business aggregates like total open pipeline are checked by object and by source system against each source's reported total.](</diagrams/day-36-mg-1b-high-data-quality-at-load-scenarios/4-reconciliation.png>)
 
-## Stewardship and the pre-load review queue
+### Stewardship and the pre-load review queue
 
 Stewardship is where the quality decision stops being technical. When conflict resolution, picklist disposition, or field matching cannot be settled by a rule, a data steward decides it before the load. [^12] The steward is the named business owner of the data domain, the person who can say which source is authoritative for a phone number or whether an unmapped status becomes Unknown or maps to another value. [^12]
 
@@ -70,7 +82,7 @@ The mechanism is the pre-load review queue. Rows that need human judgment sit in
 
 Governance knots the whole thing together. The exam wants you to see migration as a governance event, not just a technical one. [^12] Quality thresholds, the maximum acceptable duplicate rate, the minimum acceptable completeness, must be agreed with the business in advance and measured during the migration. [^1][^12] When the migration runs, you measure the duplicate rate and the completeness against those agreed thresholds, and the passed or failed verdict goes back to the stewards and the business. [^12] You are not deciding in a vacuum whether the data is good enough. The business agreed to the standard, and the migration is audited against it. [^12]
 
-## Testing: dry-run at volume, UAT with real scenarios, validate downstream consumers
+### Testing: dry-run at volume, UAT with real scenarios, validate downstream consumers
 
 Every scenario answer closes with testing, and the exam tests your choices at three levels. [^1]
 
@@ -81,6 +93,53 @@ Second, dry-run at volume in a full sandbox. Volume is itself a dimension of qua
 Third, run user acceptance testing with real business scenarios. Have users exercise the org the way they will in production: open a record, run a report, process an approval, run the sales forecast. [^1] The migration is only proven when the people who consume the data can do their jobs on it.
 
 And validate the integrations that will consume the migrated keys. The external IDs you migrated are the keys other systems use to reach the org. [^3] If a downstream integration carries the old account key and expects it on the new record, the migration must confirm that every migrated key maps correctly and that no consumer is left pointing at a vanished value. [^3] A reconciliation of keys against the consumers who use them is part of the test plan, not an afterthought. [^1]
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Derive controls from post-migration business truths">
+
+Write down the outcomes that must hold after go-live, such as zero duplicate customers, valid owners, intact histories, and reconciling pipeline totals, and map each to a control.
+
+</Step>
+
+<Step title="Resolve cross-source identity and route ties to stewards">
+
+Harmonize sources into a canonical model, match on shared keys or normalized fields, apply survivorship rules for a single golden record, and send ties to a pre-load review queue.
+
+</Step>
+
+<Step title="Map picklists and load parents before children by External ID">
+
+Translate every source picklist value to a valid target value or documented default, load parent objects first with legacy keys, and resolve child lookups via External ID.
+
+</Step>
+
+<Step title="Account for every row with error files and reconciliation">
+
+Send invalid or orphaned rows to a rejects file with documented reasons, verify loaded plus merged plus rejected equals source counts, and reconcile key business aggregates.
+
+</Step>
+
+<Step title="Dry-run at volume, run UAT, and verify downstream keys">
+
+Execute unit tests on sample data, dry-run full volume in a full sandbox, validate real user workflows in UAT, and confirm downstream integrations resolve migrated External IDs.
+
+</Step>
+
+</Steps>
+
+
+**Post-migration truths and quality controls**
+
+| Business truth | Primary failure risk | Required quality control |
+| --- | --- | --- |
+| No duplicate customers | Three sources create three Accounts for one entity | Cross-source identity resolution, survivorship, and golden record |
+| Every Account has a valid owner | Sharing and reporting break at go-live | Owner completeness check with default owner or steward queue |
+| Historical Cases remain intact | Child records orphan or fail lookup resolution | Parent-before-child load order and External ID lookup keys |
+| Open pipeline matches legacy totals | Silent batch drops or unmapped stage values skew forecasts | Picklist mapping, rejects file, and per-source aggregate reconciliation |
+
 
 ## Config walkthrough: deciding the controls for a specific situation
 
@@ -98,13 +157,17 @@ When a customer hands you a migration scenario, this is the reasoning sequence t
 
 Each step is derived from the truths in step one, and steps four and five are what make the migration ready for production. [^1]
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, silently dropping invalid rows. [^1] A scenario presents a migration that loaded cleanly and says nothing about the failed rows. The answer is not to accept the clean load. Every source row must be loaded, merged, or rejected with a documented reason, and rejected rows go to an error file, not into a void. [^1] The empty success message is not proof; the reconciliation is. [^3]
 
 Trap two, loading multi-source data without cross-source identity resolution. [^1] This is the trap that recreates duplicates inside Salesforce, and it is the exact situation the quiz asks about. When the same customer comes from three sources and you load without first resolving identity across them, you load the same entity three times. [^3] The fix is identity resolution by shared key or external ID before load, with survivorship for conflicts. Bigger batch sizes, more validation rules, and per-source page layouts do nothing to stop cross-source duplicates, because none of them resolve identity. [^1][^3]
 
 Trap three, loading children before parents or using record names instead of external IDs. [^1] A child lookup resolves to a parent by a key, and if you match by name or load the child before its parent is in the org, relationships fail. [^9] The fix is to resolve lookups via external ID and load parents before children. [^9]
+
+</Callout>
 
 ## Worked example: the three-system migration gone right
 
@@ -121,6 +184,18 @@ You dry-run at volume, the users accept it against their real scenarios, and you
 ## Try it for yourself
 
 Write three tiny CSVs that each describe the same two customers with slightly different fields, one with a phone another lacks, one with the email both share, and a few picklist values that do not exist in a target you define. Run identity resolution by hand: match on the shared field, pick the survivor for each conflicting value, and write the rule that chose it. Then map every source picklist value to values in your target, assign an Unknown default where no mapping fits, and write the mapping document with the disposition of every unmapped value. Count the total rows in all three sources, and state, for each, whether it is loaded, merged, or rejected and why. When loaded plus merged plus rejected equals your source total, you have just run a scenario answer end to end. [^1]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Derive every migration quality control directly from a post-migration business truth rather than applying a generic checklist
+- Prevent multi-source duplicates by harmonizing to a canonical model, resolving identity before load, applying survivorship, and routing ties to a steward pre-load queue
+- Map all source picklist values to valid target values or documented defaults, load parents before children, and resolve lookups using External IDs
+- Require complete row accounting (`loaded + merged + rejected = source count`), business aggregate reconciliation, full-sandbox volume dry runs, UAT, and downstream key validation
+
+</KeyTakeaways>
+
 
 ## What's next
 

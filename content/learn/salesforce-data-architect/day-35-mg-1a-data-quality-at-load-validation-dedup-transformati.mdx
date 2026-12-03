@@ -16,7 +16,19 @@ This lesson, requirement mg-1a of the Data Migration domain, is about the differ
 
 Here is the core belief that underpins the whole objective, and I want you to hold it through every scenario question: migration quality is designed, not discovered. [^1] You do not find out after the load whether the data is good. You build the checks that decide it in advance, and you run them at every stage so that a bad row is stopped where it costs the least. The sequence the exam rewards is fixed and it is worth memorizing as a method: profile the source data, cleanse and normalize it, deduplicate it, transform it to the target model, load it, and reconcile it, with a validation gate at each step. [^1] Load is only the middle move, not the whole game. Everything the architect controls happens before and after it.
 
-## The core sequence: quality is designed, not discovered
+<TLDR>
+
+- Design quality before loading by running the fixed sequence: profile, cleanse and normalize, deduplicate, transform, load through validation gates, and reconcile
+- Suppress duplicates in staging before insert because post-load merging on live records is slow, manual, and error-prone at scale
+- Govern transformations with a versioned source-to-target mapping document signed off by data stewards who own survivorship rules
+- Prove readiness with a representative-volume dry run in a full sandbox where source count plus rejects equals loaded count
+
+</TLDR>
+
+
+## Deep Dive
+
+### The core sequence: quality is designed, not discovered
 
 A quality migration runs the same six moves in the same order, and the order is load-bearing. [^1] First you profile the source to learn its true state. Then you cleanse and normalize what you found, and deduplicate so the same entity appears once. Then you transform the clean rows into the shape the target expects, load them through validation gates, and reconcile counts and values against the source at the end. Do not let the list read as a menu you can pick from. It is a pipeline with hard dependencies: you cannot transform data you have not cleansed, and you should not load data you have not profiled, because the profiling tells you what cleansing and transformation rules to write in the first place.
 
@@ -24,7 +36,7 @@ Why does this sequence produce high quality while a straight load does not? Beca
 
 ![The six-step quality sequence runs in a fixed order: profile the source, cleanse and normalize, deduplicate, transform, load through validation gates, and reconcile, with a validation gate at every step and hard dependencies between stages](</diagrams/day-35-mg-1a-data-quality-at-load-validation-dedup-transformati/1-six-step-sequence.png>)
 
-## Profiling: learn the source's true state before you trust it
+### Profiling: learn the source's true state before you trust it
 
 The migration starts with a hard look at the source, and the honest name for it is profiling. [^1] You run diagnostics against the extract to answer the questions nobody can answer from the data dictionary alone: how many rows are actually complete, how many values are in the wrong format, how many times does the same customer appear, and how many records point at parents that are not there. Profiling is the reconnaissance that tells you what the cleansing and transformation rules need to handle and how much effort the whole migration is going to cost. [^1]
 
@@ -34,7 +46,7 @@ Profiling is not a formality. It drives concrete downstream decisions. A high nu
 
 ![Profiling findings drive the plan: null rates, invalid values, format inconsistencies, duplicates, orphaned references, and row completeness each set a concrete downstream decision such as defaults, normalization rules, a date normalizer, or the scale of the dedup problem](</diagrams/day-35-mg-1a-data-quality-at-load-validation-dedup-transformati/2-profiling-findings.png>)
 
-## Cleansing and normalization: make the data comparable
+### Cleansing and normalization: make the data comparable
 
 Once you know what is wrong, you fix the parts that make data incomparable, and that fix is cleansing and normalization. [^1] Cleansing removes or corrects errors: fix the encoding so accented characters survive, drop whitespace, correct a reversed name, repair a telephone number that lost its area code. Normalization standardizes values so that the same thing always looks the same: dates in one format, phone numbers in one shape, addresses in a canonical form, names in consistent case, and free-text values mapped onto controlled picklist values. [^1]
 
@@ -42,7 +54,7 @@ The point of normalization is that inconsistent data is harder to query, harder 
 
 Harmonization across sources belongs here too, and it connects to the master data management domain you studied earlier in this course. When the migration pulls customer data from more than one source system, each source brings its own formats, its own value conventions, and its own partial view of the customer. You harmonize those before loading, so that all sources agree on the format of a date and the meaning of a status value, and the reconciliation produces one coherent set of rows rather than several competing ones. This is why the exam links load-time quality to MDM: the harmonization must happen before the load, or you are storing the disagreement and calling it data. [^1][^17]
 
-## Deduplication before load: stop duplicates before they exist
+### Deduplication before load: stop duplicates before they exist
 
 Deduplication is where the sequence earns its keep, and the single most important lesson in this section is the timing. You deduplicate the extract before you load, by matching records within and across sources and merging or suppressing them before a duplicate ever exists in Salesforce. [^1] Loading first and deduplicating later is the expensive path the exam traps you into, and knowing why matters. [^1]
 
@@ -52,7 +64,7 @@ So the migration does deduplication as a pre-load step. You define match keys, t
 
 ![Deduplicate before load, not after: loading first and deduplicating later runs duplicate rules and merges on live records that need review and risk bad merges at volume, while deduplicating in staging on match keys produces one clean row before a duplicate ever exists in Salesforce](</diagrams/day-35-mg-1a-data-quality-at-load-validation-dedup-transformati/3-dedup-timing.png>)
 
-## Transformation and the mapping document: the migration contract
+### Transformation and the mapping document: the migration contract
 
 After cleansing and deduplication, you shape the clean rows into the form the target expects, and that shaping is transformation. [^1] Every source field maps to a target field, and the mapping comes with rules: a lookup resolved by external ID rather than by name, a value translated from the source's code to the target's picklist, a first and last name concatenated, an address field split into its component parts, a missing value filled with a default. [^1] Transformation is where the source's reality becomes the target's model, and it is why the architect documents the mapping rather than remembering it.
 
@@ -60,7 +72,7 @@ The mapping document is the contract of the migration, and the exam is explicit 
 
 The mapping document is also where stewardship starts to bite, because it encodes value judgments. Which region code maps to which picklist value is a business decision, not a technical one. Which source is authoritative for a conflicting field is a survivorship decision. Getting this signed off by the right people is what turns a contract into an approved one.
 
-## Validation gates, rejects files, and reconciliation
+### Validation gates, rejects files, and reconciliation
 
 Loading is not an act of faith. It runs through validation gates that reject what should not land, and those gates are the load-time quality control the requirement literally names. [^1][^2] There are two families of gates, and the exam expects both.
 
@@ -72,7 +84,7 @@ This is the gate pair the quiz tests, and holding it in one sentence is enough f
 
 ![Validation gates, rejects file, and reconciliation: target-side gates block bad rows at save time, pre-load gates reject them before the org, and a migration is done when source count plus rejects count equals loaded count](</diagrams/day-35-mg-1a-data-quality-at-load-validation-dedup-transformati/4-validation-gates.png>)
 
-## Stewardship: who owns the quality outcome
+### Stewardship: who owns the quality outcome
 
 Data quality at load time is not finally an engineering problem. It is a business ownership problem, and the requirement names it explicitly as stewardship. [^1][^2] Business stewards are the people who own the quality outcome for a given data domain. They decide survivorship when two sources disagree on a field value, which value wins and how conflicts resolve. They approve merges when deduplication proposes folding two records together. They sign off on the quality thresholds the migration has to meet, the acceptable null rate, the acceptable duplicate rate, the formats that count as valid. [^1]
 
@@ -80,13 +92,68 @@ The exam's framing is that migration is a business-owned activity with technical
 
 The governance lessons from earlier in the course apply directly here. Without a named owner for customer data, nobody is accountable when duplicates recur, and the quality gains of the migration quietly decay. The migration does not end the stewardship conversation. It is the moment the stewardship decisions get made for the records being brought in. [^12]
 
-## Testing: the dry run that makes production boring
+### Testing: the dry run that makes production boring
 
 Every quality migration is tested before it reaches production, and the test the exam wants you to name is a dry-run load at representative volume into a full sandbox, validated with mock business scenarios. [^1] A full sandbox is the environment that matches production data volume and configuration closely enough to surface real problems. [^5] You load at a representative volume, not a token sample, because scale itself is a dimension of quality. Volume-representative dry runs expose large data volume (LDV) performance issues and data-quality issues that a few hundred rows will never show. [^1] A skinny-table, an indexing problem, or a batch that times out under load only reveals itself when the volume is real. [^18]
 
 The dry run exercises the whole plan. You load the prepared, transformed data into the full sandbox at target volume and validate with mock business scenarios that a user will actually run, such as opening a record, running a report, and processing an approval. [^1] You reconcile the counts and spot-check records, comparing loaded values against the source for a sample on every critical field. [^1][^3] You review the rejects file and make sure the rejection rate and reasons match what the profiling forecast. [^1] And when the results match expectations, you get business and steward sign-off before production cutover. [^1] The dry run is not a rehearsal you can skip. It is the evidence that the migration is ready, and it is the gate the business signs. [^1][^5]
 
 Why spend the effort before go-live? Because a problem discovered in a dry run is cheap, discoverable by the team, and fixable in the plan. The same problem discovered after cutover is expensive, visible to users, and has to be fixed on live data. [^1][^5] That asymmetry is the entire justification for representative-volume testing, and the exam rewards the architect who states it plainly.
+
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Profile the source extract">
+
+Measure null rates, invalid values, format inconsistencies, duplicate volume, and orphaned parent keys to drive rules and effort estimates.
+
+</Step>
+
+<Step title="Cleanse and normalize formats">
+
+Fix encoding and typos, standardize dates, phone numbers, and addresses, and harmonize free-text fields across sources onto target picklist values.
+
+</Step>
+
+<Step title="Deduplicate in staging before load">
+
+Match records within and across sources using normalized keys and apply steward-approved survivorship rules so only one golden row enters Salesforce.
+
+</Step>
+
+<Step title="Transform against a versioned mapping contract">
+
+Document every source-to-target field rule, default value, and External ID lookup resolution in a versioned mapping file under change control.
+
+</Step>
+
+<Step title="Enforce pre-load and target validation gates">
+
+Run pre-load format and key checks alongside target required fields, validation rules, and unique indexed External IDs while capturing rejects with reasons.
+
+</Step>
+
+<Step title="Dry-run at volume and reconcile counts">
+
+Load representative volume into a full sandbox, confirm source count plus rejects equals loaded count, spot-check critical fields, and obtain steward sign-off.
+
+</Step>
+
+</Steps>
+
+
+**Load-time quality stages and controls**
+
+| Stage | Primary goal | Key artifact or control |
+| --- | --- | --- |
+| Profiling | Expose nulls, bad formats, duplicates, and orphans | Diagnostic counts driving transformation scope |
+| Cleansing and normalization | Make multi-source values uniform and matchable | Standardized dates, phones, addresses, and picklists |
+| Pre-load deduplication | Prevent duplicate entities from entering the org | Match keys, fuzzy/exact matching, survivorship rules |
+| Transformation | Shape clean rows to target Salesforce schema | Versioned source-to-target mapping document |
+| Validation and reconciliation | Stop bad rows and prove zero silent data loss | Pre-load checks, target rules, rejects file, count equation |
+| Dry-run testing | Catch LDV and business failures before cutover | Full-sandbox volume load and steward sign-off |
+
 
 ## Config walkthrough: running the six moves on a real migration
 
@@ -100,7 +167,9 @@ Here is the numbered walkthrough the exam expects you to reason through when a c
 
 Each step feeds the next, and the verification steps (4 and 5) are what turn a load into a migration. [^1]
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, loading first and deduplicating later. [^1] The scenario shows an extract that clearly contains duplicates, and the tempting answer is to load everything and let duplicate rules clean it up. That answer is wrong, because duplicates are cheaper to suppress before load than to merge after. [^1] Post-load cleanup runs on live records, requires review, and risks bad merges at volume. Deduplicate in staging before insertion. [^1][^8]
 
@@ -109,6 +178,8 @@ Trap two, migrating without a versioned mapping document. [^1] A scenario claims
 Trap three, skipping validation gates and reconciliation. [^1] A scenario declares the migration successful because the loader reported no errors, but nobody reconciled counts or reviewed a rejects file. That is not success. Row-count and value mismatches surface only after go-live, where they become user-visible. The answer is the rejects file, count reconciliation, and spot-checking before cutover. [^1][^3]
 
 ![The three exam traps: loading first and deduplicating later, migrating without a versioned mapping document, and skipping validation gates and reconciliation, each with the fix the cert rewards](</diagrams/day-35-mg-1a-data-quality-at-load-validation-dedup-transformati/5-exam-traps.png>)
+
+</Callout>
 
 ## Worked example: the two-system customer migration
 
@@ -127,6 +198,18 @@ The exam wants you to see what was not done here. Nothing was loaded to fix late
 Take any two CSV extracts you can create by hand, even toy data, and run the first three moves yourself. Make one file of customers with dates in one format and one with the same customers in another format, plus a few extra rows and a couple of free-text region values. Profile them, count the nulls and the format problems. Cleanse and normalize the dates and the region values by hand. Deduplicate by matching normalized names, and decide the survivor for one overlapping pair. This is the whole pre-load story, and it is exactly what an architect does before the load tool ever opens. [^1]
 
 Then, if you have a Developer Edition org, set up one target object with required fields, a validation rule, and an indexed External ID, and run a small load of a few rows that pass and a few that deliberately fail. Watch the loader's error file capture the rejects, and reconcile the count by hand. The empty success message is not the proof. The reconciliation is. [^3]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Quality is designed before load through a fixed pipeline: profile, cleanse and normalize, deduplicate in staging, transform, enforce validation gates, and reconcile
+- Never load duplicates to merge later in Salesforce; normalize values first, match on keys in staging, and apply steward-approved survivorship rules
+- Maintain a versioned source-to-target mapping document under change control and resolve all relationships via indexed External IDs
+- Treat a representative-volume full-sandbox dry run, a rejects file, and count plus spot-check reconciliation as mandatory gates before cutover
+
+</KeyTakeaways>
+
 
 ## What's next
 

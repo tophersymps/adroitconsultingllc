@@ -16,6 +16,16 @@ Here is the distinction that matters. Ordinary skew is a distribution problem yo
 
 That third option is the one architects underuse, and it is the one this objective tests most often. A live roll-up summary on a master-detail relationship with ten million children is not a performance setting. It is a design decision with a cost you pay on every single child write, forever, and it can be replaced with a scheduled number that nobody can tell apart from the live one except the row lock log. [^2]
 
+<TLDR>
+
+- Keep ownership and parent-child concentrations below Salesforce's 10,000-record warning line, and read skew as a ratio of records to hot owners or parents
+- Fix extreme ownership skew by distributing records across a pool of roleless (or top-of-hierarchy) integration users or queues, never by adding sharing rules
+- Fix extreme master-detail lookup skew by replacing live roll-up summaries with scheduled aggregations and sharding hot parents via intermediate parents, split pseudo-parents, or Big Objects
+- Mitigate load locking by grouping batches by parent ID first and falling back to Bulk API serial mode, while avoiding unchunked mass reparenting
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### The difference between skew and extreme skew
@@ -132,6 +142,60 @@ Skew that nobody measured becomes skew nobody can explain. The measurements are 
 
 Records per owner, grouped by object, sorted descending. One row with seven or eight digits is your ownership skew. Children per parent, grouped on the lookup or master-detail field, with a threshold report at 10,000 and an alert well before it. [^3] Then time the operation: measure a bulk load, a sharing rule save, and a full recalculation before and after each change, because the degradation is gradual and the baseline is the only thing that proves it. Row lock timeout alerts exist as a proactive monitoring feature and they name the object and operation, which is how you find the hot parent without guessing. [^13] Finally, query plans and selective filters matter here for the same reason they matter in lesson 29: a query that scans a skewed parent is slow regardless of how the data is distributed.
 
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Measure owner and parent concentrations">
+
+Aggregate record counts by `OwnerId` and by parent lookup fields to find objects crossing the 10,000-record warning line or showing extreme ratios.
+
+</Step>
+
+<Step title="Distribute ownership and isolate high-volume owner roles">
+
+Partition new loads across a pool of integration users or queues, remove unnecessary roles or place them at the hierarchy top, and exclude them from sharing-rule groups.
+
+</Step>
+
+<Step title="Shard skewed parent-child relationships">
+
+Introduce intermediate parents, split hot pseudo-parents with a canonical reconciliation ID, or move cold high-volume child details into a Big Object or External Object.
+
+</Step>
+
+<Step title="Replace live roll-ups with scheduled aggregations">
+
+Deploy a scheduled Batch Apex or external Bulk API job writing totals to a denormalized parent field, verify parity, and only then remove the live roll-up summary.
+
+</Step>
+
+<Step title="Reorganize batches and defer sharing during bulk moves">
+
+Sort child files by parent ID before loading, fall back to Bulk API serial mode when needed, chunk any reparenting off-peak, and defer sharing with a full post-load recalculation.
+
+</Step>
+
+<Step title="Consolidate rules and flatten the role hierarchy">
+
+Merge redundant sharing rules, keep the role hierarchy within 10 levels, audit high-volume record teams, and use Controlled by Parent where security allows.
+
+</Step>
+
+</Steps>
+
+
+**Extreme skew mitigation patterns**
+
+| Skew type | Structural fix | Operational relief and trade-off |
+| --- | --- | --- |
+| Ownership skew | Pool of roleless or top-role integration owners | Defer sharing during bulk loads; always run full recalculation afterward |
+| Parent-child with live roll-up | Scheduled aggregation to denormalized parent field | Trades real-time freshness for write throughput |
+| Hot parent fan-out | Intermediate parents or split pseudo-parents | Adds roll-up layers or canonical ID reconciliation cost |
+| Unbounded cold child history | Move detail rows to Big Object or External Object | Requires indexed Async SOQL or live callouts instead of standard related lists |
+| High-volume reparenting | Off-peak chunked Batch Apex or Bulk API with checkpoints | Prevents dual-parent lock races and timeout failures |
+
+
 ## Configuration Walkthrough
 
 Work these in order on a real org. The sequence matters, because most remediation projects fail by starting at step five.
@@ -149,6 +213,8 @@ Work these in order on a real org. The sequence matters, because most remediatio
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: leaving one integration user as owner of tens of millions of records.** Ownership skew degrades sharing recalculation with no hot parent anywhere in the model, so it hides from every relationship-shaped diagnostic you run. [^3] The fix is distributing owners, not adding rules. Answer choices that increase sharing calculation (more rules) or change security structure (remove the hierarchy) do not address the concentration. [^3][^5]
 
 **Trap two: keeping a live roll-up on an extremely skewed master-detail relationship.** Each child write locks the parent, and the roll-up makes the parent's stored aggregate stale on top of that. [^2][^6] Replace it with a scheduled aggregation written to a denormalized field, and if the question also asks about contention, shard the relationship with intermediate parents. Adding another roll-up to the same hot parent compounds the problem.
@@ -156,6 +222,8 @@ Work these in order on a real org. The sequence matters, because most remediatio
 **Trap three: attempting a mass reparent of high-volume children.** Reparenting at volume fans lock acquisition and cascade work across millions of records, producing timeouts and lock errors. [^6] It does not change data types, disable validation rules, or strip external ids, so those distractors are always wrong. The defensible answer is chunked, off-peak, retried, and checkpointed.
 
 **Trap four: treating deferred sharing as a permanent fix.** Deferring is a maintenance window tool. It requires enabling by Support, it must be followed by a full recalculation, and it does not defer every sharing operation. [^5][^11] Recommending it as the resolution to structural skew is a wrong answer dressed as an operational one.
+
+</Callout>
 
 ## Try It
 
@@ -166,6 +234,18 @@ Second, the two-answer question. Which two are advanced mitigations for extreme 
 Third, write the sentence you would say in a design review about reparenting two million children in one job. Something close to: "That fans lock acquisition and cascade work across millions of records and will time out, so we chunk it by parent, run it off-peak in serial batches with retries, and checkpoint each chunk." Then add the part most people leave out, which is what you do before any of that: verify the new parent distribution actually fixes the skew, so you are not just moving the hot record.
 
 As a fourth exercise, sketch the numbers you would put in a one-page skew assessment for a service org with 200 million cases: records per owner, cases per account, share row count for the top ten owners, time to save a sharing rule, and row lock timeout rate over the last 30 days. If you can name those five measures, you can run the assessment.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat Salesforce's 10,000-record ownership and parent-child guidelines as ratio warning lines against sharing and lock work rather than isolated caps
+- Eliminate extreme ownership skew by distributing records across roleless (or top-of-hierarchy) owners and queues, never by adding sharing rules
+- Break extreme master-detail contention by replacing live roll-up summaries with scheduled aggregations and sharding hot parents via intermediate parents, split parents, or Big Objects
+- Group Bulk loads by parent ID before falling back to serial mode, chunk unavoidable reparents off-peak, and always pair deferred sharing with a full post-load recalculation
+
+</KeyTakeaways>
+
 
 ## What's Next
 

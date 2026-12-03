@@ -14,6 +14,15 @@ Lesson 7 built the mechanics: what a Big Object is, the composite primary key an
 
 The mechanics from Lesson 7 are the constraint that makes the decision real. A Big Object is append and scale oriented. [^7][^8] It trades away triggers, validation rules, roll-ups, standard reporting, and the editing UI. [^3][^9] So the decision is less "which store holds the most data" and more "which store matches how the data is used." Everything in this lesson flows from that framing.
 
+<TLDR>
+
+- Keep interactive, editable, or relationship-heavy records in standard or custom objects, even at high volume where archiving or indexing is needed
+- Move append-only, multi-hundred-million-row history that must stay on-platform into a Big Object, and delete archived rows from the source object
+- Virtualize data that must never be copied onto Salesforce with an External Object (`__x`), and push data Salesforce never serves to an off-platform store
+- Use scheduled Async SOQL jobs to summarize Big Object events onto a standard or custom object for dashboards and reports
+
+</TLDR>
+
 ## Deep Dive
 
 ### When a Big Object is the right choice
@@ -82,6 +91,51 @@ Consider the customer who needs a single view that blends recent interactive rec
 
 The anti-pattern is using a Big Object as the primary transactional store for a UI-driven process. It fails on every axis. Users cannot page through billions of rows, there is no page layout or detail page, there is no standard reporting, and there are no validation rules or relationships. [^3][^9] A UI that renders records and a Big Object are incompatible by design. If a scenario describes a screen that people work in, the store is an sObject, and a Big Object selected for that scenario is a wrong answer.
 
+**Four storage options compared across scenario criteria**
+
+| Storage option | Data location and copy | Interactive UI and reporting | Best scenario fit |
+| --- | --- | --- | --- |
+| Standard / custom object | Stored on-platform in sObject tables | Full UI, validation, sharing, and Report Builder | Active, editable records needing relationships and rules |
+| Big Object (`__b`) | Stored on-platform at billion-row scale | No editing UI or direct reports; Async SOQL summaries | Long-retention, append-only archives and event streams |
+| External Object (`__x`) | Virtualized off-platform via Salesforce Connect | Read/search via adapter; no master-detail or roll-ups | Blending external data without copying it onto Salesforce |
+| Off-platform store (lake / warehouse) | Stored outside Salesforce | Not natively queryable in Salesforce UI | Analytics and bulk retention Salesforce never needs to serve |
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Profile the workload and retention boundary">
+
+Separate interactive records that users edit and report on from append-only history or external data that Salesforce only references.
+
+</Step>
+
+<Step title="Match the scenario to the right store">
+
+Assign active working sets to sObjects, on-platform archives to Big Objects, uncopied external records to External Objects, and non-Salesforce analytics to off-platform storage.
+
+</Step>
+
+<Step title="Lock the Big Object index to the lookup prefix">
+
+Before creating an archival or event Big Object, order its composite key fields to match the compliance or aggregate query prefix.
+
+</Step>
+
+<Step title="Archive and delete from the source object">
+
+Run Bulk API or ETL jobs to copy aged records into the Big Object and then delete those archived rows from the source sObject to recover performance.
+
+</Step>
+
+<Step title="Schedule Async SOQL summaries or hybrid views">
+
+Aggregate raw Big Object events into a standard summary object for dashboards, or blend native recent records with External Objects when history stays off-platform.
+
+</Step>
+
+</Steps>
+
 ## Configuration Walkthrough
 
 These five steps turn the archival decision into a working design. They mirror the reasoning the exam expects you to be able to walk through for a given scenario.
@@ -98,11 +152,15 @@ These five steps turn the archival decision into a working design. They mirror t
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: choosing a Big Object for an interactive user workflow.** A Big Object lacks editing, page layouts, and standard reporting. [^3][^9] When a scenario describes users working records in the UI, the store is a standard or custom object, and a Big Object is the decoy. This is the trap the exam tip names: Big Object means append, scale, and extract, and if users edit it or report on it interactively, it is the wrong store.
 
 **Trap two: forgetting to delete the archived source records.** Moving rows into an archive without removing them from the standard object gains nothing. [^7] The big object still carries the rows, the source still scans them, and the performance wall stays. The archival pattern only pays off when the source is emptied.
 
 **Trap three: assuming a Big Object replaces a data warehouse.** If the platform never needs to serve the data, an off-platform store is cheaper and better suited. [^1] A Big Object is the right home for on-platform retention, not a substitute for a warehouse when the consumers live outside Salesforce.
+
+</Callout>
 
 ## Try It
 
@@ -111,6 +169,17 @@ Knock out the two patterns on paper before you touch Setup. First, take the serv
 Second, design an event pipeline. Events stream into a Big Object, a scheduled Async SOQL job aggregates them, and the summaries land in a standard object that the dashboard reads. [^1][^8] Write the index that supports the aggregate, and confirm the summary object is the only thing Report Builder ever touches.
 
 Then test the negative boundary. Given the customer who needs recent interactive records blended with ten years of history without duplicating the history, explain why the fit is a hybrid: recent records native, old history virtualized through an External Object. [^2][^13] That scenario is exactly where a Big-Object-only or external-only answer goes wrong, and being able to say why is the difference between a correct store choice and a plausible one.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Choose a Big Object only when volume is massive, writes are append-only, retention must stay on-platform, and users do not need interactive edits or direct reports
+- In the archival pattern, copying aged records to a Big Object accomplishes nothing until you delete the archived rows from the source standard or custom object
+- Use the aggregate-and-report loop (Async SOQL writing summaries to an sObject) whenever dashboards must visualize high-volume Big Object data
+- Combine native sObjects for active windows with External Objects or off-platform stores when history must stay uncopied or outside Salesforce
+
+</KeyTakeaways>
 
 ## What's Next
 

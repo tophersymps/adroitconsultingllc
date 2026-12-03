@@ -16,6 +16,15 @@ The core idea to hold across every pattern in this lesson is that the durable fi
 
 ![A comparison table of the four durable patterns that spread a skew concentration: polymorphic relationship, junction object, intermediate (shard) parent, and denormalization, each with the skew it removes, how it spreads the concentration, and the cost you trade.](</diagrams/day-10-dm-5b-data-skew-scenarios-avoidance-and-design-patterns/1-four-durable-patterns.png>)
 
+<TLDR>
+
+- Durable skew avoidance changes the data model shape: polymorphic lookups, junction objects, intermediate shard parents, or denormalization
+- Use polymorphic fields (`WhatId`, `WhoId`) to fan interactions across natural parent objects, and junction objects to flatten many-to-many links laterally
+- Insert intermediate shard parents for genuine high-volume one-to-many trees, and denormalize shared hot values onto children to remove parent lock traffic
+- Deferring sharing and off-peak loads reduce blast radius only; always replace hot roll-up summaries with scheduled aggregates and distribute ownership
+
+</TLDR>
+
 ## Deep Dive
 
 ### Polymorphic relationships: spreading references across multiple parents
@@ -84,6 +93,51 @@ Roll-up summary fields are the first. A roll-up summary computes an aggregate on
 
 Ownership skew avoidance is the second. A single user or queue should never own tens of millions of records, because sharing recalculation churn on that one owner becomes a bottleneck. [^2][^8] On bulk loads, route records to queues or to multiple integration users, and rotate owners, so no one owner accumulates the set. [^1][^8][^9] Ownership skew can exist with no hot parent at all, so it needs its own mitigation independent of the parent-child patterns. [^8]
 
+**Durable skew-avoidance patterns compared**
+
+| Design pattern | Skew scenario it solves | How it spreads concentration | Trade-off accepted |
+| --- | --- | --- | --- |
+| Polymorphic relationship | Interactions piling onto one customer parent | Fans references across multiple parent object types (`WhatId` / `WhoId`) | Harder reporting and `TYPEOF` branching in SOQL |
+| Junction object | Naive one-to-many piling links on one product or entity | Creates lateral link rows between two balanced parent objects | Extra row storage; fails if either parent stays ultra-high-volume |
+| Intermediate (shard) parent | Genuine one-to-many where one parent owns millions of children | Splits children across stable division or segment parents | Added lookup depth and partition maintenance |
+| Denormalization | Hot paths reading or locking a shared parent attribute | Copies or computes the attribute on the child record | Sync mechanism required to prevent value drift |
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Choose the structural pattern that removes concentration">
+
+Match the hotspot to a polymorphic lookup, a two-parent junction object, an intermediate shard parent, or child-level denormalization.
+
+</Step>
+
+<Step title="Verify both ends of any junction or shard split">
+
+Confirm neither junction parent is an extreme fan-out point and choose a stable shard axis such as region or division to avoid future reparenting.
+
+</Step>
+
+<Step title="Denormalize hot attributes with automated sync">
+
+Move frequently read parent attributes onto the child via formula or automated sync so hot child paths stop acquiring parent locks.
+
+</Step>
+
+<Step title="Replace skewed roll-ups with scheduled aggregates">
+
+Swap native roll-up summaries on high-volume relationships for scheduled Flows, Apex batches, or Async SOQL jobs writing to a denormalized parent field.
+
+</Step>
+
+<Step title="Pair structural fixes with ownership distribution">
+
+Distribute bulk-loaded owners across queues or integration users and defer sharing during loads, treating scheduling as operational relief alongside the model fix.
+
+</Step>
+
+</Steps>
+
 ## Configuration Walkthrough
 
 These five steps put the patterns into Setup in the order the exam expects you to reason about them. They mirror the configuration moves Salesforce recommends for large, skewed loads. [^8][^9]
@@ -100,11 +154,15 @@ These five steps put the patterns into Setup in the order the exam expects you t
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: keeping a roll-up summary on a massively skewed master-detail relationship.** A roll-up summary on a skewed relationship locks the hot parent on every child update and amplifies contention. [^3] Replacing it with a scheduled aggregate written to a denormalized field delivers the same number without the per-write parent lock. [^1][^8] Do not mistake the convenient roll-up for a safe one on a skewed distribution.
 
 **Trap two: building a junction object but leaving one side as a single ultra-high-volume parent.** A junction only spreads skew when both parents are reasonable fan-out points. [^1] If you join a hot parent to a junction, every relationship still piles onto that one record and you have relocated the concentration, not removed it. Check both ends of the junction before you treat the pattern as a fix. [^6]
 
 **Trap three: believing deferring sharing fixes skew.** Deferring sharing calculation and operating off-peak reduce the impact of a load, but they do not change the model's structural concentration. [^1][^8] The hot parent and the overloaded owner are still there afterward. The durable fix changes the shape through a polymorphic relationship, a junction, an intermediate parent, or denormalization, and the architect must say which one and what it costs. [^1]
+
+</Callout>
 
 ## Try It
 
@@ -115,6 +173,17 @@ First, the classic: one Account holds 5 million related Notes, and any update to
 Second, work the two-pattern question. Which two designs help avoid data skew? A polymorphic relationship that fans references across multiple parents, and a junction object that distributes many-to-many relationships. [^1] Be ready to say why the others fail: a single queue owning all integration-loaded records creates ownership skew, and a roll-up summary on the most-referenced parent worsens lock contention. [^1][^3][^8]
 
 Third, test the denormalization trade. Your org has one shared segment value living on a parent, and every child operation resolves that parent lookup and pays the lock. [^7] Explain why denormalization mitigates the skew: copying the value onto the child removes the need for the hot parent lookup on frequent paths and eases locking, because the value is already on the child. [^1][^7] It does not encrypt records, archive them to a Big Object, or increase the fan-out; it carries the value on the child. [^7] Then name the cost of that choice, the duplication that must be kept in sync automatically, so the interviewer sees you understand the trade and not just the trick. [^7]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Polymorphic relationships (`WhatId`, `WhoId`) and balanced junction objects prevent lookup skew by dispersing references across multiple parent objects and records
+- Intermediate shard parents break single-parent lock contention in genuine one-to-many hierarchies when partitioned on a stable attribute
+- Denormalizing hot parent attributes onto child records eliminates parent lookup locks on frequent paths at the cost of automated sync
+- Deferring sharing calculation and running off-peak loads only shrink the operational blast radius; durable skew fixes change the model shape and remove hot roll-up summaries
+
+</KeyTakeaways>
 
 ## What's Next
 

@@ -14,7 +14,19 @@ For two lessons straight you have been moving data. Lesson 31 taught you to arch
 
 The exam guide phrase the requirement as a decision: given a customer scenario, decide when to use virtualized data and describe the virtualized data options, which include External Objects, Salesforce Connect adapters, and Data Connect for sharing without copying. [^1] Everything in this lesson is a way of making that decision well. You will learn what virtualization actually is, what Salesforce Connect and External Objects give you, what each adapter is for, what constraints you inherit the moment you choose an External Object, and when the whole approach is the wrong call and you should copy instead. That last part matters. An architect who can only virtualize is as limited as one who can only copy. The skill is choosing between them.
 
-## What virtualization is and the problem it solves
+<TLDR>
+
+- Virtualize volatile, remote, or residency-bound data with Salesforce Connect instead of copying it into Salesforce
+- Copy stable, high-use data when the org needs native reporting speed, validation rules, flows, or master-detail roll-ups
+- Every External Object requires an External ID, is read-only by default, supports only lookup-family relationships, and inherits source latency
+- Use Data Connect zero-copy sharing for analytical-scale federation with external warehouses and lakes rather than record-by-record lookups
+
+</TLDR>
+
+
+## Deep Dive
+
+### What virtualization is and the problem it solves
 
 Virtualization exposes data that lives outside the Salesforce database as if it were Salesforce data, without copying it into the org. [^2] The data stays where it physically lives, in an ERP, a warehouse, a data lake, or another Salesforce org, and Salesforce reaches it on demand through a live connection. From the user's point of view, they open a tab, run a list view, pull up a record detail page, see a related list, and the external data looks like any other Salesforce object. Behind the scenes there is no copy being kept in sync. Every access goes out to the external system and comes back.
 
@@ -22,7 +34,7 @@ The problem virtualization solves is specific and worth stating precisely: I nee
 
 The trade-off is that virtualization is not free. You are trading storage cost and sync complexity for a live dependency on an external system. Every query that touches an External Object crosses a network boundary, so latency, the external source's performance, and its rate limits are now part of your Salesforce experience. [^4] That is the price of not copying, and a good architect prices it before committing.
 
-## Salesforce Connect and External Objects
+### Salesforce Connect and External Objects
 
 Salesforce Connect is the mechanism that makes virtualization real. It lets users view, search, and modify data stored outside the org by mapping data in an external system to External Objects inside Salesforce. [^2] Instead of copying rows into a standard or custom object, Salesforce Connect accesses the external data on demand through web service callouts. Each External Object maps to a table in the external system, and each External Object field maps to an accessible column in that table. [^4]
 
@@ -32,7 +44,7 @@ By default External Object records are read-only. [^2] You can enable writable E
 
 ![How virtualization reaches external data: a user touches a list view, record page, related list, or SOQL query, Salesforce Connect maps it to an External Object, and a live callout fetches the data from the external source (ERP, warehouse, data lake, or another org) with no copy kept in the org](</diagrams/day-33-lv-3a-virtualized-data-fundamentals-external-objects-sal/1-how-virtualization-reaches-external-data.png>)
 
-## The adapters: OData, cross-org, and custom
+### The adapters: OData, cross-org, and custom
 
 Salesforce Connect does not talk to every external system the same way. It uses a protocol-specific adapter, and you choose the adapter when you define the external data source. [^2] The requirement names OData, cross-org, and custom adapters explicitly, so know all three and the scenarios each fits. [^1]
 
@@ -46,7 +58,7 @@ Salesforce has since added other adapters that the exam guide, written against a
 
 ![Choose the Salesforce Connect adapter by what the source is: OData 2.0/4.0/4.01 for any OData producer such as SAP and Microsoft, cross-org for another Salesforce org, custom Apex for any store no packaged adapter reaches, and newer adapters for DynamoDB, SQL, GraphQL, Archive, and Privacy Center](</diagrams/day-33-lv-3a-virtualized-data-fundamentals-external-objects-sal/2-choose-the-adapter.png>)
 
-## The cross-org adapter in depth
+### The cross-org adapter in depth
 
 The cross-org adapter deserves its own section because it is the cleanest answer to a very common scenario: you have two (or twenty) Salesforce orgs, and one of them needs to see another's data without duplicating it. Lesson 24 covered consolidating versus integrating across multiple orgs. The cross-org adapter is the live, no-copy option in that toolset.
 
@@ -56,7 +68,7 @@ A key detail to teach because the exam loves it: relationship and lookup fields 
 
 Writes through the cross-org adapter are possible but carry consequences. When you update an External Object that maps to a provider org, the write goes to the provider as if it came through the REST or SOAP API, so the provider's validation rules and flows fire normally. [^3] That is usually what you want, but it means an update from the subscriber org can trigger provider-side automation you need to plan for.
 
-## The hard constraints of External Objects
+### The hard constraints of External Objects
 
 External Objects behave like custom objects right up to the point where they do not. The constraint list is one of the most directly testable facts in this lesson, and the exam's Q2 is built on exactly it. Walk through each limit and know why it exists.
 
@@ -72,7 +84,7 @@ There is a fuller list of unsupported features worth having in your head even th
 
 ![The hard constraints of External Objects: they lack master-detail children, roll-up summaries, validation rules, formula fields, record types, activities, attachments, and standard record-level security, while every one requires an External ID and supports only lookup, external lookup, and indirect lookup relationships](</diagrams/day-33-lv-3a-virtualized-data-fundamentals-external-objects-sal/3-hard-constraints-of-external-objects.png>)
 
-## When to virtualize, when to copy
+### When to virtualize, when to copy
 
 With the constraints laid out, the decision itself becomes clear. The exam tip for this lesson states it as a compact rule: virtualize volatile, remote, or residency-bound data, and copy stable data that needs native speed, validation, automation, and reporting. [^1] Expand that into the reasoning the scenario questions reward.
 
@@ -84,13 +96,67 @@ Notice where the boundary snap is. Volatile and remote trends push to virtualiza
 
 ![Virtualize or copy: run each dataset through change frequency, residency, volume, and required features. Virtualize volatile, residency-bound, too-large-to-copy, or real-time data; copy stable, high-use, platform-critical data that needs native speed, validation, automation, and reporting](</diagrams/day-33-lv-3a-virtualized-data-fundamentals-external-objects-sal/4-virtualize-or-copy.png>)
 
-## Data Connect: zero-copy analytics sharing
+### Data Connect: zero-copy analytics sharing
 
 Salesforce Connect handles the operational data access problem: a user, a flow, or a report pulls a live record. It is transactional and interactive. There is a second, larger class of sharing that the requirement calls out separately: Data Connect, for sharing large-scale analytical data without copying. [^1] This is the complement to Connectivity, targeting the analytics side of the house rather than the record-by-record side.
 
 Product naming here moves with releases, so hold the capability and confirm the current name in the release you are working against. Historically the exam guide calls this Data Connect, and it sits in the Data Cloud (now branded Data 360) platform as part of its zero-copy data-sharing story. [^3] The capability is zero-copy data sharing and federation: Salesforce shares data with external data lakes and warehouses such as Snowflake, Google BigQuery, Databricks, and Amazon Redshift, or reads from them, without duplicating the data in a second store. [^10] Data shares, data share targets, and data pipelines drive the integration flow, letting you mount a store as if it were native and query it without copying it. [^10] Because Data 360 naming and feature specifics change every few releases, check the current product documentation for exactly what the feature is called and what it supports in your release.
 
 The reason this matters for the Platform Data Architect is that virtualization is not only about a user clicking a record. When a data warehouse must consume Salesforce data at analytical scale, or Salesforce analytics must consume a warehouse at scale, you do not want to duplicate tens of billions of rows into a second store. Zero-copy sharing lets both sides read the same data in place. [^10] It is virtualization at the analytics tier rather than the record tier, and a complete virtualization answer on this exam names both tiers: Salesforce Connect for live record access, Data Connect / zero-copy for analytical-scale sharing without copying.
+
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Classify each dataset as virtualize or copy">
+
+Evaluate change frequency, residency rules, volume, and required native features so volatile or residency-bound data virtualizes while platform-owned data copies.
+
+</Step>
+
+<Step title="Select and configure the Salesforce Connect adapter">
+
+Create an external data source using the OData adapter for OData producers, cross-org for another Salesforce org, DynamoDB/SQL/GraphQL where supported, or custom Apex.
+
+</Step>
+
+<Step title="Synchronize tables and anchor the External ID">
+
+Sync the external data source into External Objects and map the standard External ID field to a unique key from the external system.
+
+</Step>
+
+<Step title="Model relationships within External Object limits">
+
+Use indirect lookups to match external keys against native Unique External ID fields, and use external lookups between External Objects without master-detail relationships.
+
+</Step>
+
+<Step title="Add Data Connect for analytical-scale sharing">
+
+Create Data 360 data shares and share targets when external data warehouses or lakes must query large datasets in place without replication.
+
+</Step>
+
+<Step title="Plan for source latency and API limits">
+
+Design filtered queries, pagination, and caching strategies because every External Object interaction executes a live callout to the external source.
+
+</Step>
+
+</Steps>
+
+
+**Virtualization and copy options**
+
+| Option | Primary tier | Best fit | Key constraint |
+| --- | --- | --- | --- |
+| Salesforce Connect (OData 2.0/4.0/4.01) | Transactional record access | External ERPs and services exposing OData | Requires External ID and relies on source speed |
+| Salesforce Connect (Cross-Org) | Transactional record access | Live read/write across multiple Salesforce orgs | Provider lookups sync as ID text until rebuilt as external lookups |
+| Salesforce Connect (Custom Apex) | Transactional record access | Proprietary APIs with no packaged adapter | Requires building and maintaining Apex Connector Framework code |
+| Data Connect (Data 360 zero-copy) | Analytical-scale sharing | Bidirectional querying with Snowflake, BigQuery, Databricks, Redshift | Built for analytics federation rather than UI record pages |
+| Copy to native Custom Object | On-platform storage | Stable data needing flows, validation rules, and fast reports | Consumes org storage and requires ongoing sync |
+
 
 ## Config walkthrough: standing up virtualized data
 
@@ -108,7 +174,9 @@ Here is the numbered walkthrough the exam expects you to reason through when you
 
 6. Monitor external latency, rate limits, and source performance, and design caching and pagination where the source is slow. [^5] Because every External Object access is a live callout, plan the query patterns, the paging behavior, and any caching so the user experience holds up. [^5]
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, expecting an External Object to behave like a native object. An architect who builds a list view on an External Object they never intended to be read live, or relies on a roll-up over external data, or makes an External Object the detail in a master-detail, will be surprised at deploy time. [^4] The fix is to design within the constraints from the start: no roll-ups, limited relationship types, no master-detail child, and an external-performance dependency that shows up in the UI. The exam's Q2 is this trap in multiple-choice form.
 
@@ -117,6 +185,8 @@ Trap two, virtualizing data that the platform must automate, validate, or report
 Trap three, forgetting that external systems need an External ID and that latency surfaces in the UI. [^1] If you stand up an External Object without a unique external key, the integration has no anchor. If you ignore rate limits and source response time, your users experience the slowness on every lookup, list view, and report. [^4][^5] The fix is to establish the External ID up front and to design for latency: filtered queries, pagination, monitoring, and caching where the source cannot keep up. The exam's Q1 is the mirror image of good practice: live, volatile external data that changes constantly is exactly what virtualization (not a nightly copy, not a Big Object) is for. [^1]
 
 ![The three exam traps: treating an External Object like a native object, virtualizing data the platform must own for speed and validation, and forgetting the External ID and the latency that surfaces in the UI, each with its fix](</diagrams/day-33-lv-3a-virtualized-data-fundamentals-external-objects-sal/5-the-three-exam-traps.png>)
+
+</Callout>
 
 ## Worked example: live inventory from an OData source
 
@@ -135,6 +205,18 @@ Counter it with Q3's scenario to see the other side of the coin. If that same co
 In a Developer Edition org with Salesforce Connect available, stand up a miniature version of the Q1 pattern with the cross-org adapter, which is the easiest adapter to reach in a sandbox because the provider is another org you control. Create a simple custom object in a second Developer Edition org to act as the inventory source, give it a unique external key, and populate a few rows. In your subscriber org, create a cross-org external data source pointing at the provider, synchronize it so the source object becomes an External Object, and confirm the External ID defaulted to the source object's key.
 
 Then test a relationship. Add an indirect lookup field on the External Object and relate it to a native parent whose Unique External ID field you populated to match the source keys. Open a parent record and confirm the related External Object list resolves live. Now change a value in the provider org and refresh: the subscriber shows the new value, because there is no copy. Finally, try the write path if your cross-org source supports it, update an External Object record from the subscriber, and confirm the change landed in the provider (and fired its validation rules). The point is to feel the whole stack, the adapter choice, the External ID anchor, the indirect lookup bridge, the live no-copy freshness, and the constraints that come with them, on data small enough to inspect. That identical sequence on production inventory is the entire lesson.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Virtualize data that is volatile, residency-bound, or too large to replicate economically; copy stable data that requires native speed, validation rules, automation, and fast reporting
+- Choose the Salesforce Connect adapter by source type: OData 2.0/4.0/4.01 for OData producers, cross-org for another Salesforce org, and custom Apex only when no packaged adapter fits
+- Design within External Object limits: every External Object requires an External ID, cannot be a master-detail child or support roll-up summaries, and relies on external source performance
+- Pair Salesforce Connect for record-level live access with Data Connect zero-copy sharing for analytical-scale data federation with external warehouses
+
+</KeyTakeaways>
+
 
 ## What's next
 

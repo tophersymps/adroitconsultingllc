@@ -16,7 +16,18 @@ The requirement is explicit about what it wants you to do: given a customer scen
 
 Everything in this lesson traces back to one premise: compliance is a property of the running system, not of a configuration you set once. A design that records consent but has no way to stop processing when consent is withdrawn is not compliant. A model that keeps every record forever because the data is "useful" violates storage limitation. A field that is encrypted but visible to every profile defeats the point. The exam rewards architects who see GDPR as a set of ongoing obligations that the data model must embody, and punishes those who treat it as a checkbox.
 
-## Consent management: record it, and be able to stop
+<TLDR>
+
+- Model consent with purpose, timestamp, channel, and status, and wire consent status into journeys and flows so withdrawal halts consented processing immediately.
+- Enforce GDPR storage limitation with per-category retention schedules executed by automated purge and archive jobs, never indefinite "just in case" retention.
+- Layer FLS and permission sets with Shield Platform Encryption and sandbox Data Mask; encryption never replaces FLS and changes some filter, sort, roll-up, and search behavior.
+- Extend erasure beyond the Contact record to anonymize identifiers on retained analytics rows, purge unstructured notes and files, and coordinate deletion with downstream warehouses.
+
+</TLDR>
+
+## Deep Dive
+
+### Consent management: record it, and be able to stop
 
 The first control surface, and the one the exam treats as the gateway to the others, is consent. Under GDPR, consent is a lawful basis for processing, and when you rely on it, it has to be real: freely given, specific, informed, and unambiguous, with the subject able to withdraw it as easily as they gave it.[^2] If a customer opted in to marketing, the company may process their data for marketing because of that consent, and only for that purpose, until the customer takes it back.
 
@@ -30,7 +41,7 @@ The practical shape of this in a data model is usually a consent or opt-in objec
 
 ![Consent lifecycle: a consent record stores purpose, timestamp, channel, and status, and a withdrawn status stops the marketing segmentation, approval flows, and sending logic that rely on consent as their lawful basis](</diagrams/day-26-gv-1b-gdpr-scenarios-consent-retention-field-level-contr/1-consent-lifecycle.png>)
 
-## Retention: storage limitation, made into a schedule
+### Retention: storage limitation, made into a schedule
 
 The second control surface is retention, and it is the least glamorous and the easiest to get wrong. GDPR's storage-limitation principle is blunt: personal data must be kept for no longer than is necessary for the purposes for which it is processed.[^5] In practical terms, "keep everything forever because it might be useful" is non-compliant. The data model has to say how long each category of data is held, and something has to enforce that limit.
 
@@ -46,7 +57,7 @@ The trap the exam sets here is the "it might be useful" argument. A customer's d
 
 ![Retention schedule: each data category carries its own retention period and a purge or archive action, enforced by a scheduled job that finds elapsed records on a documented cadence](</diagrams/day-26-gv-1b-gdpr-scenarios-consent-retention-field-level-contr/2-retention-schedule.png>)
 
-## Field-level controls: FLS, permission sets, and encryption
+### Field-level controls: FLS, permission sets, and encryption
 
 The third control surface is who can see what. A GDPR-compliant data model does not just store sensitive personal data, it restricts access to the roles that have a legitimate need for it. The principle is data minimization applied at the field level: a service agent handling a case does not need to see the customer's banking details, and a marketing operator does not need to see an identity document number.
 
@@ -66,7 +77,7 @@ A third field-level control the exam names is Data Mask, used in sandboxes. Non-
 
 ![Encryption trade-offs: standard encryption changes some filters, sorts, roll-ups, and searches, deterministic encryption restores exact-match operations within limits, and encryption never replaces field-level security](</diagrams/day-26-gv-1b-gdpr-scenarios-consent-retention-field-level-contr/3-encryption-tradeoffs.png>)
 
-## Deletion patterns: erasure has to reach everything
+### Deletion patterns: erasure has to reach everything
 
 The fourth control surface is deletion and anonymization, and it is where the exam tests whether you understand the full blast radius of the right to erasure. When a subject requests erasure, or when a retention period ends, the obligation is not "delete the hole in the customer record." It is "remove the subject's personal data from everywhere it lives." The exam Q3 tests exactly this: a company wants to honor erasure while keeping analytics on transaction volumes, and the right answer is to anonymize the identifying fields while retaining the transactional and aggregate data, not to hard-delete all rows, not to offload records to a warehouse and leave Salesforce untouched, and not to disable audit history.
 
@@ -84,15 +95,15 @@ There are two extras the exam wants you to keep in view. Audit history and logs 
 
 ![The four deletion patterns: delete the subject's records, anonymize identifiers, purge unstructured personal data, and coordinate deletion with downstream and warehouse systems](</diagrams/day-26-gv-1b-gdpr-scenarios-consent-retention-field-level-contr/4-deletion-patterns.png>)
 
-## Cross-border transfer and residency
+### Cross-border transfer and residency
 
 A GDPR-compliant design also has to answer where the data lives. The exam places this inside the data-governance objective because it leans on the multi-org design you studied: in multi-org architectures, the design keeps regulated data in-region. If a customer's data is subject to GDPR or to local residency rules that require it to physically stay in a specific region or instance, the design keeps it there, and it documents the transfer mechanism for anything that does cross a border.[^15] A single global org holding every customer's data in one region, no matter where those customers live, is not automatically compliant when residency rules say otherwise. The residency decision from the multi-org lesson and the compliance requirement here are the same design muscle.
 
-## Governance linkage: compliance is a process
+### Governance linkage: compliance is a process
 
 The fifth thread, and the one that ties all four surfaces together, is governance. The exam is explicit that GDPR compliance is operationalized through the governance program, not through a one-time configuration. A DPO or data steward owns the classification and the policies. The classification is maintained as the data model changes, because a new object or field holding personal data becomes a new erasure and retention surface. And periodic audits verify that consent, retention, encryption, and deletion still behave as designed. Compliance is a process that runs continuously; the moment you treat it as a finished configuration, it starts to decay as the environment changes. This is the frame that changes "recommend an approach" from a feature list into an ongoing responsibility.[^16]
 
-## Worked example: the retail consent-and-erasure scenario
+### Worked example: the retail consent-and-erasure scenario
 
 Here is the applied scenario the exam is shaped like, and the reasoning it wants to see.
 
@@ -105,6 +116,51 @@ The design runs the four surfaces together. Consent: a consent record tracks pur
 The result meets every obligation. Marketing stops, because consent withdrawal halted it. Erasure reaches the records, the unstructured content, and the downstream view, because the erasure job covered them and the warehouse received the anonymized, not the identifying, rows. The analytics are preserved, because anonymization kept the shape of the transactions. That is the exam's idea of a good answer: a design that honors consent, erasure, storage limitation, and the business's legitimate analytics need at the same time.
 
 ![Worked retail scenario: consent withdrawal stops marketing, an erasure job reaches every object, field, file, note, and log, remaining fields are encrypted and restricted, and anonymized transaction rows keep the volume analytics alive](</diagrams/day-26-gv-1b-gdpr-scenarios-consent-retention-field-level-contr/5-retail-scenario.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Model consent with purpose and withdrawal">
+
+Store purpose, timestamp, channel, and status on a Consent object or Contact/Account fields, and wire status checks into every marketing journey and flow so withdrawal stops consented processing.
+
+</Step>
+
+<Step title="Define and enforce per-category retention">
+
+Assign retention periods per classified data category, document the schedule for auditability, and schedule purge or archive batch jobs to enforce storage limitation.
+
+</Step>
+
+<Step title="Layer FLS, Platform Encryption, and Data Mask">
+
+Restrict sensitive fields with permission-set FLS, apply Shield Platform Encryption after verifying filter, sort, and roll-up limits (using deterministic encryption only for required exact matches), and enable Data Mask in sandboxes.
+
+</Step>
+
+<Step title="Build scope-wide erasure and anonymization jobs">
+
+Delete or anonymize subject identifiers across all objects, unstructured notes and files, audit logs, and downstream data warehouses so aggregate analytics survive without identifying individuals.
+
+</Step>
+
+<Step title="Support subject-access and portability extracts">
+
+Use the same classification inventory that drives complete erasure to gather all personal data for a subject into a machine-readable export on request.
+
+</Step>
+
+</Steps>
+
+**GDPR control surfaces and design trade-offs**
+
+| Control surface | Core mechanism | Key operational requirement | Common pitfall |
+| --- | --- | --- | --- |
+| Consent management | Purpose, timestamp, channel, status | Withdrawal must halt consented processing | Treating consent as a static checkbox |
+| Retention scheduling | Per-category lifespan + purge/archive jobs | Documented schedule executed on cadence | Keeping data indefinitely "just in case" |
+| Field-level controls | Permission-set FLS + Shield Encryption + Data Mask | Confirm encrypted filter, sort, and roll-up behavior | Assuming encryption replaces FLS |
+| Deletion and anonymization | Delete, anonymize, purge files, sync downstream | Reach unstructured content and warehouses | Stopping at the Contact record delete |
 
 ## Config walkthrough: building the GDPR-compliant design
 
@@ -120,13 +176,17 @@ Here is the numbered walkthrough the exam expects you to be able to reason throu
 
 5. Provide a subject-access and portability extract. Using the classification inventory, gather all of a subject's personal data into a machine-readable form on request, and document that the same inventory drives complete erasure.
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, retaining data indefinitely because it is useful. Storage limitation makes indefinite retention non-compliant. A retention period is required per data category, and a scheduled purge or archive job must enforce it. "Keep the forever data because a campaign might want it" is exactly the violation the exam flags.
 
 Trap two, forgetting that erasure has to reach files, notes, audit logs, and downstream warehouses. Deleting the customer record is not erasure if the subject's notes, attached files, and warehouse rows survive. The erasure job has to cover unstructured personal data and coordinate deletion downstream, including logs and audit history, not just the record fields.
 
 Trap three, expecting encryption to leave every function unchanged. Enabling Platform Encryption changes some filters, sorts, roll-ups, and search behavior on the encrypted field, and you must confirm current behavior. Deterministic encryption restores limited exact-match operations at the cost of a specific risk profile. And encryption never replaces field-level security, because an encrypted field still must be restricted to roles that can legitimately read and decrypt it.
+
+</Callout>
 
 ## Try it for yourself
 
@@ -135,6 +195,17 @@ In a sandbox, build the consent model. Create a consent object or consent fields
 Then enable Shield Platform Encryption on a test sensitive field and explore what happens to a roll-up and a filter on that field. Confirm which functions behave differently and which exact matches deterministic encryption restores. This makes concrete the encryption trade-off the exam tests.
 
 Finally, build an erasure job that finds a test subject across a record, a note, and a file, anonymizes the identifying values, and confirm the analytics on the retained transaction rows survive while the subject is no longer identifiable. This is the anonymization pattern from the exam's erasure question.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Record consent with purpose, timestamp, channel, and status, and wire consent state into downstream processes so withdrawal stops consented processing immediately.
+- Enforce storage limitation through documented per-category retention schedules backed by automated purge and archive jobs rather than retaining data indefinitely.
+- Layer FLS, Shield Platform Encryption, and sandbox Data Mask, remembering that encryption never replaces FLS and deterministic encryption trades risk profile for exact-match operations.
+- Execute erasure across structured records, unstructured files and notes, audit logs, and downstream warehouses, anonymizing identifiers when transaction volumes must be preserved.
+
+</KeyTakeaways>
 
 ## What's next
 

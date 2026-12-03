@@ -16,7 +16,18 @@ This is the single view of the customer, and it is the hardest data problem most
 
 The exam frames the requirement as: given a scenario with multiple systems of interaction, describe techniques to represent a single view of the customer on the Salesforce Platform, including integration patterns, master record management, and Change Data Capture for near-real-time synchronization.[^1] Every question in this domain hands you a scenario where systems disagree about a customer and asks you to pick the architecture that makes them agree. This lesson gives you the decision framework.
 
-## What a single view of the customer actually is
+<TLDR>
+
+- Choose among the four single-view patterns (master in Salesforce, master elsewhere, neutral hub consolidation, or Salesforce Connect virtualization) by who authors and how fresh the data must be.
+- Assign system-of-record ownership per attribute with one-way writes from master to consumers to prevent update loops and last-write-wins corruption.
+- Anchor shared identity on unique External IDs per source system and a cross-reference rather than org-specific Salesforce Ids.
+- Propagate changes in near real time with Change Data Capture (72-hour replay window, paired with a queue for strict ordering) and preserve compliance history with Field Audit Trail.
+
+</TLDR>
+
+## Deep Dive
+
+### What a single view of the customer actually is
 
 Start with the definition, because the phrase gets thrown around until it means nothing. A single view of the customer is one authoritative, enriched customer record, or a virtualized composite of one, that all channels and systems reference, rather than each system holding its own disconnected copy.
 
@@ -24,7 +35,7 @@ The key word is authoritative. A single view is not a giant table that merges ev
 
 The second key word is reference. Systems do not all need to store the customer. They need to be able to look the customer up. That distinction, between holding a copy and referencing a source, is the entire architecture in one sentence.
 
-## The four approaches to a single view
+### The four approaches to a single view
 
 There is no one right way to build a single view. There are four families, and the choice depends on two questions: who needs to author the customer, and how real-time the view must be. The exam rewards the architect who can name the trade-off, not the one who memorizes a single answer.
 
@@ -40,7 +51,7 @@ The exam trap hidden in these four: there is no universally correct approach. A 
 
 ![Four approaches to a single view: master in Salesforce and sync outward, master elsewhere and sync into Salesforce, master nowhere and consolidate into a hub, or virtualize with External Objects, chosen by who authors the customer and how real-time the view must be](</diagrams/day-21-sm-3a-single-view-of-the-customer-across-systems-integra/1-four-approaches.png>)
 
-## Per-attribute system of record: the ownership decision
+### Per-attribute system of record: the ownership decision
 
 Here is the subtlety that separates a real single view from a naive one. A single view does not mean one system owns the customer. It means one system owns each attribute of the customer. The two are different, and the difference is where write conflicts come from.
 
@@ -52,7 +63,7 @@ The way to keep this straight is to document the authoritative direction of ever
 
 ![Per-attribute system of record: the account name is mastered in Salesforce, the credit limit in the ERP, the shipping address in the warehouse, and consent in marketing, with writes flowing only from each master to the consumers](</diagrams/day-21-sm-3a-single-view-of-the-customer-across-systems-integra/2-per-attribute-system-of-record.png>)
 
-## Shared identity: the foundation of any single view
+### Shared identity: the foundation of any single view
 
 None of the above works without identity. A single view is impossible if the four systems cannot agree that two records refer to the same customer. This is the point lesson 20 made about keys, applied at the system level, and it is the single most important concept in this requirement.
 
@@ -66,7 +77,7 @@ The exam trap here is the one lesson 20 already warned about, and it is worth re
 
 Without shared identity, a single view is impossible. That is not hyperbole; it is the definition. If the systems cannot agree on which records are the same customer, there is nothing to consolidate, and every "single view" you build is really four views wearing a shared label.
 
-## Integration patterns: how changes move
+### Integration patterns: how changes move
 
 With identity and ownership decided, the next question is how changes actually travel between systems. The exam wants you to know the integration patterns by name and to pick the right one for the scenario. There are five families, and the customer view typically combines a master-authoring pattern with event-driven propagation.
 
@@ -82,7 +93,7 @@ Remote call-in is the inverse direction, where an external system invokes Salesf
 
 The exam trap: the customer view is not one pattern. It is a combination. You master the customer in one system, and you propagate changes with event-driven publish-subscribe, and you reconcile with batch. An architect who proposes "just use batch" for a scenario that needs near-real-time synchronization has missed the point, and an architect who proposes "just use request-reply" for high-volume propagation has built a system that blocks.
 
-## Change Data Capture: near-real-time synchronization
+### Change Data Capture: near-real-time synchronization
 
 This is the mechanism the requirement names explicitly, and it is the answer to the most common exam question in this domain. Change Data Capture, CDC, publishes changes to Salesforce records as change events, so external systems can react in near real time without polling.
 
@@ -94,7 +105,7 @@ A change event carries two things: the changed fields, the delta, and the change
 
 There is an important caveat the exam expects you to know. CDC is not a substitute for a middleware queue under heavy load. Change events are delivered with best-effort semantics, and consumers must handle ordering, retries, and replays. If a consumer is down when a change is published, it can miss the event, and it must be able to reconcile or replay from the retention window. Salesforce stores high-volume events, which include change data capture events, for 72 hours, so a consumer can replay events within that window through durable streaming.[^4] But CDC does not give you the guaranteed, ordered, exactly-once delivery of a dedicated message queue. If the scenario demands strict ordering and guaranteed delivery under high load, you put a middleware queue in front of CDC, and CDC feeds the queue.
 
-## CDC versus Field Audit Trail: complementary, not interchangeable
+### CDC versus Field Audit Trail: complementary, not interchangeable
 
 This is the distinction the exam tests directly, and it is the one most candidates get wrong. Change Data Capture and Field Audit Trail both record changes, so it is easy to think they are the same thing. They are not. They serve different purposes, and a single view needs both.
 
@@ -108,7 +119,7 @@ The two are complementary because they answer different questions. CDC answers "
 
 The exam trap is the false equivalence. A question that asks why Field Audit Trail is needed in addition to CDC is testing whether you understand that CDC propagates changes while Field Audit Trail provides long-term compliance change history. They are complementary, not interchangeable, and a single customer view needs both: CDC to keep the systems in sync, and Field Audit Trail to keep the audit trail.
 
-## Worked customer scenario
+### Worked customer scenario
 
 Put all five ideas together with a concrete case. A retail company has four systems that each hold a view of the customer: Salesforce for sales and service, an ERP that owns billing accounts and credit limits, a marketing platform that owns consent and preferences, and a warehouse system that owns shipping addresses. The org is seeing the classic failure: a customer updates their phone number in the portal, and the support console still shows the old one for three days, because each system syncs on its own schedule and none of them agree on who the customer is.
 
@@ -117,6 +128,52 @@ The diagnosis is identity plus ownership plus propagation. Each system uses its 
 The fix is the full single-view architecture. First, establish shared identity. Create external ID fields on the Account object, one per source system, each marked unique, and populate them with the source system's own identifier. Maintain a cross-reference so every system can translate its identifier into the shared one. Second, decide per-attribute ownership. Salesforce owns the Account name and the relationship. The ERP owns the credit limit. The marketing platform owns consent. The warehouse owns the shipping address. Document the authoritative direction of each field, and make every write flow only from the master to the consumers. Third, enable Change Data Capture on Account and Contact so that when Salesforce, as the master of the name and relationship, changes a record, the change event propagates to the ERP, the marketing platform, and the warehouse in near real time. Fourth, enable Field Audit Trail on the customer objects so the org keeps a long-term compliance record of who changed what, distinct from the CDC propagation. Fifth, keep a nightly batch reconciliation, keyed on the external IDs, to catch writes that never landed and to re-sync any system that fell behind.
 
 That single constellation, shared identity, per-attribute system of record, event-driven propagation through CDC, and a compliance audit trail, is the single view of the customer the exam wants you to be able to propose from a scenario in one breath.
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Document the per-attribute field-ownership matrix">
+
+Assign one authoritative master system per customer attribute and restrict writes to flow one way from master to consumers.
+
+</Step>
+
+<Step title="Create External IDs and cross-reference mappings">
+
+Add a unique External ID field per participating source system (or a cross-reference object) so every system resolves the same entity without relying on Salesforce Ids.
+
+</Step>
+
+<Step title="Enable Change Data Capture on customer objects">
+
+Turn on CDC for Account, Contact, and related customer objects so create, update, delete, and undelete changes emit delta events automatically.
+
+</Step>
+
+<Step title="Subscribe consumers and guard ordering with middleware">
+
+Connect downstream systems via Pub/Sub API or Streaming API to apply deltas, placing a message queue in front when strict ordering or guaranteed delivery is required.
+
+</Step>
+
+<Step title="Enable Field Audit Trail and batch reconciliation">
+
+Archive long-term compliance field history to `FieldHistoryArchive` via Field Audit Trail, and run scheduled batch reconciliation on External IDs.
+
+</Step>
+
+</Steps>
+
+**Single-view patterns and change mechanisms compared**
+
+| Construct | Primary Purpose | Key Rule or Trade-off |
+| --- | --- | --- |
+| Master in Salesforce + CDC | Salesforce authors; downstream reacts fast | Publishes deltas within 72-hour replay window; add queue for strict ordering |
+| Master Elsewhere or MDM Hub | External ERP or neutral hub authors | One-way writes into Salesforce prevent dual-authoring update loops |
+| Salesforce Connect (Virtualization) | On-demand real-time external read | Zero data copy and zero staleness; uses callouts per view |
+| External IDs + Cross-Reference | Cross-system entity resolution | Replaces org-specific Salesforce Ids with unique source-owned keys |
+| Field Audit Trail | Long-term immutable compliance history | Tracks up to 200 fields in `FieldHistoryArchive`; does not propagate events |
 
 ## Configuration walkthrough, numbered
 
@@ -132,11 +189,13 @@ Here is the setup in the order you would build it.
 
 5. Enable Field Audit Trail for compliance-level change history, distinct from CDC propagation. Enable Field History Tracking on the objects and fields you need, then define and deploy a Field Audit Trail policy so the history is archived to the FieldHistoryArchive big object for long-term retention. This is the compliance record, separate from the CDC propagation that keeps systems in sync.[^5]
 
-## The three exam traps, avoided
+## Exam Traps
 
 The exam will present you with the failure modes and ask you to pick the prevention. All three are covered above, but restate them so you recognize them instantly.
 
 ![The three exam traps: dual authoring causes update loops or last-write-wins corruption, polling instead of CDC wastes calls and stays stale, and confusing CDC with Field Audit Trail mixes propagation with compliance history, each with its prevention](</diagrams/day-21-sm-3a-single-view-of-the-customer-across-systems-integra/5-three-exam-traps.png>)
+
+<Callout kind="warning">
 
 Trap one, dual authoring. Two systems both author the same attribute, causing infinite update loops or last-write-wins corruption. Prevention: decide a single system of record per attribute, document the authoritative direction, and make writes flow only from the master to the consumers. Never let two systems write the same field.
 
@@ -144,11 +203,24 @@ Trap two, polling instead of CDC. Polling Salesforce on a timer when CDC change 
 
 Trap three, confusing CDC with Field Audit Trail. CDC is for system propagation; Field Audit Trail is for compliance history. They serve different purposes and are complementary, not interchangeable. Prevention: when the question is about reacting to a change, use CDC. When the question is about long-term compliance history of who changed what, use Field Audit Trail. A single view needs both.
 
+</Callout>
+
 ## Try it for yourself
 
 In a sandbox or scratch org, enable Change Data Capture on Account. Then, from a terminal or a small script, subscribe to the Account change event channel using the Streaming API or the Pub/Sub API. Update an Account record in the org, and confirm the change event arrives in near real time, carrying the changed fields and the change header. Then delete the record and confirm the delete event arrives. This is the mechanism that keeps a single view in sync, and watching it fire is worth more than reading about it.[^4]
 
 Then reproduce trap one. Create two external ID fields on Account, one for the ERP and one for the warehouse, and mark each unique. Write a small integration that updates the same field from both "systems," and observe the last-write-wins corruption or the update loop. Then enforce a single system of record per attribute and confirm the conflict disappears. Each experiment teaches the concept better than reading about it.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Select among mastering in Salesforce, mastering externally, consolidating in a hub, or virtualizing with Salesforce Connect based on authoring ownership and latency needs.
+- Enforce per-attribute system-of-record ownership with strict one-way write flows so dual authoring never causes update loops or last-write-wins overwrites.
+- Build cross-system identity on unique External IDs per source and a cross-reference, never on org-specific Salesforce record Ids.
+- Pair Change Data Capture (for near-real-time event propagation without polling) with Field Audit Trail (for long-term compliance history) and batch reconciliation.
+
+</KeyTakeaways>
 
 ## What's next
 

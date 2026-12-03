@@ -14,7 +14,18 @@ Lesson 31 taught you the machine: archiving moves cold records to a secondary st
 
 Everything you are about to read is a way of answering those three questions in order. Decide what to archive by distinguishing value from volume. Decide when by reading the retention triggers on the record and the law that overrides them. Decide how by separating the compliance constraints from the storage trade-off and the operational realities of running the job. Get all three right and you shrink the working set, keep the platform fast, and keep the org on the right side of every retention rule in sight. Get one wrong and the disaster takes a recognizable shape: a parent deleted with orphaned children, data purged a month before a legal hold demanded it, or a plan that keeps everything forever and calls it safe.
 
-## Decide what to archive: value and access, not size
+<TLDR>
+
+- Decide what to archive by value and access, not record byte size: keep active, frequently queried records hot and archive closed, inactive records past their access window.
+- Encode both a statutory minimum retention floor and a storage-limitation maximum ceiling per data category, suspending all deletion whenever a legal hold applies.
+- Match the end-of-life outcome to obligations: delete outright when no value remains, anonymize-and-retain when personal data expires before statutory financial retention, or archive-then-delete in two stages.
+- Protect referential integrity across parents and children before deleting, run off-peak idempotent Bulk API jobs with a rollback plan, and log every archive, anonymization, and purge in an audit trail.
+
+</TLDR>
+
+## Deep Dive
+
+### Decide what to archive: value and access, not size
 
 The first question is which records leave the hot object. The useful rule is not stated in terms of old or big. It is stated in terms of value and access. A record belongs on the hot object while it is either still part of active work or queried often enough that moving it would cost more than keeping it. A record belongs in the archive when it is closed or inactive, has passed its access window, and is rarely queried. [^2]
 
@@ -26,7 +37,7 @@ There is a second, subtler reason to archive records you might technically be ab
 
 ![Working records stay on the hot object because their value is current, while closed, inactive records that are past their access window and rarely queried become archive candidates, decided by value and access rather than size.](</diagrams/day-32-lv-2b-archiving-and-purging-scenarios-what-to-archive-wh/1-hot-vs-archive-classification.png>)
 
-## Decide when: age, status, and the statutory floor
+### Decide when: age, status, and the statutory floor
 
 Once you know what to archive, the next question is when the move happens. The trigger is usually a retention threshold measured in age, a state change such as closed or cancelled, or both, and the combination is the most auditable because it is deterministic. [^2] You archive a record when it has finished its active life, marked by a status guard such as Closed or Cancelled, and when enough time has passed, marked by an age guard on a date field such as ClosedDate, CreatedDate, or a custom activity date, that it is safe to call it cold.
 
@@ -38,7 +49,7 @@ The mirror image is the statutory maximum. Data protection regimes like the GDPR
 
 ![Compliance is a keep window bounded in both directions: a statutory minimum floor below which deletion is not allowed, and a storage-limitation maximum ceiling above which data must not be kept, with a legal hold that freezes deletion and overrides every other rule.](</diagrams/day-32-lv-2b-archiving-and-purging-scenarios-what-to-archive-wh/2-retention-window-when.png>)
 
-## Compliance constraints: legal hold, storage limitation, sector rules
+### Compliance constraints: legal hold, storage limitation, sector rules
 
 The "how to satisfy compliance" half of the requirement lives in three constraint families you must recognize and encode.
 
@@ -48,7 +59,7 @@ The second family is storage limitation and erasure under data protection law. T
 
 The third family is sector rules. Financial services, healthcare, insurance, and other regulated industries carry their own retention mandates beyond the general data-protection floor. These tend to specify minimum keep periods for transactional and compliance records, which is why the same plan must hold both a statutory minimum and a data-protection maximum in tension. The architect's job is to classify each data category, write down its minimum and its maximum, note any legal hold, and let the schedule enforce all of them at once. That classification is the load-bearing artifact of the whole plan. [^1]
 
-## The purge decision: delete, anonymize-and-retain, archive-then-delete
+### The purge decision: delete, anonymize-and-retain, archive-then-delete
 
 Archiving is not the same as the end of a record's life. When a record reaches the end of its mandated and permitted retention, the plan must decide what happens to it, and there are three legitimate end-states a record can take: deleted, anonymized and retained, or archived and then deleted. The choice depends on two questions: does the record still have legal or financial value, and does it hold personal data?
 
@@ -62,7 +73,7 @@ Archive-then-delete is the two-stage end-state for records that must survive bey
 
 ![At the end of retention a record takes one of three end-states: delete outright through the Recycle Bin, anonymize-and-retain which pseudonymizes identifying fields while keeping the financial shell, or archive to a secondary store and delete only at a second, longer expiry.](</diagrams/day-32-lv-2b-archiving-and-purging-scenarios-what-to-archive-wh/3-three-purge-end-states.png>)
 
-## Storage management trade-off: on-platform versus off-platform
+### Storage management trade-off: on-platform versus off-platform
 
 The target store decision, which lesson 31 introduced, carries a storage-management trade-off this lesson must make explicit because it drives optimality. On-platform archiving to a Big Object keeps the data queryable inside Salesforce through Async SOQL, but it still consumes Salesforce storage, because the data physically remains in the org. [^3] Off-platform archiving to a warehouse, an object store, or a customer-managed database frees Salesforce storage entirely, because the data leaves the org, but it loses native Salesforce query and reporting on the archive. [^3] You pick per data category by asking whether the platform must serve the archived data.
 
@@ -72,13 +83,13 @@ If users, auditors, or integrations periodically need the archived records insid
 
 Off-platform archiving is chosen for some categories precisely because it frees Salesforce storage when the platform does not need to serve the data. It does not keep data editable in Salesforce, off-platform data is not directly editable in org. It does not add native reports, an off-platform archive is not native Salesforce reporting. And it absolutely does not avoid the need for retention rules, because the legal obligations follow the data, not the store it lives in. The retention policy applies to off-platform data with the same force it applies to on-platform data. [^3]
 
-## Operational safety: off-peak, idempotent, monitored jobs
+### Operational safety: off-peak, idempotent, monitored jobs
 
 An archiving and purging plan is only as good as the job that runs it, and the exam's practical traps concentrate here. Archive and purge jobs must run off-peak, because a job moving millions of rows is heavy and should not compete with the workday. Use Bulk API for the copying and the deleting, because bulk processing handles large volume far better than per-record DML. Make the jobs idempotent and resumable, so a failed run can restart without double-copying or double-deleting, which means the job must recognize records it already processed and skip them. [^2] And monitor them. A purge job that runs at 3 a.m. and deletes records while nobody watches is the most dangerous automation in the org unless the job is logged and its effects are visible.
 
 Bounded, irreversible operations get two extra requirements. Validate the archive and purge pipeline against a representative dataset before it touches production, so the selection criteria, the referential-integrity handling, and the delete step all run against known data in a sandbox first. [^2] And have a rollback plan before any irreversible deletion. Once archived records are purged, a mistake is expensive to reverse, so you test the recovery path before you trust the delete. That discipline is what separates an architect from someone who just scheduled a job.
 
-## Referential integrity and auditability
+### Referential integrity and auditability
 
 Deleting and archiving a parent record is where the plan can quietly corrupt the org. When a record you are archiving or purging is a parent, you must decide what happens to its children first, and the choice is not optional. [^2] Deleting a parent with children must respect the cascade and reparent rules on the relationship. Archiving a parent may require archiving its children with it or rerouting them, and any lookups from records that remain on the hot object to records you have archived must be handled, either by archiving the children too or by nulling the lookup. [^2]
 
@@ -86,7 +97,7 @@ The failure mode is a dangling lookup: a child record on the hot object whose lo
 
 The second non-optional piece is auditability. A compliance-ready archive and purge job does not just move records, it records what it did. The audit log must capture what was archived or purged, when, by which job, and under which retention rule, so the org can evidence its compliance to an auditor. [^1] When a regulator asks why a record was retained or deleted, "the scheduled job did it" is not an answer. "It was archived on this date by job X under the seven-year financial retention rule, and purged on this date when that rule expired" is an answer. The audit trail is the evidence that the plan is being honored, and a plan with no audit trail is a plan that cannot be defended.
 
-## Worked example: GDPR erasure meets seven-year financial retention
+### Worked example: GDPR erasure meets seven-year financial retention
 
 Put the whole method together with the scenario the exam's Q1 presents. A financial services customer holds both customer records and transaction records. The compliance team must honor GDPR storage limitation and erasure of personal data, and simultaneously retain financial transaction records for seven years.
 
@@ -99,6 +110,50 @@ Decide how. The purge job runs anonymize-and-retain on old transactions. It repl
 That is the answer to Q1 and the shape of every compliance-aware archive and purge plan the exam will hand you: the personal data is erased, the financial record is retained exactly as long as the law demands, and the whole thing is audited and reversible.
 
 ![A worked example of the GDPR erasure scenario run in order: decide what to archive so transactions with ongoing financial value stay as archive candidates, decide when against the seven-year statutory floor and the erasure obligation, then decide how with an off-peak, idempotent anonymize-and-retain job on Bulk API that writes an audit record for every anonymization.](</diagrams/day-32-lv-2b-archiving-and-purging-scenarios-what-to-archive-wh/5-worked-example-q1.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Classify categories with minimum and maximum retention">
+
+Document the statutory minimum keep floor, the storage-limitation maximum ceiling, and any legal hold override for each data category.
+
+</Step>
+
+<Step title="Set value-and-access selection and target stores">
+
+Select closed, inactive, rarely queried records via age and status triggers, choosing on-platform Big Objects when Salesforce must serve the archive or off-platform stores to reclaim org storage.
+
+</Step>
+
+<Step title="Resolve parent-child referential integrity">
+
+Before deleting any parent record, archive its child records alongside it or reroute and null child lookups so no dangling references remain on the hot object.
+
+</Step>
+
+<Step title="Choose the compliant purge end-state">
+
+Apply delete outright when no value remains, anonymize-and-retain when personal identifiers must be erased while financial records stay for statutory retention, or archive-then-delete in two stages.
+
+</Step>
+
+<Step title="Run off-peak idempotent jobs with audit trails">
+
+Validate in a sandbox at representative volume, run Bulk API jobs off-peak with a rollback plan, expose query paths, and log what ran, when, and under which retention rule.
+
+</Step>
+
+</Steps>
+
+**Retention end-states compared**
+
+| End-state pattern | Personal identifiers | Underlying record | When to apply |
+| --- | --- | --- | --- |
+| Delete outright | Permanently purged | Permanently purged (after Recycle Bin) | Past statutory floor with no ongoing business or legal value |
+| Anonymize-and-retain | Replaced with non-identifying pseudonyms | Retained for statutory period or analytics | Personal data expires before statutory financial retention |
+| Archive-then-delete | Moved to archive, then purged at expiry | Moved to archive, then purged at expiry | Record must outlive hot working set for a bounded term |
 
 ## Config walkthrough: building an optimal archive and purge plan
 
@@ -114,7 +169,9 @@ Here is the numbered walkthrough the exam expects you to reason through when han
 
 5. Provide query access to archived data and an audit trail. For a Big Object, expose Async SOQL or Batch Apex; for off-platform, an External Object. Record what was archived or purged, when, by which job, and under which retention rule, so the org can evidence compliance to an auditor. [^3]
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, deleting data under a legal or regulatory minimum retention. A plan that only encodes a maximum, or that purges records too early, destroys data the law requires the org to keep. The fix is to encode a minimum keep period, not just a maximum, and to recognize when a statutory floor, like a seven-year financial retention, overrides an aggressive purge. This is the exam's Q1.
 
@@ -122,11 +179,24 @@ Trap two, archiving a parent while leaving orphaned children or dangling lookups
 
 Trap three, running irreversible purges without a tested rollback and a logged audit trail. A purge that cannot be rolled back and is not logged is an unrecoverable, undefendable operation. The fix is to validate at representative volume, keep a rollback plan, log every run with its rule, and disable nothing that evidences the job. [^2]
 
+</Callout>
+
 ## Try it for yourself
 
 In a Developer Edition org with Big Objects and Salesforce Connect available, build a miniature version of the Q1 scenario. Create a small custom object that models a transaction with a personal-data field, a row that holds a customer name and email, and a financial field that holds an amount and a date. Define a pretend seven-year financial retention and a pretend erasure obligation on the personal fields.
 
 Write a Batch Apex or scheduled job that selects transactions older than your active window, copies them to a Big Object, anonymizes the personal fields on the retained copies, and then deletes the originals from the hot object. Confirm the anonymized transactions survive in the Big Object with the amounts and dates intact but the identifying fields gone, so an auditor checking the seven-year rule finds the records and a data subject check finds nothing tying them to an individual. Then write a second stage that purges the archived shells once the pretend seven-year mark passes, and confirm the audit records show which rule authorized each archive, anonymization, and purge. The point is to feel the whole plan, the classification, the anonymize-and-retain pattern, the target-store trade-off, the referential integrity, and the audit trail, on data small enough to inspect, because that identical sequence on a production object is the entire lesson.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Classify archive candidates by active value and access frequency rather than record byte size, moving closed, inactive records past their access window off the hot object.
+- Encode both a statutory minimum retention floor and a storage-limitation maximum ceiling per category, with legal hold overriding any scheduled purge.
+- Resolve conflicts between GDPR erasure and financial retention using anonymize-and-retain, and choose on-platform Big Objects versus off-platform stores based on whether Salesforce must serve the archive.
+- Protect parent-child referential integrity before deleting, execute off-peak idempotent Bulk API jobs with a tested rollback plan, and capture an audit trail for every run.
+
+</KeyTakeaways>
 
 ## What's next
 
