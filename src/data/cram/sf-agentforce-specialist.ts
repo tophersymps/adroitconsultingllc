@@ -5,8 +5,6 @@
  * official exam-guide wording; each rule is the deciding fact the lessons teach for that
  * objective, and each trap is the misconception the exam prices. Keeping this next to the
  * lessons means a curriculum change cannot silently leave the sheet stale: regenerate it.
- *
- * The exam headline numbers that are NOT here (minutes, pass mark) live in exam-config.ts.
  */
 import type { CramSheet } from "@/lib/cram-sheets";
 
@@ -16,6 +14,8 @@ export const sfAgentforceSpecialistCram: CramSheet = {
   examFacts: {
     scoredQuestions: 60,
     unscoredUpTo: 5,
+    minutes: 105,
+    passPct: 72,
     versionLabel: "Spring '26",
   },
   domains: [

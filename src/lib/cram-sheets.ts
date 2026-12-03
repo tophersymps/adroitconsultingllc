@@ -12,7 +12,13 @@
  *
  * Client-safe: types and a plain object lookup, no server API and no `fs`.
  */
+import { omniStudioCertCram } from "@/data/cram/omni-studio-cert";
+import { salesforceDataArchitectCram } from "@/data/cram/salesforce-data-architect";
+import { salesforceSharingVisibilityArchitectCram } from "@/data/cram/salesforce-sharing-visibility-architect";
+import { sfAgentforceSalesConsultantCram } from "@/data/cram/sf-agentforce-sales-consultant";
 import { sfAgentforceSpecialistCram } from "@/data/cram/sf-agentforce-specialist";
+import { sfData360ConsultantCram } from "@/data/cram/sf-data360-consultant";
+import { sfOmniConsultantCram } from "@/data/cram/sf-omni-consultant";
 
 /** One exam objective, with the rules that decide it and its headline trap. */
 export type CramObjective = {
@@ -48,6 +54,10 @@ export type CramSheet = {
      * expresses as "up to", never a fixed number, so copy must say "up to".
      */
     unscoredUpTo: number;
+    /** Exam duration in minutes. */
+    minutes: number;
+    /** Passing score threshold as a whole percent. */
+    passPct: number;
     /** The release the questions align to, e.g. `Spring '26`. */
     versionLabel: string;
   };
@@ -60,7 +70,13 @@ export type CramSheet = {
  * `/atlas/<series>/cram` exist; a series absent from this map 404s.
  */
 const SHEETS: Record<string, CramSheet> = {
+  [omniStudioCertCram.series]: omniStudioCertCram,
+  [salesforceDataArchitectCram.series]: salesforceDataArchitectCram,
+  [salesforceSharingVisibilityArchitectCram.series]: salesforceSharingVisibilityArchitectCram,
+  [sfAgentforceSalesConsultantCram.series]: sfAgentforceSalesConsultantCram,
   [sfAgentforceSpecialistCram.series]: sfAgentforceSpecialistCram,
+  [sfData360ConsultantCram.series]: sfData360ConsultantCram,
+  [sfOmniConsultantCram.series]: sfOmniConsultantCram,
 };
 
 /** The sheet for a series, or null when that course has none. */

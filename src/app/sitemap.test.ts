@@ -105,4 +105,17 @@ describe("sitemap — healthy path (guest-visible only)", () => {
     await sitemap();
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it("emits /cram only for guest-visible series with a registered cram sheet", async () => {
+    const entries = await sitemap();
+    const urls = entries.map((e) => e.url);
+
+    // Visible + has cram sheet -> emitted.
+    expect(urls).toContain(`${siteConfig.url}/atlas/omni-studio-cert/cram`);
+    // Visible + no cram sheet -> not emitted.
+    expect(urls).not.toContain(`${siteConfig.url}/atlas/agentic-ai/cram`);
+    // Stealth or non-live series with a cram sheet -> not emitted.
+    expect(urls).not.toContain(`${siteConfig.url}/atlas/sf-agentforce-specialist/cram`);
+    expect(urls).not.toContain(`${siteConfig.url}/atlas/sf-data360-consultant/cram`);
+  });
 });
