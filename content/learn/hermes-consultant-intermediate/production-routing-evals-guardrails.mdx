@@ -16,7 +16,18 @@ Lesson 2 taught you to capture requirements as-built, with the rule, the excepti
 
 The first is model routing. Which model runs which task, and who decided. The second is evals. How you prove the agent's output is still correct after you changed the rules, the data, or the model, instead of trusting that it is. The third is guardrails. How you keep the boundaries you documented in Lesson 2 actually enforced while the system runs on its own, including when nobody is in the room to approve a command. Each one looks like a config detail and turns out to be an operating decision. By the end of this lesson you can make all three deliberately.
 
-## The shift from Level 1 to here
+<TLDR>
+
+- Production fails differently from the lab: route by task tier, prove output with scheduled evals, and enforce boundaries mechanically
+- Pin scheduled jobs to explicit models so unattended runs fail closed instead of silently inheriting higher cost or drift
+- Turn the validation record into a gold set with an unambiguous pass bar that blocks changes before they ship
+- Enforce a three-layer guardrail stack (hardline floor, operator deny list, fail-closed headless policy) plus isolated secrets
+
+</TLDR>
+
+## Deep Dive
+
+### The shift from Level 1 to here
 
 Level 1 taught you to scope an engagement and keep it alive week to week. The implied model was one agent, one model, one carefully watched build. That is the lab setup. Production is not the lab with a bigger workload. It is a different kind of system with different failure modes, and the differences are what this lesson is about.
 
@@ -24,7 +35,7 @@ Three of those differences matter most. In the lab you can afford one capable mo
 
 ![Three operating rules change between the lab and production: one model for everything becomes routing by tier, verifying by eye becomes a scheduled gold-set check, and approving in the room becomes failing closed](</diagrams/production-routing-evals-guardrails/1-lab-vs-production.png>)
 
-## Model routing: the operating decision hiding in a config field
+### Model routing: the operating decision hiding in a config field
 
 Start with the counterintuitive claim. The most expensive mistake in agent production is not choosing a bad model. It is giving every task the same model. A single default treats a two-line data lookup and a multi-step architectural judgment as equal work, and that is wrong on both sides: the easy task overpays and the hard task under-performs.
 
@@ -40,7 +51,7 @@ There is a sharp edge to routing that bites the unwary: the unattended job that 
 
 ![A scheduled job receives its model through three explicit layers: a per-job model pin for the runs that matter, a fleet-wide cron.model default for unpinned scheduled jobs, and a delegation block that routes spawned subagents. An unpinned job that loses its model fails closed](</diagrams/production-routing-evals-guardrails/2-model-routing-layers.png>)
 
-## Evals: proving the output is still correct
+### Evals: proving the output is still correct
 
 Routing tells the system which model to trust. Evals tell you whether the trust is still justified. This is the piece consultants skip most often, because it feels optional until the day the output is quietly wrong. It is the regression suite for the agent, and it is the production form of the validation record from Lessons 1 and 2.
 
@@ -58,7 +69,7 @@ The discipline has a rhythm. Every change to the system, the rules, the data sou
 
 ![Every change to a rule, data source, or model triggers a full eval run against the gold set before it is trusted. Pass means deployable; fail blocks the change and points back at the broken requirement, and each new edge case gets added to the gold set so the suite grows stricter](</diagrams/production-routing-evals-guardrails/3-eval-rhythm.png>)
 
-## Guardrails: the boundary actually enforced
+### Guardrails: the boundary actually enforced
 
 Lesson 2 made you write the boundary, the line the system does not cross. Here is the production problem. A boundary written in a requirements document is a hope. A boundary enforced by configuration is a guardrail. The gap between them is where client trust is won or lost, and it is a gap you close by construction, not by intent.
 
@@ -74,7 +85,7 @@ There is a fourth guardrail that is not about commands at all, and it is easy to
 
 ![A command is held by three guard gates before it runs: the floor hardline blocklist blocks catastrophic actions with no override (wiping a filesystem root, a fork bomb, formatting a live disk), the operator deny list blocks matching commands unconditionally (no forced git push, no writes to the production data source), and the approval or headless policy fails closed so nothing destructive runs while nobody watches](</diagrams/production-routing-evals-guardrails/4-guardrail-flow.png>)
 
-## Worked example: the Monday report, hardened for production
+### Worked example: the Monday report, hardened for production
 
 Take the logistics engagement from Lessons 1 and 2 to its production form. The six-week engagement closed, the agent passed its parallel run, and it is now the system the company runs. The consultant was right to keep a support window, because the production hardening is a distinct piece of work.
 
@@ -86,7 +97,48 @@ Then the guardrails. The boundary from the register becomes deny rules: the agen
 
 Notice what the hardening did. The agent that ran fine in the support window is now a system that can run without the consultant in the room: it routes work to the right capability, it proves its own output against a fixed standard on a schedule, and it is structurally unable to cross the lines the client cares about. That is the difference between a working agent and a production system, and it is a difference you build, not a difference you hope for.
 
-## The pitfalls that break production agents
+### The build sequence in four steps
+
+<Steps>
+
+<Step title="Tier and pin every workload">
+
+Split routine, reasoning, and judgment tasks into tiers and assign per-job model pins, `cron.model` defaults, and delegation routes.
+
+</Step>
+
+<Step title="Build the gold set from validation records">
+
+Convert real client cases, required refusals, and boundary checks into fixed input-output cases with objective pass criteria.
+
+</Step>
+
+<Step title="Schedule binding eval triggers">
+
+Run the gold set automatically on a schedule and before every rule, data-source, or model change, blocking deploy on any failure.
+
+</Step>
+
+<Step title="Enforce guardrails and isolate secrets">
+
+Encode client boundaries in deny rules, keep headless approval fail-closed above the hardline floor, and split credentials per tool.
+
+</Step>
+
+</Steps>
+
+**Production hardening levers**
+
+| Lever | What it decides | Hermes mechanism | Failure mode prevented |
+| --- | --- | --- | --- |
+| Model routing | Which model tier runs each task | Per-job pin, `cron.model`, `delegation` | Overpaying on routine work or silent drift |
+| Scheduled evals | Whether output still meets spec | Gold set run by scheduled cron job | Silent regressions after rule or model edits |
+| Guardrails | Which actions are structurally blocked | Hardline floor, deny globs, headless deny | Unattended runs crossing client boundaries |
+| Secret isolation | Which tools see which credentials | `.env` / secret store and filtered env | Keys leaking into repos or over-scoped tools |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
 
 **One model for everything.** The single most common failure. It overpays on routine work, underperforms on hard work, and removes the budget conversation entirely. Route by tier, and make every routing decision explicit.
 
@@ -97,6 +149,8 @@ Notice what the hardening did. The agent that ran fine in the support window is 
 **Letting an unattended job inherit cost or capability silently.** An unpinned scheduled job that follows a changing global default can spend money and change behavior with nobody deciding. Pin every job that matters, and make unpinned jobs fail closed.
 
 **Storing secrets where they can ship.** A credential in a config file that gets committed is a breach waiting for a repo push. Secrets go in the environment and the secret store, isolated from code and from each other.
+
+</Callout>
 
 ## Try it
 
@@ -110,6 +164,17 @@ Take the engagement you built in Lessons 1 and 2 and harden it for production.
 6. Map every secret the agent needs and split them so no single tool inherits them all.
 
 If you can defend all six, you have a lab agent that is ready to run in front of a client.
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Route workloads explicitly by task difficulty, budget, and observed reliability, and pin scheduled jobs so unpinned drift fails closed
+- Turn the as-built validation record into a gold set with a clear pass bar that runs on a schedule and before every change
+- Enforce boundaries in configuration via the hardline floor, operator deny rules, and a fail-closed headless policy
+- Keep credentials out of committed configs and filter subprocess and MCP environments for least privilege
+
+</KeyTakeaways>
 
 ## What's next
 
