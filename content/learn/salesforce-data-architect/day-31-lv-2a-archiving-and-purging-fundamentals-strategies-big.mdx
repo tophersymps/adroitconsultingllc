@@ -16,7 +16,18 @@ The exam frames lv-2a as a scenario problem. You are handed a customer whose Cas
 
 The idea that organizes this whole lesson is that archiving and purging are two different operations that must be sequenced. Archiving moves a record somewhere else so it stays available for reference. Purging removes it entirely because nothing requires keeping it. Get the order right, archive first and only then delete from the hot object, and you shrink the working set while honoring retention. Get it wrong, delete before you have a copy or keep everything forever, and you either lose records you are legally obligated to retain or you pay to store data you will never touch again.
 
-## Archiving versus purging
+<TLDR>
+
+- Archive cold records that must be retained for compliance or audit, and purge records whose retention period has expired; always copy to the archive before deleting from the hot object.
+- Choose Big Objects when archived data must stay queryable on-platform via Async SOQL or Batch Apex, off-platform storage (warehouse or S3) to reclaim org storage, and reserve custom archive objects for small volumes.
+- Define per-category retention periods and end-of-life actions under storage-limitation rules, using age plus status as the default auditable selection pattern.
+- Run archive and delete jobs off-peak using Bulk API with idempotent logic, referential-integrity handling, representative sandbox testing, and a tested rollback plan.
+
+</TLDR>
+
+## Deep Dive
+
+### Archiving versus purging
 
 Start with the two terms because the exam wants you to keep them distinct. Archiving moves older, less-frequently-accessed records off the primary object, which this lesson calls the hot object, and into a secondary store where they are retained for compliance, audit, or reference. [^2] The record is no longer part of the daily working set, but it still exists somewhere and can be retrieved when needed. Purging deletes records that no longer need to be kept at all, permanently and irrecoverably (aside from the brief Recycle Bin grace window).
 
@@ -26,7 +37,7 @@ The distinction matters for a reason that touches the law, not just performance.
 
 ![Archive then purge sequence: copy cold records to an archive target, then delete them from the hot object to shrink the working set, while purging permanently removes records no longer needed](</diagrams/day-31-lv-2a-archiving-and-purging-fundamentals-strategies-big/1-archive-vs-purge-sequence.png>)
 
-## The three archive targets
+### The three archive targets
 
 Once you decide to archive, the next decision is where the archived data lives. The exam gives you three target options, and each has a distinct cost and access profile. The choice hangs on one question: does the platform itself need to serve the archived data, or is it enough that the data exists somewhere retrievable?
 
@@ -40,7 +51,7 @@ Lesson 7, Big Objects versus standard and custom objects, covered the structural
 
 ![Comparison of the three archive targets: a Big Object on-platform, an off-platform store, and a custom archive object, across where the data lives, storage cost, query path, and scale verdict](</diagrams/day-31-lv-2a-archiving-and-purging-fundamentals-strategies-big/2-three-archive-targets.png>)
 
-## Retention policies define how long you keep what
+### Retention policies define how long you keep what
 
 The retention policy is the contract that decides both how long each category of data is kept and what happens to it at the end of its life. The policy is driven by two inputs that pull in opposite directions: legal and regulatory requirements, which set a floor on how long certain records must be kept, and business need, which sets how long anyone actually uses the data. [^1]
 
@@ -50,7 +61,7 @@ The critical judgment here is that keep everything forever is rarely a defensibl
 
 Lesson 25 introduced this territory, classifying data under GDPR and thinking about what you are allowed to keep. That was governance. This is operations: converting the classification into a concrete, per-category definition of how long to keep, what to archive, and when to purge.
 
-## The selection patterns: age, status, access
+### The selection patterns: age, status, access
 
 To know which records to archive on a given run, you need a selection criterion that identifies the genuinely cold records. The exam gives you three patterns.
 
@@ -62,7 +73,7 @@ That simplicity is why the exam's Q3 lands where it does. Age plus status is not
 
 ![Retention policy driven by legal and business inputs, the end-of-life actions archive then delete or delete outright, and the age, status, and access selection patterns with age plus status as the default](</diagrams/day-31-lv-2a-archiving-and-purging-fundamentals-strategies-big/3-retention-policy-selection.png>)
 
-## Delete after you archive, or none of it counts
+### Delete after you archive, or none of it counts
 
 Here is the trap that defeats most archive plans: archiving without deleting wins nothing. If you copy old records to a Big Object but never remove them from Case, the hot object stays exactly as large as it was, and you realize no performance benefit and no storage relief. [^2] The copy is pure cost, extra storage for data you still carry in two places, with none of the benefit archiving is supposed to deliver.
 
@@ -70,7 +81,7 @@ So the archive operation has two halves that must both run: copy the selected re
 
 The deletion step is where referential integrity becomes your problem. When a record you are deleting is referenced by other records, you must decide what happens to those references before you delete. Salesforce gives you cascade and reparent options on lookup fields, and your archive job must respect them so you do not strand child records pointing at a parent that no longer exists. You also need to think about the Recycle Bin. Deleted records sit in the Recycle Bin for a limited retention window before permanent deletion, so if your retention policy demands the data be gone immediately, the purge step needs to account for that window rather than assuming a delete is instant and final.
 
-## Preserve a query path for archived data
+### Preserve a query path for archived data
 
 The second trap is archiving to a store with no query path when people still occasionally need the data. Archiving is only useful if the archived data is retrievable when a user, auditor, or integration asks for it. If you move historical cases to a target nobody knows how to query, you have effectively made the data unreachable, which defeats the retention purpose.
 
@@ -78,7 +89,7 @@ The solution is to provide an explicit retrieval path for each archive target. F
 
 The point for the exam is that a query path is not optional. You either keep the data reachable through a Big Object and Async SOQL, or you leave it outside the platform and reach it through an External Object over the archive store, but you never move data to a target with no way to get it back. Each target choice in the previous section comes bundled with a retrieval mechanism, and forgetting that mechanism is what creates unreachable archives.
 
-## Storage cost and job operations
+### Storage cost and job operations
 
 Archiving changes where storage is consumed, and the exam wants you to read that correctly. Salesforce data storage is a shared org resource, so every record you keep costs against the same pool. A Big Object is a real storage consumer on the platform. Archiving to a Big Object keeps the data in Salesforce, which means it still consumes Salesforce storage, it just moves the consumption from the hot object to the Big Object. An off-platform store frees that storage entirely, because the data leaves the org. [^3]
 
@@ -86,7 +97,7 @@ That is why the target choice is a three-way balance across cost, accessibility,
 
 The operations side of archiving is where the exam's practical traps hide. Schedule archive and purge jobs off-peak, because a fifteen-million-row archive run is heavy and should not compete with the workday. Use Bulk API for the heavy copying and deleting, because bulk processing handles large volumes far better than per-record DML. Make the jobs idempotent, so a failed run can restart safely without double-copying or double-deleting, which means the job must be able to recognize records it already processed and skip them. [^2] And have a rollback plan before you delete from production, because once archived records are deleted, a mistake is expensive to reverse. Test the whole pipeline on a representative volume in a sandbox first, exactly as lesson 30 taught you, so the delete step runs against known data with a tested recovery path.
 
-## Worked example: the fifteen-million-row Case object
+### Worked example: the fifteen-million-row Case object
 
 Put it together with the scenario the exam's Q1 uses. A service org has a Case object with fifteen million rows. The object is slow, and the org's compliance team requires closed cases to be kept for ten years.
 
@@ -97,6 +108,50 @@ Then the archive target. The compliance team needs closed cases retrievable for 
 Then the selection and the job. You run a Bulk API job that selects closed cases older than the two-year active window, copies them to the Big Object, and deletes them from Case. The selection is age plus status, closed and older than the window, which is auditable and maps to the retention policy. You schedule it off-peak, make it idempotent, monitor it, and keep a rollback plan for the delete.
 
 The result: the hot Case object shrinks toward the active window instead of growing without bound, performance improves, and the archived cases survive for the ten years the law requires. That is the answer to Q1, and it is the shape of every archiving plan the exam will hand you.
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Define per-category retention policies">
+
+Document how long each data category must be retained under legal and business requirements and specify its end-of-life action (archive then delete, or delete outright).
+
+</Step>
+
+<Step title="Select the archive target per category">
+
+Choose a Big Object when archived records must remain queryable inside Salesforce, an off-platform store when reclaiming org storage dominates, or a custom archive object only for small datasets.
+
+</Step>
+
+<Step title="Build copy-then-delete jobs using Bulk API">
+
+Select genuinely cold records using auditable age-plus-status criteria, copy them to the archive target, handle child lookup integrity, and delete them from the hot object.
+
+</Step>
+
+<Step title="Expose a retrieval path for archived records">
+
+Configure Async SOQL or Batch Apex for Big Objects, or an External Object for off-platform stores, so users and auditors can still reach archived records on demand.
+
+</Step>
+
+<Step title="Schedule off-peak, idempotent runs with rollback">
+
+Test the pipeline at representative volume in a sandbox, schedule runs off-peak with idempotent retry logic, monitor execution, and verify a rollback path before deleting in production.
+
+</Step>
+
+</Steps>
+
+**Archive target options compared**
+
+| Target option | Where data lives | Org storage impact | Retrieval path | Scale fit |
+| --- | --- | --- | --- | --- |
+| Big Object | On-platform in Salesforce | Consumes Salesforce storage | Async SOQL or Batch Apex (no standard reports) | Millions to 1 billion records |
+| Off-platform store | External warehouse, S3, or DB | Reclaims Salesforce storage | External Object or external tools | Very high volume, lowest cost |
+| Custom archive object | On-platform custom object | Consumes Salesforce storage | Standard SOQL and reports | Small or medium datasets only |
 
 ## Config walkthrough: building an archiving and purging plan
 
@@ -112,7 +167,9 @@ Here is the numbered walkthrough the exam expects you to be able to reason throu
 
 5. Schedule the jobs off-peak, make them idempotent, monitor them, and keep a rollback plan for the deletion step. Test the whole pipeline at representative volume in a sandbox before it touches production, so the delete runs against known data with a proven recovery path.
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, archiving without deleting. Copying old records to an archive while leaving the hot object untouched realizes no performance benefit and no storage relief; you pay twice for data you still carry in both places. The fix is to both copy and delete, which is exactly the exam's Q1 and the lesson's exam tip.
 
@@ -120,11 +177,24 @@ Trap two, keeping everything forever. It is costly, because you pay to store rec
 
 Trap three, archiving to a store with no query path. Moving data somewhere it cannot be retrieved makes it effectively unreachable, which defeats the retention purpose. The fix is to bundle every archive target with a retrieval mechanism, Async SOQL or Batch Apex for a Big Object, an External Object for off-platform, which is the three-target analysis from the exam's Q2.
 
+</Callout>
+
 ![The three exam traps: archiving without deleting, keeping everything forever, and archiving to a store with no query path, each with its fix](</diagrams/day-31-lv-2a-archiving-and-purging-fundamentals-strategies-big/4-three-exam-traps.png>)
 
-## Try it for yourself
+## Try It
 
 In a Developer Edition org that has Big Objects available, create a Big Object with a small set of fields and an index, then load a few thousand rows into it. Define a tiny retention story for yourself: a status flag and a CreatedDate, a pretend one-year active window, and a pretend archive target. Write a short Batch Apex class, mirroring the pattern in the Big Objects documentation, that selects records older than your window, copies them to the Big Object, and deletes them from the source custom object. [^3] Query the Big Object back, either through Async SOQL or through a Batch Apex pass, and confirm the archived records are reachable after the source records are gone. Then change the selection to add the status guard and observe how the archived set narrows. The point is to feel, in miniature, the archive and purge sequence, the retention decision, the Big Object target, and the query path, on data small enough to inspect, because the identical sequence on a fifteen-million-row object is the entire lesson.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Sequence archiving as copy then delete: copying records without deleting them from the hot object saves no working-set performance or storage.
+- Define per-category retention policies with end-of-life actions (archive then delete, or delete outright) instead of keeping all historical data indefinitely.
+- Match each archive target to its access and storage profile, always preserving a query path (Async SOQL or Batch Apex for Big Objects, External Objects for off-platform stores).
+- Select cold records with auditable age-plus-status rules, and execute Bulk API jobs off-peak with idempotency, referential-integrity handling, sandbox validation, and a rollback plan.
+
+</KeyTakeaways>
 
 ## What's next
 
