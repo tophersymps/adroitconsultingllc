@@ -14,6 +14,15 @@ Day one taught you to name the building blocks: objects, fields, lookup versus m
 
 The shift in the exam's verb matters. Day one asked what a feature is. Day two asks which design you would choose and why. Every concept in this lesson has a default answer and a scenario that flips it. A stable lookup value that forces five hops is over-normalized. A standard object that matches most of a need is usually the right extension target. A Person Account enablement is permanent. Recognizing those defaults and the splits that override them is the skill being tested. [^2]
 
+<TLDR>
+
+- Denormalize stable, read-heavy reference values onto transactional records using formulas, roll-ups, or stored fields to avoid deep lookup hops.
+- Normalize volatile shared values that change often and must stay consistent across many records.
+- Extend standard objects with custom fields when they cover roughly 80 percent of the need instead of rebuilding parallel custom tables.
+- Treat Person Accounts as an irreversible org-wide commitment for B2C, and map multi-source integrations through a canonical common data model first.
+
+</TLDR>
+
 ## Deep Dive
 
 ### Normalization versus denormalization is a cost trade, not a style point
@@ -72,7 +81,7 @@ There is a layer of the lesson that the exam does not force and the platform sti
 
 This is not boilerplate. Naming conventions are governance. They belong in the design from the start, because retrofitting them across a populated production object is a migration, not a cleanup. [^2] The exam rewards candidates who treat the maintainable-model layer as part of the deliverable, because a well-named model with documented fields is a model an org can actually operate.
 
-## Worked Example
+### Worked Example
 
 Put the trade-offs together. A retailer tracks sales opportunities. Each opportunity currently reaches its region through a five-record lookup chain, and regional reporting is slow. The requirement drivers are: regional reporting is the team's most-used report, region changes rarely, and there is interest in modeling individual consumer purchases for a new loyalty line.
 
@@ -83,6 +92,51 @@ Then consider the standard model. Sales opportunities, accounts, contacts, and t
 Finally, the multi-channel integration that feeds into this org maps each source into a canonical customer model, then onto Account, Contact, and the custom loyalty fields. No bespoke Company object is built, because Account already carries companies. [^7][^9]
 
 The result: one faster report, one standard-extended model, one deliberate consumer decision, one canonical map. Every choice follows a stated trade-off rather than a default.
+
+**Modeling trade-offs compared**
+
+| Design decision | Default choice | When to flip it | Key architectural risk |
+| --- | --- | --- | --- |
+| Reference data shape | Denormalize stable, read-heavy attributes (formula, roll-up, or stored copy) | Normalize via lookup when values change often and many records must update in lockstep | Over-normalizing into multi-hop lookup chains degrades reports |
+| Object strategy | Extend standard objects (`Account`, `Contact`, `Opportunity`) with custom fields | Build a custom object only when platform behavior does not fit and full control is required | Rebuilding standard objects forfeits native activities, sharing, and reports |
+| Consumer modeling | Standard B2B `Account` plus `Contact` | Enable Person Accounts when modeling individual consumers alongside business accounts | Enablement is org-wide and irreversible once turned on |
+| Multi-source integration | Map every source into a canonical Common Data Model first | Map directly only for single-source, throwaway loads | Direct source-to-org mapping fragments definitions across systems |
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Map standard objects before creating custom ones">
+
+Check whether `Account`, `Contact`, `Opportunity`, `Case`, or `Lead` satisfies roughly 80 percent of the requirement so you preserve native platform behavior.
+
+</Step>
+
+<Step title="Profile reference attributes for denormalization">
+
+Keep volatile shared values normalized behind a lookup, and denormalize stable, read-heavy attributes onto transactional records via formulas, roll-ups, or synced fields.
+
+</Step>
+
+<Step title="Make the consumer model call early">
+
+Decide whether the business serves individual consumers alongside businesses and confirm stakeholders accept the permanence of Person Accounts before requesting enablement.
+
+</Step>
+
+<Step title="Establish the canonical Common Data Model">
+
+Define the source-independent entity map first so every upstream system maps to one shared contract before touching Salesforce objects.
+
+</Step>
+
+<Step title="Enforce naming conventions and field documentation">
+
+Standardize API naming suffixes, populate Description and Help Text at creation, and model single-parent trees with a self-lookup such as `Account.ParentId`.
+
+</Step>
+
+</Steps>
 
 ## Configuration Walkthrough
 
@@ -96,13 +150,28 @@ Run this in a sandbox as you read. Each step demonstrates one of the trade-offs.
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: assuming denormalization is always wrong.** A candidate raised on relational normalization reflexively rejects copied values. On this platform, denormalizing stable reference values onto the transactional record is frequently the reported-best design, because queries and reports are shallow and there is no arbitrary SQL join. [^3] The exam's distractor is the "shared Region object referenced by all parties," which sounds like good practice and is over-normalization in the actual scenario. [^6]
 
 **Trap two: treating Person Accounts as reversible.** Enablement is org-wide and effectively permanent, and person accounts cannot be converted from or to standard accounts without enablement. [^8] Any answer that frames person accounts as toggled per record type, or as a light configuration, is wrong. It must be a deliberate architectural decision made with the permanence explicit. [^6]
 
 **Trap three: over-normalizing reference data into lookup chains.** A chain of lookups to reach a stable value slows every report that traverses it and is the single most expensive modeling mistake in this domain. [^3] When a value is stable and read-heavy, normalize it only if many records must stay in lockstep as it changes; otherwise denormalize the value onto the transactional record.
 
-## What's Next
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Salesforce lacks arbitrary SQL joins, so denormalizing stable, read-heavy values via formula fields, roll-ups, or stored copies outperforms multi-hop lookup chains.
+- Extending standard objects preserves built-in activities, sharing defaults, and standard report types that parallel custom objects force you to rebuild.
+- Person Accounts fuse an Account and Contact for B2C scenarios as an org-wide, irreversible commitment that alters lead conversion and reporting.
+- Multi-source integrations start with a canonical Common Data Model so upstream systems map to one agreed contract before landing in Salesforce.
+
+</KeyTakeaways>
+
+## What's next
 
 You can now weigh the modeling trade-offs and state the platform's reasons for each default: denormalize stable values, extend standard objects, treat person accounts as permanent, and build a canonical map before you integrate. Lesson 3, Designing a scalable data model that obeys the security and sharing model, takes the model you have designed and puts it under the security layer. It covers how ownership, organization-wide defaults, the role hierarchy, and sharing rules all interact with object and relationship choice, which is where a well-shaped model either scales or fights the permissions layer for the life of the org. The designs you just chose become the designs that sharing must respect there.
 
