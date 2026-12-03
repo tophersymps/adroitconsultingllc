@@ -16,6 +16,16 @@ The reason is structural. A page layout is a rendering instruction. It tells Lig
 
 This lesson is about the second half of that sentence. It covers what defense in depth means for a single field, how Apex decides whether it is allowed to touch that field, which language constructs enforce the decision, and how to design a sensitive field so that no single layer is the only thing standing between a user and the data.
 
+<TLDR>
+
+- Defense in depth for a sensitive field stacks FLS for declarative surfaces, consistent layouts, and programmatic enforcement on Apex and API paths.
+- `with sharing` and `without sharing` govern record-level sharing only; they never enforce or bypass CRUD or field-level security.
+- Use `WITH USER_MODE` (or `WITH SECURITY_ENFORCED` pre-v67) when missing field access must fail loudly, `Security.stripInaccessible` when operations should degrade gracefully, and Schema describe checks when code must branch.
+- API v67.0 (Summer '26) defaults Apex database operations to user mode, defaults undeclared classes to `with sharing`, and removes `WITH SECURITY_ENFORCED` in favor of `WITH USER_MODE`.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### UI hiding answers a presentation question
@@ -210,7 +220,7 @@ Stripping allocates a second list of records, which matters on large result sets
 
 The steadier costs are maintenance ones. Every field added to a select list is a new decision: is this field safe for every caller of this method, and does it belong behind a strip or behind enforcement. On a large org with long-lived code, the answer to that question degrades unless something enforces the habit, which is why the platform ships CRUD and FLS scanner rules and a Security Health Check that scores the org against a baseline, and why a review gate on the class is cheaper than a later audit of the data that already leaked. [^4][^18]
 
-## Worked example: the Compensation field across four access paths
+### Worked example: the Compensation field across four access paths
 
 The requirement arrives from HR. Account compensation data is stored in a custom field, `Compensation__c`. Sales managers may read it; sales reps may not. The architect writes one line into the design: the field is hidden in field-level security for the rep profile and read-only for the manager profile.
 
@@ -265,6 +275,54 @@ The layer count in this example is four: field-level security, layout consistenc
 
 ![The Compensation field across its four access paths, showing which declarative surfaces hold because they consult field permissions and which path (the Lightning component with plain Apex) leaks, plus the fifth asynchronous path a reviewer must seek out](</diagrams/day-06-p-3b-ui-hiding-vs-real-security-defense-in-depth-field/5-compensation-access-paths.png>)
 
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Set field-level security and align layouts">
+
+Configure Hidden or Read-Only in FLS for each population first, and keep page and compact layouts consistent with those field permissions.
+
+</Step>
+
+<Step title="Add Schema describe guards for branching">
+
+Check `isAccessible()` or `isUpdateable()` on the field describe result before loops (cached in a static variable if needed) when code must branch or omit optional fields.
+
+</Step>
+
+<Step title="Enforce user-mode SOQL on strict read paths">
+
+Add `WITH USER_MODE` on API v67.0+ classes (or `WITH SECURITY_ENFORCED` on older classes) when the operation cannot safely proceed without every selected field.
+
+</Step>
+
+<Step title="Strip inaccessible fields at client and write boundaries">
+
+Wrap returned lists with `Security.stripInaccessible(AccessType.READABLE, records)` and inbound DML payloads with `CREATABLE` or `UPDATABLE` when graceful degradation is required.
+
+</Step>
+
+<Step title="Declare sharing deliberately and test with System.runAs">
+
+Use `with sharing` on user-facing classes, document narrow `without sharing` exceptions, audit async or trigger paths, and assert against raw Apex payloads using `System.runAs`.
+
+</Step>
+
+</Steps>
+
+
+**Programmatic field-security enforcement mechanisms**
+
+| Mechanism | Axis Enforced | Behavior on Hidden Field | API v67 Status & Best Fit |
+| --- | --- | --- | --- |
+| Schema describe (`isAccessible` / `isUpdateable`) | Object and field permissions (CRUD/FLS) | Returns `false` for the running user | Valid across all versions; best for branching or dynamic field lists |
+| `WITH SECURITY_ENFORCED` | Object and field access in SOQL | Throws `QueryException` (all-or-nothing) | Removed at API v67.0; legacy strict query enforcement only |
+| `WITH USER_MODE` | Object, field, and sharing in SOQL/DML | Throws access exception; applies sharing | Default at API v67.0; recommended explicit strict mode |
+| `Security.stripInaccessible` | Field (and optional root CRUD) on records | Strips unreadable or unwritable fields cleanly | Valid across all versions; best for `@AuraEnabled` reads and inbound saves |
+| `with sharing` / `without sharing` | Record-level sharing only | Returns hidden fields unless access mode enforces FLS | `with sharing` default at v67.0; never an FLS substitute |
+
+
 ## Configuration Walkthrough
 
 1. Start with field-level security, since every declarative surface follows it and nothing else does the job for you. For each profile that should not read the field, clear the field's visible and read-only permissions using the object's field list in the permission set or profile, or the Object Manager's Field Accessibility view. Confirm the two intended states: hidden for reps, read-only for managers. [^3]
@@ -275,6 +333,8 @@ The layer count in this example is four: field-level security, layout consistenc
 6. Test as a user whose profile hides the field, and assert on the stripped result rather than on the administrator's result. Write the assertion as a test method that runs as the restricted user with `System.runAs` and checks that the field is absent from the Apex response, rather than only that the page did not render it. [^19]
 
 ## Exam Traps
+
+<Callout kind="warning">
 
 Trap one: treating `without sharing` as an FLS control. The keyword governs record sharing. It does not enforce or bypass field-level security, and it is the wrong answer to a field visibility scenario. [^5][^11]
 
@@ -292,6 +352,9 @@ Trap seven: citing a version-specific behavior as universal. `WITH SECURITY_ENFO
 
 The exam tip for this objective is worth repeating in the same words the guide uses: treat every question about protecting a field as needing both a permission change and a programmatic enforcement answer, unless the code path is purely a declarative interface that has no Apex, no integration, and no report behind it.
 
+</Callout>
+
+
 ## Try It
 
 Build the leak in a sandbox, then close it, so the difference is a memory rather than a rule.
@@ -301,6 +364,18 @@ Create a custom field on Account and give yourself access. Write the four-line A
 Now change the query to enforce and run the same test. The restricted user's call fails with an access error, which is the intended behavior when the operation cannot proceed without the field. Then switch to `Security.stripInaccessible` and run it a third time. The call succeeds, and the field is absent from the response. Compare `decision.getRemovedFields()` against what you expected to be removed. [^8][^9]
 
 Finish with the layer people forget to test. Hide the field for the test user, then call the method and inspect the raw JSON rather than the rendered page, from a client or from the debug log. Rendering tells you what the interface did. The payload tells you what the server sent, and the server is where the leak lives. [^10]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat every sensitive-field requirement as defense in depth: pair FLS and aligned layouts with explicit programmatic enforcement whenever Apex, `@AuraEnabled`, or integrations touch the object.
+- Keep sharing and access mode separate: `with sharing` / `without sharing` govern records, while `WITH USER_MODE`, `WITH SECURITY_ENFORCED`, `Security.stripInaccessible`, and Schema describe checks govern fields.
+- Choose strict enforcement (`WITH USER_MODE` or `WITH SECURITY_ENFORCED`) when missing fields invalidate the operation, and `Security.stripInaccessible` when the UI should degrade gracefully.
+- Account for API v67.0 defaults in codebase audits, watch system-mode triggers and async jobs so hidden values are never copied to visible surfaces, and test raw responses under `System.runAs`.
+
+</KeyTakeaways>
+
 
 ## What's Next
 

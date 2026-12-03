@@ -16,6 +16,16 @@ The objective has a second half, and it is the half that trips people up. Shield
 
 This lesson covers the classification model, the encryption model, the audit and retention model, and the way all four layers combine on a single sensitive field.
 
+<TLDR>
+
+- Classify fields first with Data Sensitivity Level and Compliance Categorization (`PCI`, `PII`, `HIPAA`) to drive control selection, noting that classification metadata does not enforce access on its own.
+- Shield Platform Encryption protects stored data at rest using a master secret plus per-org tenant secret (or BYOK / Cache-Only Key Service) and never restricts authorized users with FLS read access.
+- Probabilistic encryption prevents all filtering; deterministic encryption restores exact-match equality filtering while still blocking `LIKE`, sorts, global search, and criteria-based sharing rules.
+- Standard Field History Tracking covers up to 20 fields for 18 months (24 via API), whereas Shield Field Audit Trail scales to 200 fields and archives into `FieldHistoryArchive` for multi-year retention.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### Classify the data before choosing a control
@@ -121,7 +131,7 @@ Encryption also costs performance and operational effort. Processing happens at 
 
 Retention costs risk as much as it costs storage. Keeping field history for ten years satisfies an auditor and violates a data-minimization principle if the same regulation expects personal data to expire sooner. The architect's job is to match the retention window to the obligation, per field, rather than applying the longest window the license allows.
 
-## Worked example: three sensitive fields in one org
+### Worked example: three sensitive fields in one org
 
 A healthcare payments organization runs its member support on Salesforce. Three fields in scope, and the classification decisions differ for each.
 
@@ -160,6 +170,53 @@ List<Case> byCode = [
 
 Finally, the layer that holds all three together is the classification itself. When the next sensitive field arrives, the question is not "should we encrypt it" but "what is it", and the classification answers the rest: the sensitivity level decides the access restriction, the compliance categorization decides the retention window, and the filter requirement decides the encryption scheme. That ordering is the whole of objective p-4a.
 
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Classify fields with owner, sensitivity, and compliance tags">
+
+Confirm custom categories in Data Classification Settings, then label each sensitive field with Data Owner, Sensitivity Level, and Compliance Categorization (`PCI`, `PII`, or `HIPAA`).
+
+</Step>
+
+<Step title="Restrict access via FLS, sharing, and aligned layouts">
+
+Hide or lock down each sensitive field in FLS and align page layouts, list views, and record sharing so unauthorized users never see decrypted values at runtime.
+
+</Step>
+
+<Step title="Configure tenant secrets, field encryption, and Data Sync">
+
+Generate or import tenant secrets, select probabilistic or deterministic encryption per field (plus search index encryption if needed), and run Data Sync to encrypt existing rows.
+
+</Step>
+
+<Step title="Enable Field History Tracking and Field Audit Trail">
+
+Turn on field history tracking on sensitive fields and deploy a `HistoryRetentionPolicy` via the Metadata API when compliance requires multi-year archival in `FieldHistoryArchive`.
+
+</Step>
+
+<Step title="Set Privacy Center retention policies and test both users">
+
+Configure Privacy Center masking or deletion policies aligned to each obligation, then verify authorized decryption, filter limits, and unauthorized concealment.
+
+</Step>
+
+</Steps>
+
+
+**Encryption schemes and audit tiers compared**
+
+| Capability or Option | What It Protects or Retains | Filtering and Query Support | Key Limitation |
+| --- | --- | --- | --- |
+| Probabilistic encryption | Data at rest (strongest randomized ciphertext) | None (`WHERE`, sort, and `LIKE` unsupported) | Breaks exact-match filtering, duplicate search, and criteria-based sharing |
+| Deterministic encryption | Data at rest (repeatable ciphertext per org/field) | Exact-match `=` filtering, unique/external IDs | No `LIKE`, no DB sort, no global search, no criteria-based sharing |
+| Field-level security (`Hidden`) | Application, report, list view, search, and standard API reads | Normal filtering for authorized users | Protects nothing against storage exposure or system-mode Apex |
+| Field History Tracking | Up to 20 fields per object on `<Object>History` | Related list and standard SOQL | 18-month UI / 24-month API window; not retroactive |
+| Field Audit Trail | Up to 200 fields archived to `FieldHistoryArchive` | Bounded SOQL via API only (no standard UI) | Requires Shield license; history archived pre-encryption stays plaintext |
+
 
 ## Configuration Walkthrough
 
@@ -171,6 +228,8 @@ Finally, the layer that holds all three together is the classification itself. W
 6. Test the layers together, as two different users. As an authorized user, confirm the field is readable, that equality filters work on the field you encrypted deterministically, and that the history related list shows changes. As an unauthorized user, confirm the field is absent from the interface, absent from reports and list views, and absent from an Apex or API response. Then confirm the piece people skip: that an encrypted value arrives decrypted for the authorized user, proving the encryption layer did not become an access control by accident. [^2][^4][^5]
 
 ## Exam Traps
+
+<Callout kind="warning">
 
 Trap one: offering a single control for a sensitive-data field. Field-level security, org-wide defaults, and page layouts restrict who can reach a value; none of them changes what is stored. Encryption changes what is stored; it restricts nobody. A scenario asking how to protect a card field end to end is scored on whether the answer stacks classification, access restriction, encryption, and audit. [^2][^4]
 
@@ -188,6 +247,9 @@ Trap seven: assuming the platform provides a single Data Protection and Privacy 
 
 Trap eight: treating classification as evidence of protection. The classification label is metadata about intent and nothing in the platform enforces it. If the design brief says a field is classified PII and stops there, no control has been applied. [^10][^11][^15]
 
+</Callout>
+
+
 ## Try It
 
 Build the trade-off rather than reading about it, because the exam answer is easier to keep once you have seen the error.
@@ -199,6 +261,18 @@ Switch the field to deterministic encryption, case insensitive, and run the same
 Now add the audit layer. Enable history tracking on Contact, check the sensitive field, and update a value. Open the history related list and confirm the row appears, then query the history object in Developer Console. If your org has Field Audit Trail, deploy a retention policy for the object and confirm that history copies into FieldHistoryArchive and that you can query it only through the API. [^8][^14]
 
 Finish by testing the layer from lesson 6 in the other direction. Log in as a user whose profile hides the field, and confirm the value is absent from the interface, from a list view, and from an Apex response. Then log in as a user whose profile grants read access, and confirm the value appears in plaintext even though the field is encrypted. That single experiment is the difference between the two objectives, and it is the fact most likely to be tested.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Start sensitive-data architecture with classification (`PCI`, `PII`, `HIPAA/PHI`) and stack controls additively: classify, restrict, encrypt, audit, and mask or retain.
+- Keep Shield Platform Encryption and access control distinct: encryption protects data at rest (and requires Data Sync for existing rows) while FLS and sharing control user visibility.
+- Select probabilistic encryption by default and deterministic encryption only when exact-match filtering is mandatory, surfacing conflicts with `LIKE`, sorting, deduplication, and criteria-based sharing rules early.
+- Use Field History Tracking for 18-month / 20-field baselines, Field Audit Trail for multi-year retention in `FieldHistoryArchive`, and Privacy Center to align deletion or masking with each regulation.
+
+</KeyTakeaways>
+
 
 ## What's Next
 

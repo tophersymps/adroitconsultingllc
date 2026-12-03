@@ -16,6 +16,16 @@ The Sharing and Visibility Architect exam leans on this layer harder than any ot
 
 So this lesson does three things. It defines each object permission and the exact behavior it grants, with the sharing behavior of each one spelled out. It separates object permissions from system permissions, because that confusion is the single most common failure in this domain. And it walks the profile, permission set, and permission set group relationship until the additive rule is second nature, then applies all of it to a worked scenario and a setup sequence you can run in a sandbox today.
 
+<TLDR>
+
+- Read, Create, Edit, and Delete respect sharing: they govern what a user may do to reachable records, not which records they can reach.
+- `View All Records` and `Modify All Records` override sharing for one object, whereas `View All Data` and `Modify All Data` are org-wide system permissions.
+- Effective access is the union of one profile baseline plus additive permission sets and permission set groups; neither permission sets nor muting can subtract from the profile.
+- Scale cohort grants by bundling task-based permission sets into a persona permission set group, waiting for `Updated` status, and assigning via user access policy.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### The six object permissions, and the four that respect sharing
@@ -106,7 +116,7 @@ One relationship behavior is documented in the object permissions page and appea
 
 ![A master detail pair showing that a child permission forces a parent permission: a child with Modify All Records or View All Records requires View All Records on the parent, and a child with View All Records or Read requires Read on the parent, with Setup repairing the gap on the first save while a metadata deployment through the API fails unless the architect fixes it.](</diagrams/day-01-p-1a-object-permissions-crud-system-vs-object-profiles/5-master-detail-dependency.png>)
 
-## Worked example: read every Account, without admin rights
+### Worked example: read every Account, without admin rights
 
 The scenario is common enough to be a template. Support managers need to read every Account record, including accounts owned by other divisions, and they must not receive system administration. Four options are on the table, and each one changes something in the org.
 
@@ -121,6 +131,54 @@ Creating a permission set that grants View All Records on Account and assigning 
 Now scale the same pattern. Suppose 400 field service technicians need a shared persona across six objects, and leadership wants new hires provisioned automatically. The architecture is permission sets organized by task, one permission set group per persona, and an active user access policy that assigns the group when a user record is created with the technician role. [^7][^10] That combination gives one assignment per user instead of six, gives the org a single place to change the persona later, and removes the human step that gets forgotten during onboarding. The caveat to write into the design document is the edition requirement for user access policies, and the operational dependency on the group's recalculation status before assignment. [^10][^11]
 
 ![A worked scenario scoring four ways to give support managers read access to every Account: a profile with Read changes nothing because Read respects sharing, changing the org wide default to Public Read Only reaches every current and future user, Modify All Records overshoots into edit, delete, transfer, and approve authority, and a permission set granting View All Records on Account is the correct match; the same pattern scales to 400 technicians through one permission set group per persona plus an active user access policy.](</diagrams/day-01-p-1a-object-permissions-crud-system-vs-object-profiles/4-worked-scenario-blast-radius.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Create task-based permission sets">
+
+In Setup, create one permission set per capability named for the job it grants rather than a job title, leaving the baseline profile untouched.
+
+</Step>
+
+<Step title="Set object permissions and check master-detail parents">
+
+Grant only the required CRUD or `All Records` checkboxes on the object, and ensure any detail-side `Read` or `View All Records` grant has the matching parent permission before API deployment.
+
+</Step>
+
+<Step title="Add only the required system or app permissions">
+
+Enable feature capabilities such as `API Enabled` or `View Setup and Configuration` separately in System or App Permissions without confusing them with record access.
+
+</Step>
+
+<Step title="Bundle into a permission set group and wait for Updated">
+
+Add the reusable task permission sets to one persona-based permission set group and wait for asynchronous recalculation to reach `Updated` before assigning it.
+
+</Step>
+
+<Step title="Assign by rule and audit from both directions">
+
+Use Manage Assignments (with expiration for temporary access) or a user access policy for cohorts, then verify via Object Access and a user's Access Granted By summary.
+
+</Step>
+
+</Steps>
+
+
+**Object permissions vs. system permissions and sharing behavior**
+
+| Permission | Scope | Respects Sharing? | Key Rule or Trap |
+| --- | --- | --- | --- |
+| Read, Create, Edit, Delete | Single object | Yes | Permissions stack (`Delete` implies `Edit` and `Read`); grants zero records by itself |
+| View All Records | Single object | No (overrides) | Not available on ideas, price books, article types, or products; skips standard child objects |
+| Modify All Records | Single object | No (overrides) | Adds edit, delete, transfer, approve, and manual share; still subject to FLS |
+| View All Data / Modify All Data | Org-wide (all apps and data) | No (overrides) | System permission for administrators, never for scoped single-object requests |
+| API Enabled / View Setup and Configuration | Org feature access | N/A (no records) | Grants API or Setup access with zero record visibility on its own |
+
 
 ## Configuration Walkthrough
 
@@ -137,6 +195,8 @@ Run this in a sandbox as you read. The ordering matters: build the permission se
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 Trap one: believing a permission set can trim a profile. Permission sets are purely additive. They extend access and never reduce it, so a user with an over-broad profile grant cannot be fixed by adding a permission set. The only ways to reduce that user's access are to change the profile, move the user to a different profile, or revoke the grant at the source. [^4]
 
 Trap two: filing View All Records and Modify All Records as system permissions. They are object permissions, granted per object in the profile or permission set grid, but they behave like sharing overrides, which is why they get tested alongside sharing settings. [^1][^9] The paired trap is confusing them with View All Data and Modify All Data, which are user permissions with org-wide scope. [^2] Read the option carefully: Records versus Data.
@@ -149,6 +209,9 @@ Trap five: forgetting that a permission set group is still bound by the additive
 
 Trap six: assuming the profile is editable for standard objects. On standard profiles, editing standard object permissions is disabled from Winter '21 onward, so the remediation path is clone and reassign. [^12]
 
+</Callout>
+
+
 ## Try It
 
 Build the worked example and watch the sharing layer assert itself.
@@ -158,6 +221,18 @@ Create a permission set called Support Manager Read All Accounts with Read and V
 Next, test the additive rule where it bites. Give the test user a permission set that grants Delete on a custom object while the profile grants only Read. The user can delete. Now try to remove the profile's Read grant by assigning a permission set that appears to restrict it. It does not work, because permission sets have no subtractive capability. [^4]
 
 Finish with the audit view. In Object Manager, open Account and check Object Access to see the permission sets and groups granting access. [^14] Then open the test user's access summary and use Access Granted By on the Read permission for Account to see both sources listed. [^15] An architect who can trace access from either direction is an architect who can debug a sharing question in minutes.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Match the blast radius to the requirement: use Read, Create, Edit, and Delete for sharing-respecting object access, and reserve `View All Records` or `Modify All Records` for scoped single-object sharing overrides.
+- Keep `Records` (per-object) separate from `Data` (org-wide system permissions), and remember that neither overrides field-level security on its own.
+- Use a minimal profile baseline plus additive task-based permission sets bundled into persona permission set groups, noting that muting never removes a profile grant and groups require `Updated` status before assignment.
+- Enforce master-detail parent dependencies explicitly in Metadata API deployments and audit effective grants from both Object Access and Access Granted By.
+
+</KeyTakeaways>
+
 
 ## What's Next
 

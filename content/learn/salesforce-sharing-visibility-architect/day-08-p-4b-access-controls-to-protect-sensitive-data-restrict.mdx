@@ -16,6 +16,16 @@ The first part is restriction rules, which operate on records rather than fields
 
 The exam tests whether you can tell grant tools from restrict tools. A sensitive-data scenario is almost always asking you to restrict, and a candidate who reaches for a sharing rule to "give" someone access to sensitive records has missed the point of the objective. This lesson builds the restrict toolbox: what each control does, where it lives in Setup, and the cases where the wrong one fails the scenario.
 
+<TLDR>
+
+- Restriction rules only narrow records a user already reaches through sharing; they never grant access and filter by pairing user criteria with record criteria.
+- Supported objects are custom objects, external objects, quotes, contracts, events, tasks, time sheets, and time sheet entries, using `EQUALS` only and one active rule per user per object (2 in Enterprise/Developer, 5 in Performance/Unlimited).
+- `View All Records`, `View All Data`, System Mode Apex, child records, and `UserRecordAccess` bypass or ignore restriction rules.
+- Pair restriction rules with Privacy Center Data Management Policies (mask, delete, retain), quarterly access reviews, and time-boxed permission assignments to shrink breach scope over time.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### Restriction rules narrow, they never grant
@@ -98,7 +108,7 @@ The sensitive-data work does not live in one menu, and knowing the map is part o
 
 The design habit that the objective rewards is routing sensitive-data decisions to this surface rather than scattering one-off field-level choices. When a new sensitive field arrives, the question is not only "who hides this field" but also "what policy masks it, when does it expire, and who reviews that access." Answering all four in the data protection and privacy surface is what makes the classification operational.
 
-## Worked example: a payroll applicant subset
+### Worked example: a payroll applicant subset
 
 A financial services firm runs recruiting on Salesforce. Two requirements are in scope.
 
@@ -110,6 +120,53 @@ The two requirements use different halves of the same toolbox. Restriction narro
 
 ![Worked example: a restriction rule keeps flagged applicants HR-only, and a Data Management Policy deletes aged PII](</diagrams/day-08-p-4b-access-controls-to-protect-sensitive-data-restrict/4-payroll-worked-example.png>)
 
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Verify object eligibility and non-encrypted filter fields">
+
+Confirm the target object supports restriction rules and ensure the discriminating field (such as `Sensitive__c`) uses `EQUALS`-compatible, unencrypted values.
+
+</Step>
+
+<Step title="Create the restriction rule with user and record criteria">
+
+Define who the filter applies to and which subset they may keep using `EQUALS` only (15-character IDs where needed) and at most one active rule per user per object.
+
+</Step>
+
+<Step title="Tag fields with Data Classification metadata">
+
+Set Data Sensitivity Level and Compliance Categorization in Data Classification Settings so governance and retention policies have an accurate input.
+
+</Step>
+
+<Step title="Configure Privacy Center masking, deletion, and retention">
+
+Build Data Management Policies to mask, delete, or archive aged records once each regulatory retention horizon expires.
+
+</Step>
+
+<Step title="Schedule access reviews, time-box grants, and test exclusions">
+
+Attach expiration dates or User Access Policies for temporary grants, establish quarterly reviews, and verify both non-exempt blocking and `View All` behavior.
+
+</Step>
+
+</Steps>
+
+
+**Sensitive-data governance controls compared**
+
+| Control | Action | Scope and Limits | What It Does Not Do |
+| --- | --- | --- | --- |
+| Restriction rule | Narrows already-shared records | Supported objects only; `EQUALS` only; 2 (EE/DE) or 5 (PE/UE) active per object; 1 per user | Never grants access, blocks `View All`/System Mode, or cascades to child records |
+| Sharing rule | Grants record access | Opens records beyond OWD to roles or public groups | Cannot pull a sensitive subset back out of an already-shared object |
+| Data Management Policy (Privacy Center) | Masks, deletes, or retains aged data | Evaluates record, parent (up to 5 levels), or child conditions | Does not govern real-time user record visibility while records are active |
+| Time-boxed grant / User Access Policy | Expires or revokes permissions | Applies expiration dates on PSG assignments or event-driven triggers | Does not delete stored PII or substitute for record-level restriction |
+
+
 ## Configuration Walkthrough
 
 1. Identify the sensitive subset and the criteria that define it. Decide whether the subset is a custom boolean flag (Sensitive__c equals true), a picklist value, or a value already on the record, and confirm the discriminating field is not encrypted, because restriction rules cannot segment on a value they cannot filter. [^3]
@@ -119,6 +176,8 @@ The two requirements use different halves of the same toolbox. Restriction narro
 5. Test as two users. Log in as a non-exempt user and confirm the flagged records are blocked even though the object is Public Read Only and the user's role or a sharing rule might otherwise grant access. Then log in as a user in the HR managers group and confirm the flagged subset is visible. Test the retention policy against a small set and confirm the delete or mask runs when the horizon passes. [^2][^3]
 
 ## Exam Traps
+
+<Callout kind="warning">
 
 Trap one: using a restriction rule to grant access. A restriction rule only removes access; it has no grant action. A scenario that asks how to give a group access to sensitive records is answered with a sharing rule or an org-wide default change, never a restriction rule. Conversely, a scenario that asks how to block everyone but a group, with the object otherwise shared, is answered with a restriction rule. [^2]
 
@@ -130,6 +189,9 @@ Trap four: treating restriction rules as a general tool for every object. They e
 
 Trap five: assuming a rule blocks everything. View All Records and View All Data see past restriction rules, code in System Mode bypasses them, child records are not automatically protected, and UserRecordAccess does not reflect the block. Treating the rule as a wall rather than a filter leads to a verification that misses the real behavior. [^3]
 
+</Callout>
+
+
 ## Try It
 
 Build the quiz-one scenario in a sandbox so the block is something you have seen, not something you have read about. Create a custom object with a boolean flag, set the org-wide default to Public Read Only, and create a couple of records, some flagged and some not. Create a second user outside the HR managers group, and give that user object read access.
@@ -137,6 +199,18 @@ Build the quiz-one scenario in a sandbox so the block is something you have seen
 Create a restriction rule on the object with record criteria naming the flag equal to true and user criteria naming only your HR manager user. Log in as the non-exempt user and confirm the flagged records disappear while the unflagged ones remain visible, then log in as the HR manager and confirm the flagged subset appears. Add a rule whose user criteria is broad and confirm the operator limits: try to write an AND condition or a formula and see the platform refuse it.
 
 Then build the quiz-three half. In Privacy Center, create a Data Management Policy that matches the PII records and deletes them after a short retention horizon, run it against a small set, and confirm the records are gone. Test the mask action on a second field, and confirm the value is scrubbed while the record remains. Finish by confirming that a user with View All Data sees past your restriction rule, which is the verification trap the exam is testing.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Use restriction rules declaratively to carve a sensitive subset out of an otherwise-shared supported object, never to grant access.
+- Design within hard restriction-rule limits: `EQUALS` only, no formulas or parent-field references, one active rule per user per object, and explicit sharing for child records.
+- Account for restriction-rule bypasses during verification and architecture reviews: `View All Records`, `View All Data`, System Mode Apex, and `UserRecordAccess` do not enforce or reflect the rule.
+- Complete the governance chain by pairing restriction with Privacy Center deletion or masking policies, quarterly access reviews, and time-boxed permission assignments.
+
+</KeyTakeaways>
+
 
 ## What's Next
 

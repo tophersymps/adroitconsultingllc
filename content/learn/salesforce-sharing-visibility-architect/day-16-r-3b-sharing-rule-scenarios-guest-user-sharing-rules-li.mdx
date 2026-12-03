@@ -19,13 +19,25 @@ Day 15 gave you the two rule types, ownership-based and criteria-based, and the 
 
 That phrasing hides three separate skills. First, you must recognize when a scenario involves a guest user, because guest access is configured differently from everything you have seen so far. Second, you must know that sharing rules are a finite resource with real caps, so "just add another rule" is not always a valid answer. Third, you must understand that a sharing rule does not take effect the instant you save it, and that the delay is expected behavior, not a bug. This lesson makes all three concrete.
 
-## The scenario is the unit of the exam
+<TLDR>
+
+- Guest-user sharing rules (`Guest user, based on criteria`) are the only sharing-rule type for unauthenticated Experience Cloud visitors and grant Read Only access to the guest profile.
+- Requirements covering both internal groups and anonymous guests require two separate rules; internal rules never cover guest users.
+- Sharing rules are capped per object (default 300 total and 50 criteria-based, raisable to 500 and 200 via Support), so hitting the cap requires rule consolidation or teams/Apex sharing.
+- Criteria-based rules evaluate asynchronously, making an initial delay before grants appear normal until recalculation completes.
+
+</TLDR>
+
+
+## Deep Dive
+
+### The scenario is the unit of the exam
 
 The architect exam rarely asks "what is a sharing rule?" It hands you a business requirement and asks which configuration satisfies it. The skill being tested is translation: you read a sentence about who needs to see what, and you map it onto the correct mechanism, the correct target, and the correct access level.
 
 Day 15 established the base translation. Ownership-based access goes to an ownership rule. Field-value access goes to a criteria rule. The target is always a group, role, or territory, never an individual. Rules are additive and can only grant. Those rules hold for every scenario in this lesson. What changes today is the cast of characters: sometimes the person who needs access is not a person at all, but the anonymous guest of an Experience site.
 
-## Guest-user sharing rules: access without a user
+### Guest-user sharing rules: access without a user
 
 An Experience Cloud site can be browsed by people who never log in. That anonymous visitor is represented in Salesforce by a single special user record, the guest user, and the guest user has a profile just like any other user. The guest user is the public. Whatever the guest profile can read, anyone on the internet can read, because there is no login gate to stop them.[^1]
 
@@ -43,7 +55,7 @@ Second, a guest-user sharing rule is a separate configuration from any internal 
 
 The first quiz question in this lesson tests exactly this. An Experience Cloud community must display a read-only list of approved public Accounts to the anonymous guest. The correct configuration is a guest-user sharing rule that shares the approved accounts to the guest user profile. A permission set on the guest user is wrong because permission sets grant object-level access, not record access, and they do not express "these specific approved records." An ownership-based rule to an internal group is wrong because the guest is not in that group. Setting Account OWD to Public Read/Write is wrong because that relaxes access for every user in the org, not just the guest, and it is far broader than the requirement demands.[^1]
 
-## The guest user is the public: keep exposure minimal
+### The guest user is the public: keep exposure minimal
 
 Because the guest user represents anyone on the internet, guest access is a security boundary, not just a sharing configuration. The moment you create a guest-user sharing rule, you are granting immediate and unlimited access to every record that matches the rule's criteria, to anyone, with no login required.[^1] Salesforce's own guidance is blunt about this: you are responsible for the exposure, and you should implement security controls appropriate to the sensitivity of your data.[^1]
 
@@ -51,7 +63,7 @@ The architect's job is to keep the guest's exposure minimal and read-only. That 
 
 This is why the exam tip for this lesson is a rule of thumb: guest access is its own category. Use guest-user sharing rules to the guest profile, and keep the guest's exposure minimal and read-only.[^1] When a scenario involves an Experience site, your first instinct should be to ask what the guest is allowed to see, and your second should be to make sure the answer is as small as the requirement allows.
 
-## Sharing-rule limits: the cap is real
+### Sharing-rule limits: the cap is real
 
 The second skill in this lesson is knowing that sharing rules are a finite resource. Salesforce enforces a maximum number of sharing rules per object, and the limit is not theoretical. The default is 300 total sharing rules per object, counting both ownership-based and criteria-based rules, and within that, a separate cap of 50 criteria-based sharing rules per object. Both limits can be raised through a limit-increase request with Support, to 500 total and 200 criteria-based respectively, but they cannot be raised arbitrarily and they are not unlimited.[^2]
 
@@ -63,7 +75,7 @@ Consolidation means fewer, broader rules. If you have ten rules that each share 
 
 The second quiz question tests this. An org has hit the maximum number of sharing rules for Account. The recommended remediation is to consolidate rules by sharing more records per rule and using groups, or to move to team or Apex sharing where appropriate. Keeping adding rules anyway is wrong because the cap blocks it. Deleting the OWD is wrong because OWD is not a sharing rule and removing it does not free rule capacity, and it would over-broaden access. Creating a new rule type is not a thing you can do; the rule types are fixed.[^2]
 
-## Recalculation: when grants become current
+### Recalculation: when grants become current
 
 The third skill is recalculation, and it is the one that trips the most people, because it contradicts the intuition that saving a rule makes it work immediately.
 
@@ -79,7 +91,7 @@ When recalculation is needed and it has not happened, or when a rule update has 
 
 There is also a deferral option for large-scale maintenance. If enabled in your org, you can temporarily defer sharing rule calculations during a big org realignment, then resume them and manually initiate a full recalculation to prevent errors.[^3] This is the architect-grade answer when a scenario involves a massive change and a maintenance window: defer, do the work, resume, recalculate.
 
-## A worked scenario, end to end
+### A worked scenario, end to end
 
 Put all three skills together in one scenario, the way the exam will.
 
@@ -97,6 +109,51 @@ Step five, recalculate and verify. After creating the rules, run Recalculate for
 
 Step six, audit the guest. Confirm the guest profile sees only the approved, public records and no sensitive data. The guest represents the public, so the exposure must be minimal and read-only.[^1]
 
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Identify internal and guest audiences separately">
+
+Determine which audiences are internal roles or groups and whether an anonymous Experience Cloud guest user also needs access.
+
+</Step>
+
+<Step title="Build internal and guest rules separately">
+
+Create ownership-based or criteria-based rules for internal groups, and a dedicated guest-user sharing rule (Read Only) for the guest profile.
+
+</Step>
+
+<Step title="Check per-object rule limits and consolidate">
+
+Verify rule counts remain under the 300 total and 50 criteria-based defaults, consolidating shared targets into groups or moving to teams/Apex if near the cap.
+
+</Step>
+
+<Step title="Run or schedule recalculation and verify">
+
+Trigger Recalculate (or defer and resume during bulk org changes), monitor Background Jobs, and test access for both internal and guest users.
+
+</Step>
+
+<Step title="Audit guest profile and criteria exposure">
+
+Confirm the guest profile and rule criteria expose only intended public records and minimum required fields.
+
+</Step>
+
+</Steps>
+
+**Sharing rule configurations, limits, and recalculation**
+
+| Mechanism | Target Audience | Max Access Level | Per-Object Cap | Recalculation Behavior |
+| --- | --- | --- | --- | --- |
+| Internal Ownership Rule | Internal group, role, or territory | `Read Only` or `Read/Write` | Counts toward 300 total (500 max) | Auto-updates on ownership or group changes |
+| Internal Criteria Rule | Internal group, role, or territory | `Read Only` or `Read/Write` | Counts toward 50 criteria (200 max) and 300 total | Asynchronous; manual Recalculate or Background Jobs |
+| Guest-User Sharing Rule | Experience Cloud guest profile | `Read Only` only | Separate guest rule type; criteria-based | Asynchronous; keep criteria narrow and audit exposure |
+| Consolidation / Teams / Apex | Shared target groups or per-record collaborators | Varies by mechanism | Frees or bypasses sharing-rule caps | Teams are immediate; Apex requires custom cleanup |
+
 ## Config walkthrough: the numbered steps
 
 When a scenario asks you to implement sharing rules including guest access, walk it in this order.
@@ -107,7 +164,9 @@ When a scenario asks you to implement sharing rules including guest access, walk
 4. After creating or editing rules, run Recalculate, or schedule it, and verify the grants for both an internal user and the guest user.
 5. Audit guest access. Confirm the guest profile sees only public or approved records and no sensitive data.
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 Three traps recur in this lesson, and each one is a wrong answer waiting to be picked.
 
@@ -116,6 +175,8 @@ Guest-user sharing rules only grant access to the guest user profile of the Expe
 Sharing-rule count limits are real. Exceeding them breaks the "just add another rule" answer. When a scenario says the cap is hit, the correct response is consolidation or a different mechanism, never more rules.[^2]
 
 Recalculation is not instantaneous. Answers that assume new criteria grants appear immediately are wrong. The async delay is expected behavior, and the correct response is to run or schedule Recalculate and verify after processing completes.[^3][^4]
+
+</Callout>
 
 ## Why this matters for the exam
 
@@ -127,13 +188,24 @@ In a scratch org, create a public group called Sales Analysts and put two users 
 
 First, add a criteria-based sharing rule sharing Accounts where Status equals Approved with the Sales Analysts group at Read/Write. Log in as a Sales Analyst and confirm they see the three approved accounts. Now create a guest-user sharing rule, type "Guest user, based on criteria," matching Status equals Approved, granting Read Only to the guest profile. Open the Experience site as an anonymous visitor and confirm the three approved accounts appear, read-only, and the two draft accounts do not. Then change one Draft account to Approved and, before recalculation, observe whether it appears for the guest; run Recalculate and watch the grant land. You have just built both rule types, respected the separate guest configuration, and watched the async delay in action.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Use guest-user sharing rules (`Guest user, based on criteria`) to expose only approved, Read Only records to unauthenticated Experience Cloud visitors, and keep guest profile object/field access minimal.
+- Internal users and guest users require separate sharing rules; an internal rule never grants access to the anonymous guest profile.
+- Respect per-object sharing-rule caps (300 total and 50 criteria-based by default; 500 and 200 max via Support) by consolidating rules with public groups or moving to teams or Apex sharing.
+- Expect asynchronous recalculation delays on criteria rules, monitor progress in Background Jobs, and use sharing-rule deferral during large-scale org realignments.
+
+</KeyTakeaways>
+
 ## What's next
 
 Day 17, lesson 17, moves to the next requirement, r-4a: groups, covering public groups, queues, group membership, and when to use each. Today you used groups as the target of sharing rules and as the consolidation tool for the rule-count cap. Next you will study groups themselves: how public groups are built, how queues differ from groups, how membership is managed, and the decision of when a group is the right container for a set of users. Bring today's habit of naming the target group precisely, because the next lesson is about what those groups are and how to choose between them.
 
-[^1]: Salesforce, "Create Guest User Sharing Rules," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_rules_guest.htm&type=5>
-[^2]: Salesforce, "Increase the Maximum Number of Sharing Rules per Entity," Salesforce Help. <https://help.salesforce.com/s/articleView?id=000384485&language=en_US&type=1>
-[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&type=5>
-[^4]: Salesforce, "Sharing Rules," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_about_sharing_rules.htm&type=5>
-[^5]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
-[^11]: Salesforce, "Platform Sharing Architecture," Salesforce Developers. <https://developer.salesforce.com/docs/atlas.en-us.dat.meta/dat>
+[^1]: Salesforce, "Create Guest User Sharing Rules," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_rules_guest.htm&type=5)
+[^2]: Salesforce, "Increase the Maximum Number of Sharing Rules per Entity," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=000384485&language=en_US&type=1)
+[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&type=5)
+[^4]: Salesforce, "Sharing Rules," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_about_sharing_rules.htm&type=5)
+[^5]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)
+[^11]: Salesforce, "Platform Sharing Architecture," Salesforce Developers. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.dat.meta/dat)

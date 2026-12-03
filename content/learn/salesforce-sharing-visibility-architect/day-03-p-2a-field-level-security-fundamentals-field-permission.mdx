@@ -16,6 +16,16 @@ Field-level security, abbreviated FLS and documented in Setup as field permissio
 
 This is lesson 3 of a 36-lesson course, and it sits in the second largest domain on the Sharing and Visibility Architect exam, Permissions to Standard Objects, Custom Objects, and Fields at 27 percent. The objective asks you to recommend the correct level of field permissions needed to provide appropriate access to a set of users. The word "level" is doing the work: read versus edit versus no access, applied to the right fields, for the right users, with the understanding that the answer changes depending on which surface the user is looking through.
 
+<TLDR>
+
+- Field-level security (FLS) has three states: visible and editable, visible and read-only (a write control), and hidden (the only read control that removes a field from view).
+- FLS is independent of object permissions and sharing and governs record pages, search, list views, reports, and standard APIs, whereas page layouts affect only the record page.
+- Standard and custom fields use the same FLS mechanism, and permission sets are purely additive so they cannot re-hide a field granted by a profile.
+- Classic Apex runs in system mode and ignores FLS unless you enforce it with Schema describe checks, `WITH USER_MODE` (or `WITH SECURITY_ENFORCED`), or `Security.stripInaccessible`.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### Three states, and only one of them hides
@@ -102,7 +112,7 @@ Sharing controls which records exist for a user. Object permissions control what
 
 Only the first three are security. The last group is presentation, and the exam's third question is a presentation layer being mistaken for a security layer. A field removed from a page layout but visible in FLS is fully readable in reports, list views, and search, which means the data is exposed to everyone the sharing model reaches. The durable fix is a field permission change, and the layout change is cosmetic housekeeping that goes alongside it. [^5]
 
-## Worked Scenario
+### Worked Scenario
 
 A Sales user should see the Opportunity Amount but must never see a custom Discount field. The company also wants the Discount field hidden from search results, list views, and reports, and it wants the restriction to hold for anything the sales team can reach.
 
@@ -113,6 +123,55 @@ The correct configuration is a field permission change. In the sales profile, or
 Then the second half of the work begins, and it is the half that gets skipped. The org has an Apex service that returns opportunity records to a Lightning component. If that service queries Discount in system mode and returns the record, the hidden field reaches the client regardless of the FLS change. The fix is to make the query respect user mode or to strip inaccessible fields before returning. [^7][^11] Finally, the layout change is still worth making, because a field hidden by FLS that remains on the layout just wastes space, but it is now housekeeping rather than the control. The requirement is satisfied by the field permission and the programmatic enforcement together, and by nothing else in the design.
 
 ![The Discount field scenario compared across three candidate fixes: removing the field from the page layout fails, setting it read-only fails, and setting it hidden with programmatic enforcement on the Apex path holds](</diagrams/day-03-p-2a-field-level-security-fundamentals-field-permission/5-discount-scenario-trap-signals.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Choose the exact FLS state from the requirement verb">
+
+Map "must not see" to Hidden, "must see but not edit" to Read-Only, and confirm whether standard-field requirements push toward Read-Only instead of Hidden.
+
+</Step>
+
+<Step title="Configure FLS on the profile or permission set">
+
+Apply the field permission in the profile or additive permission set, confirming no other assigned grant exposes a field that must stay hidden.
+
+</Step>
+
+<Step title="Clean up page and compact layouts">
+
+Remove hidden fields from page layouts and compact layouts as UI housekeeping, keeping presentation consistent with the security setting.
+
+</Step>
+
+<Step title="Enforce FLS on Apex and client boundaries">
+
+Use `WITH USER_MODE` (or `WITH SECURITY_ENFORCED`), `Security.stripInaccessible`, or Schema describe checks on any Apex method returning or writing the field.
+
+</Step>
+
+<Step title="Test across every surface as a restricted user">
+
+Verify as the restricted user across the record page, list views, reports, search, and Apex payloads, confirming the field is absent where hidden.
+
+</Step>
+
+</Steps>
+
+
+**Field permission states and Apex enforcement options**
+
+| Control or Option | What It Protects | Behavior When Restricted | Best Fit |
+| --- | --- | --- | --- |
+| Hidden (FLS) | Record page, list views, reports, search, API | Removes field completely from user's field set | Requirement says the user must never see the field |
+| Read-Only (FLS) | Same declarative and API surfaces | Field remains visible and queryable; edits fail | User must see a value (or required standard field) without editing |
+| Page layout removal | Lightning record page only | Still exposed in reports, list views, search, and API | Presentation tidy-up alongside FLS, never as security |
+| `WITH USER_MODE` / `WITH SECURITY_ENFORCED` | Apex SOQL queries | Fails loudly with an exception if any field is inaccessible | Operations meaningless without every selected field |
+| `Security.stripInaccessible` | Apex reads and inbound writes | Strips inaccessible fields and returns surviving data | Lightning controllers and inbound payload sanitization |
+| Schema describe checks | Programmatic branching in Apex | Returns boolean (`isAccessible`, `isUpdateable`) | Conditional field inclusion or custom error responses |
+
 
 ## Configuration Walkthrough
 
@@ -129,6 +188,8 @@ Run this sequence in a sandbox with a custom field, a test user, and one Apex me
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 Trap one: choosing Read-Only when the requirement says "must not see". Read-only leaves the field visible and only prevents editing. Hidden is the only state that removes it from the user's view, and the exam uses the phrase "never see" as the signal. [^1]
 
 Trap two: treating page layout changes as a security control. Layouts govern the record page. Search, list views, and reports read from field-level security, so a field visible in FLS but removed from a layout is still exposed there. [^5] The layered answer is both, with FLS doing the security work.
@@ -143,6 +204,9 @@ Trap six: assuming a field hidden by FLS will behave the same everywhere a devel
 
 Trap seven: confusing FLS with record types. Record types select page layouts, picklist values, and business processes for a subset of users on the same object. They do not hide fields from reports and they do not grant or deny field access. [^6]
 
+</Callout>
+
+
 ## Try It
 
 Build the three states and watch which surfaces respond to each.
@@ -154,6 +218,18 @@ Now switch the field to Read-Only in that permission set and repeat the four che
 Next, remove the field from the page layout only, set the field permission back to visible and editable, and repeat the checks. The record page loses the field, and the list view, report, and search keep it. That is the demonstration that layouts are presentation. [^5]
 
 Finish with the code path. Write a small Apex method that selects the field and returns the records, and call it as the test user whose FLS hides the field. The value comes back, because system mode does not enforce field-level security. [^7][^11] Change the query to user mode, or wrap the results with `Security.stripInaccessible(AccessType.READABLE, records)`, and call it again. The field is gone. [^7][^8] An architect who has seen that difference once will never again answer a field-security scenario with a layout change.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat Read-Only as a write control and Hidden as the only read control; FLS applies across every record of the object and cannot vary per record.
+- Always pair UI layout cleanup with real FLS settings, because reports, list views, search, and APIs ignore page layouts and read field permissions directly.
+- Enforce FLS programmatically on Apex paths with `WITH USER_MODE`, `Security.stripInaccessible`, or Schema describe checks, and remember `View All Records` does not override FLS (`View All Fields` does).
+- Respect the additive rule across profile and permission sets: to hide a field, ensure none of the user's assigned grants make it visible.
+
+</KeyTakeaways>
+
 
 ## What's Next
 

@@ -22,7 +22,18 @@ Yesterday you worked with Apex managed sharing, code that grants internal users 
 
 External users are people who are not your employees. They are customers, partners, distributors, and vendors who log into an Experience Cloud site to see and work with a slice of your data. The exam wants you to know that sharing records with them is not the same problem as sharing with internal users. The mechanisms differ, the licensing differs, and the security posture differs. This lesson builds the mental model you need to pick the right tool for a portal audience.
 
-## External users are a different kind of user
+<TLDR>
+
+- External users require an Experience Cloud license (Customer Community, Customer Community Plus, or Partner Community) plus an external profile; the license sets the object and feature ceiling
+- Authenticated external users receive relationship-based access via Sharing Sets keyed off their Contact's Account, while Share Groups share records owned by high-volume site users
+- The Guest User is a single anonymous profile locked to Private OWD under `Secure guest user record access`, reachable only via Read Only guest user sharing rules
+- Keep OWD restrictive instead of opening objects to Public, and test authenticated and guest user paths separately
+
+</TLDR>
+
+## Deep Dive
+
+### External users are a different kind of user
 
 An internal user is a person with a Salesforce license who works inside the org. An external user is a person who accesses an Experience Cloud site, which is a branded portal that exposes a controlled subset of your data to people outside your company. The two are governed by different license types, different profiles, and different sharing mechanisms, and the exam is careful to keep them separate.[^2]
 
@@ -32,7 +43,7 @@ That pairing is the foundation of the whole lesson. The license determines the c
 
 ![Three stacked layers define what an external user can see: the license sets the ceiling of entitled objects, the profile sets the floor of permissions, and the sharing mechanism decides the specific records](</diagrams/day-25-r-8a-external-users-guest-user-experience-cloud-licensi/1-three-layer-model.png>)
 
-## The guest user is the anonymous profile
+### The guest user is the anonymous profile
 
 Within Experience Cloud there are two very different kinds of external access, and the exam wants you to keep them apart. The first is the authenticated external user: a person who has a license, a profile, and login credentials, and who signs in to the site. The second is the guest user: the unauthenticated profile that serves the public, anonymous experience. A visitor who lands on your site without logging in is running as the guest user.[^5]
 
@@ -46,7 +57,7 @@ So the mental model is: authenticated external users are real people with licens
 
 ![Comparison of the authenticated external user and the guest user across identity, sharing mechanism, OWD posture, and profile posture](</diagrams/day-25-r-8a-external-users-guest-user-experience-cloud-licensi/2-auth-vs-guest.png>)
 
-## Experience Cloud licensing gates what external users can reach
+### Experience Cloud licensing gates what external users can reach
 
 The license tier is the ceiling on everything an external user can do, and the exam tests whether you understand that a missing feature is often a license limitation, not a configuration error. Experience Cloud offers several license types, and they differ in which objects and features they entitle. The main ones you need to know are Customer Community, Customer Community Plus, and Partner Community, plus the older portal licenses that preceded them.[^2]
 
@@ -58,7 +69,7 @@ The architect-level insight is that the license tier determines feature and obje
 
 There is also a scale dimension worth knowing. A Customer Community license can support up to 100 million users, while a Customer Community Plus license supports up to 10 million. The Plus and Partner licenses require a role, which imposes role-hierarchy considerations and can create performance and scale issues at high volume. For an architect, that means the license choice is not just a feature decision; it is a capacity and architecture decision that shapes how you design sharing at scale.[^7]
 
-## Sharing sets: the portal-specific sharing mechanism
+### Sharing sets: the portal-specific sharing mechanism
 
 Now we reach the heart of the lesson. The primary declarative mechanism for granting authenticated external users access to records is the sharing set. A sharing set grants site users access to any record associated with an account or contact that matches the user's account or contact. It is the portal-specific tool that replaces OWD-based public sharing for external audiences.[^3]
 
@@ -70,7 +81,7 @@ There are important constraints on sharing sets that the exam expects you to kno
 
 Sharing sets also have a scope limit. The Available Objects list for a sharing set excludes objects with an org-wide sharing setting of Public Read/Write, and it excludes custom objects that do not have an account or contact lookup field. That second exclusion matters: a custom object with no account or contact lookup cannot be shared through a sharing set, because there is nothing to key the relationship off. If you need to share such an object with external users, you have to give it an account or contact lookup, or use a different mechanism.[^3]
 
-## Sharing groups: for high-volume site users
+### Sharing groups: for high-volume site users
 
 Sharing sets handle the common case of an external user tied to an account. Sharing groups handle a different, more specialized case: records owned by high-volume Experience Cloud site users. A share group allows you to share records owned by high-volume site users with authenticated internal and external users.[^4]
 
@@ -80,13 +91,76 @@ The distinction the exam wants you to hold is between sharing sets and sharing g
 
 ![Comparison of a sharing set and a sharing group: a sharing set keys off the user's account relationship, while a sharing group shares records owned by high-volume site users](</diagrams/day-25-r-8a-external-users-guest-user-experience-cloud-licensi/3-sharing-set-vs-group.png>)
 
-## OWD for external users: the same defaults, opened by relationship
+### OWD for external users: the same defaults, opened by relationship
 
 A common point of confusion is how org-wide defaults apply to external users. The answer is that external users are governed by the same OWD as internal users, but the sharing sets and contact relationships are what open the records they need. You do not relax OWD to Public to serve a portal audience; you keep OWD restrictive and use sharing sets to grant the specific relationship-based access each external user needs.[^3]
 
 This is the architect's discipline. If you set an object's OWD to Public Read Only to let external users see records, you expose every record to every user, internal and external, far beyond what the portal requirement asks. The correct pattern is to keep OWD at its restrictive default and let the sharing set open only the records tied to each user's account. That keeps the blast radius small and the access precise.
 
 The one place OWD interacts with external access in a special way is the guest user. Under the Secure guest user record access setting, guest users have org-wide defaults set to Private for all objects, and that access level cannot be changed. So for the guest user, OWD is effectively locked to Private, and the only way to open records is a guest user sharing rule. For authenticated external users, OWD applies normally, and sharing sets open the relationship-based records.[^6]
+
+### Worked example: the partner case portal
+
+Let me make this concrete with a worked example, the same shape as the first quiz question. A manufacturer runs an Experience Cloud site for its distributors. Each distributor is an Account, and each distributor's users are Contacts on that Account. The requirement: an authenticated partner user must see the Cases belonging to their partner Account, and only those Cases.
+
+The design follows the pattern. Each distributor user gets a Partner Community license and a partner profile. Each user's Contact is linked to their distributor Account. In Sharing Settings, you create a sharing set for the partner profile, select Case, and configure the access mapping: the user's account is Contact.Account, and the target record's account is Case.Account. You grant Read/Write, because the partner needs to update their cases. You keep Case OWD at its restrictive default, so no record is exposed beyond the sharing set.
+
+Now trace a single user. A distributor user named Priya logs in. Her Contact is linked to Acme Distribution. The sharing set matches her account, Acme, to every Case whose Account is Acme. Priya sees Acme's cases and nothing else. A case belonging to a different distributor, Beta Supply, does not match her account, so she never sees it. The sharing set gives her exactly the relationship-based access the requirement asks for, and no more.
+
+This is why the correct answer to the first quiz question is the sharing set mapping the user's Account to Case access. A public group with a criteria rule does not key off the portal user's account. Setting Case OWD to Public Read Only would expose every case to every user, internal and external. An internal team is a mechanism for internal users, not a portal audience. Only the sharing set expresses the account-relationship-based grant that the scenario demands.
+
+Now consider the guest path on the same site. The public experience lets anonymous visitors read a few published knowledge articles. You create a guest user sharing rule on the Knowledge object for the published articles, granting Read Only. The guest user profile has no access to Cases at all, so an anonymous visitor cannot see any case. The authenticated partner sees their account's cases; the guest sees only the public articles. Two different audiences, two different sharing mechanisms, both configured deliberately.
+
+### Why it matters for the exam and for real builds
+
+On the exam, the external-user questions reward four facts. First, recognition: external users are represented by a license and profile, and the guest user is the separate, anonymous, locked-down profile. Second, licensing: the Experience Cloud license tier gates which features and objects external users get, so an unavailable feature is frequently a license limitation, not a sharing error. Third, mechanism: sharing sets are the primary declarative tool for granting external users access based on their account/contact relationship, and they replace OWD-based public sharing for portals. Fourth, security: the guest user is locked down, and guest sharing rules grant only explicitly public content.
+
+In a real build, the discipline the requirement names, choosing the appropriate sharing mechanism for external users, is a decision you make before you configure anything. You decide whether the audience is authenticated or guest. You decide which license tier entitles the objects they need. You decide whether a sharing set, a sharing group, or a guest user sharing rule is the right tool. And you test both the authenticated and the guest path, because they are configured separately and a failure in either one is a real access gap, either exposing data or hiding it.
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Select the Experience Cloud license and profile">
+
+Assign an Experience Cloud license tier (Customer Community, Customer Community Plus, or Partner Community) that entitles the required objects and features, paired with a matching external profile.
+
+</Step>
+
+<Step title="Anchor each external user's Contact to an Account">
+
+Link every authenticated external user's Contact record to the Account that owns the data they should reach, because sharing sets resolve access from that relationship.
+
+</Step>
+
+<Step title="Configure Sharing Sets for relationship access">
+
+In Sharing Settings, create one sharing set per external profile, add supported objects with Account or Contact lookups, and map the user's Account or Contact to Read Only or Read/Write access.
+
+</Step>
+
+<Step title="Set up Share Groups and minimal Guest Rules">
+
+Configure Share Groups when sharing records owned by high-volume site users, and create Read Only guest user sharing rules strictly for public anonymous content while keeping the guest profile locked down.
+
+</Step>
+
+<Step title="Test authenticated and guest paths separately">
+
+Log in as an authenticated external user to verify account-scoped access, and browse unauthenticated as the guest user to confirm only explicitly shared public records appear.
+
+</Step>
+
+</Steps>
+
+**Experience Cloud external user mechanisms and license tiers**
+
+| Mechanism or License | Target Audience | Scope Limit or Entitlement | Role & OWD Posture |
+| --- | --- | --- | --- |
+| Sharing Set | Authenticated external users linked to Contact and Account | One per profile; excludes Public Read/Write objects and custom objects without Account/Contact lookups | Keeps OWD restrictive; access does not extend up the role hierarchy |
+| Share Group | Records owned by high-volume site users | Available for high-volume licenses (such as Customer Community); unavailable for Plus or Partner Community | Shares records owned by roleless high-volume users with internal or external users |
+| Guest User Sharing Rule | Anonymous unauthenticated site visitors | Read Only criteria rule only; no sharing sets, queues, public groups, manual sharing, or Apex managed sharing | Guest OWD locked to Private under `Secure guest user record access` |
+| Customer Community vs. Plus / Partner | B2C (Customer Community) vs. B2B / Partner (Plus, Partner Community) | Customer Community gives Read Only Cases and excludes Opportunities/Leads; Plus and Partner include Opportunities/Leads | Customer Community has no role (up to 100M users); Plus and Partner require roles (up to 10M for Plus) |
 
 ## The design pattern: account, contact, sharing set, license, test
 
@@ -100,25 +174,9 @@ The exam rewards a repeatable design pattern for sharing records with external u
 
 ![Decision tree for choosing the sharing mechanism: check the license tier first, then whether the user is authenticated or a guest, then whether the user has a role](</diagrams/day-25-r-8a-external-users-guest-user-experience-cloud-licensi/4-mechanism-decision-tree.png>)
 
-## Worked example: the partner case portal
+## Exam Traps
 
-Let me make this concrete with a worked example, the same shape as the first quiz question. A manufacturer runs an Experience Cloud site for its distributors. Each distributor is an Account, and each distributor's users are Contacts on that Account. The requirement: an authenticated partner user must see the Cases belonging to their partner Account, and only those Cases.
-
-The design follows the pattern. Each distributor user gets a Partner Community license and a partner profile. Each user's Contact is linked to their distributor Account. In Sharing Settings, you create a sharing set for the partner profile, select Case, and configure the access mapping: the user's account is Contact.Account, and the target record's account is Case.Account. You grant Read/Write, because the partner needs to update their cases. You keep Case OWD at its restrictive default, so no record is exposed beyond the sharing set.
-
-Now trace a single user. A distributor user named Priya logs in. Her Contact is linked to Acme Distribution. The sharing set matches her account, Acme, to every Case whose Account is Acme. Priya sees Acme's cases and nothing else. A case belonging to a different distributor, Beta Supply, does not match her account, so she never sees it. The sharing set gives her exactly the relationship-based access the requirement asks for, and no more.
-
-This is why the correct answer to the first quiz question is the sharing set mapping the user's Account to Case access. A public group with a criteria rule does not key off the portal user's account. Setting Case OWD to Public Read Only would expose every case to every user, internal and external. An internal team is a mechanism for internal users, not a portal audience. Only the sharing set expresses the account-relationship-based grant that the scenario demands.
-
-Now consider the guest path on the same site. The public experience lets anonymous visitors read a few published knowledge articles. You create a guest user sharing rule on the Knowledge object for the published articles, granting Read Only. The guest user profile has no access to Cases at all, so an anonymous visitor cannot see any case. The authenticated partner sees their account's cases; the guest sees only the public articles. Two different audiences, two different sharing mechanisms, both configured deliberately.
-
-## Why it matters for the exam and for real builds
-
-On the exam, the external-user questions reward four facts. First, recognition: external users are represented by a license and profile, and the guest user is the separate, anonymous, locked-down profile. Second, licensing: the Experience Cloud license tier gates which features and objects external users get, so an unavailable feature is frequently a license limitation, not a sharing error. Third, mechanism: sharing sets are the primary declarative tool for granting external users access based on their account/contact relationship, and they replace OWD-based public sharing for portals. Fourth, security: the guest user is locked down, and guest sharing rules grant only explicitly public content.
-
-In a real build, the discipline the requirement names, choosing the appropriate sharing mechanism for external users, is a decision you make before you configure anything. You decide whether the audience is authenticated or guest. You decide which license tier entitles the objects they need. You decide whether a sharing set, a sharing group, or a guest user sharing rule is the right tool. And you test both the authenticated and the guest path, because they are configured separately and a failure in either one is a real access gap, either exposing data or hiding it.
-
-## Exam traps to avoid
+<Callout kind="warning">
 
 **External user access is not granted by the same OWD and rules as internal users.** Sharing sets and the account relationship are the portal-specific tools. Reaching for a public group, an internal team, or an OWD relaxation to serve a portal audience is the wrong pattern, because none of them key off the portal user's account.
 
@@ -126,9 +184,22 @@ In a real build, the discipline the requirement names, choosing the appropriate 
 
 **The portal license tier determines feature and object availability.** A feature that is missing for external users is often a license limitation, not a config error. A sharing rule cannot grant access to an object the license does not entitle. Check the license before you chase a sharing configuration.
 
+</Callout>
+
 ## Try it yourself
 
 In a sandbox with Experience Cloud enabled, create a partner Account and a Contact on it, then create a user from that Contact with a Customer Community Plus license and a partner profile. Create a Case owned by the partner Account. In Sharing Settings, create a sharing set for the partner profile, select Case, and map the user's account to Case.Account with Read/Write access. Log in as the partner user and confirm you see the Case. Now create a second Case on a different Account and confirm the partner user cannot see it. Then configure the guest user profile: confirm the Secure guest user record access setting is on, create a guest user sharing rule on a Knowledge article, and confirm an anonymous visitor sees the article but not the Case. Finally, try to add a custom object with no account or contact lookup to the sharing set and observe that it is excluded from the Available Objects list. That exclusion is the scope limit this lesson is about.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- External users require an Experience Cloud license and matching external profile; the license tier sets the ceiling on entitled objects and features before sharing ever runs.
+- Authenticated external users receive relationship-based access through Sharing Sets keyed off their Contact's Account, while Share Groups share records owned by high-volume site users.
+- The Guest User is a single anonymous profile locked to Private OWD under `Secure guest user record access` that can receive record access only via Read Only guest user sharing rules.
+- Never relax object OWD to Public to serve a portal audience; keep OWD restrictive and test authenticated and guest paths independently.
+
+</KeyTakeaways>
 
 ## What's next
 

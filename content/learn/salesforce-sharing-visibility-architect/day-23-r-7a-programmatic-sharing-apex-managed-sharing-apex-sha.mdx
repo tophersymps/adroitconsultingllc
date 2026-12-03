@@ -22,7 +22,18 @@ Yesterday you worked entirely in the declarative layer: relationships, propagati
 
 This is the lesson where the exam crosses from "what can you configure" to "what can you write." Apex managed sharing is the API-level mechanism that lets code share a record with a specific user or group when no declarative tool can express the need: a data-derived access rule that depends on a value computed at runtime, a cross-object relationship too complex for a sharing rule, a grant that changes as data changes. When sharing rules cannot express it and manual sharing is too coarse, you write the share row yourself. This lesson teaches you how, and more importantly, what the code is actually doing under the hood.
 
-## The Share object: where every explicit grant physically lives
+<TLDR>
+
+- Apex managed sharing writes explicit rows to an object's Share table (`AccountShare`, `CustomObject__Share`) with `ParentId`, `UserOrGroupId`, `AccessLevel`, and `RowCause`
+- Tag programmatic shares with a custom sharing reason (`MyReason__c`) rather than `Manual` so your code can query and clean up its own rows
+- Writing or deleting managed share rows requires `Modify All Data` on the object (typically in system mode), not just Read or View All
+- Managed sharing is strictly additive and never restricts access, so your code must delete stale rows whenever qualifying data changes
+
+</TLDR>
+
+## Deep Dive
+
+### The Share object: where every explicit grant physically lives
 
 Everything in programmatic sharing rests on one idea: every explicit share grant in Salesforce is a row in an object's Share table. Account access grants that came from a sharing rule? They are AccountShare rows. Manual shares you created by clicking "Share" on a record? AccountShare rows. The extra access code grants? AccountShare rows, inserted by Apex. The Share object is the physical table where all explicit share grants live, and Apex reads and writes it directly.[^2]
 
@@ -32,7 +43,7 @@ The Share table carries the fields that define the grant. ParentId holds the ID 
 
 ![Every explicit grant, whether from a sharing rule, a manual share, or Apex managed sharing, is a row in the object's Share table carrying ParentId, UserOrGroupId, AccessLevel, and RowCause](</diagrams/day-23-r-7a-programmatic-sharing-apex-managed-sharing-apex-sha/1-share-object.png>)
 
-## Managed sharing, defined
+### Managed sharing, defined
 
 Apex managed sharing is the practice of inserting rows into the Share object programmatically, from Apex code, to grant record access to a specific user or group. The word "managed" contrasts with two siblings you should keep straight.
 
@@ -44,7 +55,7 @@ There is also implicit sharing, which you met back in Day 22. Implicit sharing i
 
 ![Manual sharing is declarative and user-driven, Apex managed sharing is programmatic and reason-tagged, and implicit sharing is automatic and not a Share row at all](</diagrams/day-23-r-7a-programmatic-sharing-apex-managed-sharing-apex-sha/2-three-sharing-types.png>)
 
-## Why write sharing in code at all
+### Why write sharing in code at all
 
 The exam frames this lesson, and every lesson in this track, as "given a scenario." So the first skill is recognizing when a scenario calls for Apex managed sharing in the first place. The trigger is a need that declarative sharing cannot express.
 
@@ -54,7 +65,7 @@ The other common trigger is a cross-object or aggregated relationship that a sha
 
 The exam reward here is a judgment call: is this a static rule problem or a programmatic problem? If a declarative sharing rule, a public group, or a change to OWD satisfies the requirement, declarative is almost always the better answer. Apex managed sharing is the specialized tool you reach for precisely when the computation defeats declarative options, and later in this track you will see the full decision tree for when declarative simply fails.
 
-## RowCause and sharing reasons: tagging where a share came from
+### RowCause and sharing reasons: tagging where a share came from
 
 RowCause is a required field on every Share row. It records the reason the row was created, and it is the mechanism that keeps Apex managed sharing manageable. Without RowCause you could not tell a sharing-rule row from a manual share from a code grant, and you could never clean up after your own code without deleting someone else's grants.
 
@@ -62,7 +73,7 @@ For Apex managed sharing, you set RowCause to a custom reason of your choice. A 
 
 This is the concept behind the third quiz question. RowCause does not hold the target group, the access level, or the record owner. It holds the reason the row was created: Manual, Rule, or a custom managed-sharing reason you defined. Access level is a separate field, AccessLevel, and the target is a separate field, UserOrGroupId. When the exam shows you a Share row and asks what RowCause means, the answer is always about the origin of the grant, never about the strength or the target of it.[^3][^5]
 
-## The Modify All Data requirement
+### The Modify All Data requirement
 
 Here is the sharpest rule in this lesson, and the exam tests it directly. To insert an Apex managed share row for an object, the user whose sharing the code runs in must have Modify All Data on that object. Lesser permissions, View All or Read, are not enough. Only a caller with Modify All Data (which the sharing configuration may present as Modify All on the object) can create and delete managed share rows.[^4]
 
@@ -70,7 +81,7 @@ This is why Apex managed sharing code almost always runs in system mode. In syst
 
 The exam trap is a mismatch. If the scenario describes a user or class without Modify All Data attempting to insert a share row, the insert fails. An answer that assumes Read or View All permission is enough to create managed shares is wrong. The permission bar for writing managed share rows is Modify All Data, full stop.
 
-## Managed sharing is additive: it grants, it never restricts
+### Managed sharing is additive: it grants, it never restricts
 
 The most important behavioral rule in this lesson, and the basis of the first quiz question, is that Apex managed sharing can only grant access. It can never restrict it. Share rows add to the union of grants. They never remove anything.
 
@@ -78,7 +89,7 @@ Salesforce sharing is additive by design, as you saw in Day 22. The organization
 
 This drives a design rule you must internalize. An answer that uses Apex managed sharing to hide a record or restrict access is wrong. You cannot share a record to make it less visible. Managing sharing controls exposure by granting access only where required and by removing stale grants, but the physical rows themselves only ever widen access. If a requirement is "these users must not see this record," Apex managed sharing is the wrong tool. The correct moves for restriction live elsewhere: tightening OWD, removing rules, removing users from groups, or deleting share rows that no longer apply. Apex managed sharing supports the grant side of an access requirement, never the denial side.
 
-## The Share table and volume: a trap that sneaks up on you
+### The Share table and volume: a trap that sneaks up on you
 
 Because managed share rows are physical rows in real tables, they accumulate. Every share you insert is a row that persists until something deletes it, and it counts against the storage and the complexity of the sharing configuration. This is the governance concern the deep-dive flags, and the exam likes to test whether you anticipate it.
 
@@ -86,16 +97,7 @@ The bind is fundamental. When a grant is data-derived, the data changes. The app
 
 The discipline is symmetry. Every managed share you insert must have a corresponding cleanse: when the underlying data changes so the grant no longer applies, the code deletes the row. Batch the inserts and the deletes to stay inside DML and governor limits, because writing hundreds of share rows one at a time in a loop will trip the per-transaction DML governor. Build the cleanup into the same code path that identifies the shares, by RowCause, so you can query the rows your reason tagged, delete the ones whose data condition no longer holds, and insert the ones that newly qualify. Grant, revoke, re-grant in the same transaction keeps the table bounded and the access current.[^7]
 
-## Configuration walkthrough: building a managed sharing rule
-
-Here is the numbered path you would follow to implement Apex managed sharing, matching the directive's walkthrough.
-
-1. **Confirm the sharing code runs with Modify All Data on the object and identify the target users or groups.** Put the sharing logic in a system-mode class so it can perform the share insert on behalf of the record owner. Decide who should receive access and whether the recipient is a single user or a public group referenced by a UserOrGroupId. For a data-derived requirement, this is the runtime lookup: read the field or relationship that names the target.
-2. **Build the Share records.** For each record to share, construct an instance of the object's Share type (AccountShare for Account, CustomObject__Share for a custom object) and set ParentId to the record ID, UserOrGroupId to the target user or group ID, AccessLevel to Read or Edit, and RowCause to your custom reason, such as the value you defined on the Share object's picklist. This is the row that physically grants access.
-3. **Insert the share rows, optionally batched, and add cleanup logic.** Insert the built Share records, wrapping them in a batch-safe approach and a savepoint so a partial failure can roll back without leaving half the grants applied. In the same flow, query the existing managed share rows by your RowCause and delete any whose data condition no longer applies. The insert and the delete together keep the table current.
-4. **Test under runAs that the target user can access the record and that removing the share revokes access.** Run a System.runAs block as the target user and confirm they can query the record only after the share row exists. Then delete the share row and confirm, under the same runAs, that the user can no longer see it. That round trip proves both sides of the symmetry: the grant works, and revoking it works.
-
-## Worked example: the compliance approver
+### Worked example: the compliance approver
 
 Consider a consulting engagement for a manufacturing client. A custom object, Inspection__c, stores a compliance inspection record for every facility. Each inspection has an Approver__c lookup that names the user who must review it. The requirement: the inspection must be visible to its designated approver, and only to that approver, and the approver can change during the review cycle as the task is reassigned.
 
@@ -109,13 +111,62 @@ Now trace what happens when the approver changes from Keira to Mateo. The reassi
 
 This example is the exact scenario the first quiz question rewards. A data-derived access rule that a sharing rule cannot express is the textbook case for Apex managed sharing: insert Share rows with a custom RowCause. A public group with static rules fails because the group membership cannot track the moving approver. Making OWD Public over-exposes every inspection to every user. A record type cannot express dynamic user-level access at all. Only the code can compute the approver, write the row, and keep it current.
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 On the exam, the programmatic sharing questions reward three facts. First, recognition: Apex managed sharing is the mechanism for access a declarative rule cannot express. Second, the mechanics: you write Share rows with an AccessLevel and a custom RowCause, and the user writing them needs Modify All Data. Third, the constraint: managed sharing can only grant, so an answer that uses it to hide records is wrong, and the share rows are physical and demand cleanup.
 
 In a real build, managed sharing is a reliability liability in exactly one way: it is easy to see it as a one-way tool. You grant when data qualifies and forget that access is a current-state computation, not a one-time grant. Every real programmatic sharing design needs the cleanup pass built in from the start, because the alternative is a Share table that silently grants former approvers and ex-partners access long after the business reason vanished. The discipline the exam tests, "given a scenario, determine how programmatic sharing supports the access requirement," is really the discipline of computing both the grant and its expiry from the same data.
 
-## Exam traps to avoid
+### The build sequence in four steps
+
+<Steps>
+
+<Step title="Confirm Modify All Data authority and resolve targets">
+
+Run the sharing logic in a system-mode class with Modify All Data on the target object, and resolve each recipient user or public group ID for `UserOrGroupId`.
+
+</Step>
+
+<Step title="Construct Share rows with a custom RowCause">
+
+Instantiate the object's Share record (`AccountShare`, `CustomObject__Share`) with `ParentId`, `UserOrGroupId`, `AccessLevel`, and a custom `RowCause` such as `ApprovalAccess__c`.
+
+</Step>
+
+<Step title="Batch inserts and stale-row deletes together">
+
+Query existing shares tagged with your custom `RowCause`, delete rows whose conditions no longer hold, and insert missing rows in batched DML with savepoint protection.
+
+</Step>
+
+<Step title="Validate grants and revocations with runAs tests">
+
+Use `System.runAs` tests to verify the target user gains query access after the Share row is inserted and loses access immediately after the stale row is deleted.
+
+</Step>
+
+</Steps>
+
+**Comparison of manual, implicit, and Apex managed sharing**
+
+| Sharing Mechanism | How It Is Triggered | Physical Share Row | Tagging (`RowCause`) | Authority & Lifecycle |
+| --- | --- | --- | --- | --- |
+| Manual Sharing | User clicks Share button on a record | Yes (`Share` table row) | `Manual` | Owner, hierarchy ancestor, or Modify All Data; user-driven and ad hoc |
+| Apex Managed Sharing | System-mode Apex inserts `Share` records | Yes (`Share` table row) | Custom reason (`MyReason__c`) | Requires Modify All Data; code must query and delete stale rows on data changes |
+| Implicit Sharing | Platform-computed for standard pairs | No explicit `Share` row | Not applicable | Automatic for supported standard relationships; cannot be created via Apex Share inserts |
+
+## Configuration walkthrough: building a managed sharing rule
+
+Here is the numbered path you would follow to implement Apex managed sharing, matching the directive's walkthrough.
+
+1. **Confirm the sharing code runs with Modify All Data on the object and identify the target users or groups.** Put the sharing logic in a system-mode class so it can perform the share insert on behalf of the record owner. Decide who should receive access and whether the recipient is a single user or a public group referenced by a UserOrGroupId. For a data-derived requirement, this is the runtime lookup: read the field or relationship that names the target.
+2. **Build the Share records.** For each record to share, construct an instance of the object's Share type (AccountShare for Account, CustomObject__Share for a custom object) and set ParentId to the record ID, UserOrGroupId to the target user or group ID, AccessLevel to Read or Edit, and RowCause to your custom reason, such as the value you defined on the Share object's picklist. This is the row that physically grants access.
+3. **Insert the share rows, optionally batched, and add cleanup logic.** Insert the built Share records, wrapping them in a batch-safe approach and a savepoint so a partial failure can roll back without leaving half the grants applied. In the same flow, query the existing managed share rows by your RowCause and delete any whose data condition no longer applies. The insert and the delete together keep the table current.
+4. **Test under runAs that the target user can access the record and that removing the share revokes access.** Run a System.runAs block as the target user and confirm they can query the record only after the share row exists. Then delete the share row and confirm, under the same runAs, that the user can no longer see it. That round trip proves both sides of the symmetry: the grant works, and revoking it works.
+
+## Exam Traps
+
+<Callout kind="warning">
 
 **Managed sharing cannot restrict.** Any answer that uses Apex managed sharing to hide a record, remove access, or tighten exposure is wrong. Share rows only add to the union of grants. Restriction comes from tightening OWD, removing rules and group membership, and deleting stale share rows, never from inserting them.
 
@@ -123,11 +174,24 @@ In a real build, managed sharing is a reliability liability in exactly one way: 
 
 **Share rows are physical and accumulate.** Managed share rows persist until deleted. Without cleanup they bloat the Share table, slow queries, and leave users with access long after the reason for it expired. Grant, revoke, and re-grant in the same flow to keep the table bounded.
 
+</Callout>
+
 ![Two exam rules: writing a managed share row requires Modify All Data, and managed sharing can only grant access, never restrict it](</diagrams/day-23-r-7a-programmatic-sharing-apex-managed-sharing-apex-sha/4-exam-traps.png>)
 
 ## Try it yourself
 
 In a sandbox, build a custom object, Approval__c, with a lookup field Approver__c to User, and set its OWD to Private. Write a system-mode Apex class that reads each Approval__c record, and if no Approval__c__Share row tagged a custom RowCause Reason__c already grants the current Approver__c user Edit access, insert it. Run it as an admin and confirm under System.runAs of the approver that the user can query the record. Now change Approver__c to a different user and re-run. Confirm the old user loses access and the new user gains it, and that querying Approval__c__Share by RowCause Reason__c shows no duplicate and no stale row. Deliberately try to insert a share row from a class that does not run in system mode and lacks Modify All Data, and observe the insert fail. That failure, right there, is the Modify All Data requirement in action.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Every explicit share grant lives as a physical row in the object's Share table (`AccountShare`, `CustomObject__Share`) carrying `ParentId`, `UserOrGroupId`, `AccessLevel`, and `RowCause`.
+- Tag Apex managed shares with a custom `RowCause` (`MyReason__c`) rather than `Manual` so your code can distinguish, query, and revoke only its own grants.
+- Writing or deleting managed share rows requires `Modify All Data` on the object (normally executed in system mode), not Read or View All permissions.
+- Managed sharing can only grant access and never restrict it, so every programmatic grant design must pair inserts with stale-row cleanup to prevent phantom access and table bloat.
+
+</KeyTakeaways>
 
 ## What's next
 

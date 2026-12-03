@@ -18,6 +18,16 @@ The fix is a deliberate, layered enforcement stack. This lesson teaches each lay
 
 One current-state note before the mechanics, because a load-bearing detail changed recently. At API version 67.0, Summer '26, Salesforce shifted Apex toward secure by default: database operations now run in user mode unless you say otherwise, undeclared classes default to with sharing, and the SOQL keyword this exam objective names, WITH SECURITY_ENFORCED, was replaced by WITH USER_MODE. The exam guide and this course's quiz still use the classic name, so this lesson teaches the mechanism under that name and flags where the modern equivalent sits. The behavior the quiz tests, that enforcement is all-or-nothing and throws on an inaccessible field, is unchanged under either keyword. [^2][^5]
 
+<TLDR>
+
+- Apex separates object/field access (CRUD/FLS) from record access (sharing): `with sharing` and `without sharing` govern records only and never bypass or enforce field-level security.
+- `WITH SECURITY_ENFORCED` (succeeded by `WITH USER_MODE` at API v67.0) enforces CRUD and FLS all-or-nothing, throwing if any selected field or object is inaccessible.
+- `Security.stripInaccessible` degrades gracefully on reads (`AccessType.READABLE`) and prevents mass-assignment FLS bypasses on writes (`AccessType.CREATABLE` / `UPDATABLE`), while Schema describe checks handle branching.
+- System-mode code paths (such as triggers and pre-v67 queries) skip FLS automatically unless you add explicit enforcement and verify with `System.runAs` tests as a restricted user.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### The two halves of Apex security, and which one each tool owns
@@ -81,7 +91,7 @@ Two documented limits are worth knowing. First, WITH SECURITY_ENFORCED does not 
 
 Where WITH SECURITY_ENFORCED fails, Security.stripInaccessible removes. It is the method the quiz and the exam prefer for both reads and writes, because it degrades gracefully instead of throwing: instead of failing a whole query because one field is hidden, it strips the inaccessible fields from the records and tells you which ones it removed. [^8][^9]
 
-The signature is Security.stripInaccessible(AccessType, List<SObject>, optional enforceRootObjectCRUD). It returns an SObjectAccessDecision, and you read the sanitized records from its getRecords method and the removed fields from getRemovedFields. [^9]
+The signature is `Security.stripInaccessible(AccessType, List<SObject>, optional enforceRootObjectCRUD)`. It returns an SObjectAccessDecision, and you read the sanitized records from its getRecords method and the removed fields from getRemovedFields. [^9]
 
 For a read path, the pattern is to query normally, then strip to the reader before the data leaves Apex. This is quiz question one. A method that returns Case records to a Lightning component should wrap its result in Security.stripInaccessible(AccessType.READABLE, cases) and return decision.getRecords(). Any field the calling user cannot read is removed before the JSON ever reaches the front end, so there is nothing for the UI to accidentally render and nothing an API consumer can read beyond the record. [^8][^9]
 
@@ -129,7 +139,7 @@ The opposite keyword, with sharing, directs the class to enforce the running use
 
 The architectural rule follows directly. Keep sensitive data-access code in user mode with explicit checks, whether those checks come from WITH USER_MODE on the query or stripInaccessible around the result. Reserve without sharing for the documented system context, and say in a comment why the elevated record access is required. The exam-expected stack for any programmatic security scenario is: user mode, plus WITH SECURITY_ENFORCED or stripInaccessible, plus explicit Schema accessibility checks where the code must branch, and without sharing only where the operation genuinely runs as a platform context. [^3]
 
-## Worked example: a Lightning controller that must not leak
+### Worked example: a Lightning controller that must not leak
 
 Suppose a support rep opens an Experience page that lists Case records, and the page must show the rep only the cases and only the fields their permission set allows. The Apex controller behind the page is the place where every previous layer could leak, so it is the place to enforce.
 
@@ -172,6 +182,54 @@ public with sharing class CasePortalController {
 
 The stripInaccessible(CREATABLE) call strips Is_Confidential__c out of the payload before the insert, because the rep lacks create access to it. The record is persisted with only the fields the rep is allowed to write. This is the mass-assignment defense in action, and it is why the quiz's third question selects CREATABLE stripping over inserting the raw payload. [^8][^9]
 
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Add Schema describe checks where methods must branch">
+
+Check object (`isAccessible`, `isCreateable`, `isUpdateable`, `isDeletable`) and field describe permissions before running operations when returning custom error messages or branching logic.
+
+</Step>
+
+<Step title="Enforce user-mode SOQL on strict read paths">
+
+Append `WITH USER_MODE` (or `WITH SECURITY_ENFORCED` on classes prior to API v67.0) when an inaccessible object or field should abort the entire query.
+
+</Step>
+
+<Step title="Sanitize outbound reads with stripInaccessible">
+
+Wrap query results in `Security.stripInaccessible(AccessType.READABLE, records)` and return `decision.getRecords()` before payloads cross to Lightning, Flow, or REST clients.
+
+</Step>
+
+<Step title="Sanitize inbound writes against mass assignment">
+
+Treat incoming payloads as untrusted and strip with `AccessType.CREATABLE` or `AccessType.UPDATABLE` prior to DML so crafted fields cannot bypass FLS.
+
+</Step>
+
+<Step title="Declare explicit sharing and verify with System.runAs">
+
+Use `with sharing` for user-driven classes, document narrow `without sharing` exceptions, and write `System.runAs` tests under a restricted-profile user.
+
+</Step>
+
+</Steps>
+
+
+**Programmatic CRUD, FLS, and sharing controls compared**
+
+| Tool or Keyword | Security Axis | Failure or Handling Mode | Primary Use Case |
+| --- | --- | --- | --- |
+| `Schema.SObjectType` / `DescribeFieldResult` | Object CRUD and field FLS | Returns boolean for branching | Returning friendly errors or picking dynamic field sets |
+| `WITH SECURITY_ENFORCED` / `WITH USER_MODE` | CRUD/FLS (plus sharing in `WITH USER_MODE`) | All-or-nothing exception on inaccessible field or object | Strict queries where partial results are invalid |
+| `Security.stripInaccessible(READABLE)` | Field FLS (and root CRUD by default) | Silently drops unreadable fields and logs `getRemovedFields()` | Graceful degradation in `@AuraEnabled` and portal controllers |
+| `Security.stripInaccessible(CREATABLE / UPDATABLE)` | Field FLS (and root CRUD by default) | Strips unwritable fields before DML | Preventing mass-assignment bypasses on inbound payloads |
+| `with sharing` / `without sharing` | Record-level sharing only | Respects or ignores OWD, role hierarchy, and sharing rules | Controlling record visibility (never CRUD or FLS) |
+
+
 ## Configuration Walkthrough
 
 1. Guard object and field access in data-access methods. Before a query or DML, check Schema.SObjectType isAccessible and isCreateable (and the field isAccessible or isUpdateable forms) where the method needs to branch, or annotate the query with WITH SECURITY_ENFORCED so the platform enforces object and field permissions for the running user. Choose the explicit checks where you need a specific denial message; choose the query keyword where you need the whole read enforced. [^4][^5]
@@ -182,6 +240,8 @@ The stripInaccessible(CREATABLE) call strips Is_Confidential__c out of the paylo
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 Trap one: assuming without sharing bypasses field-level security. without sharing only ignores record-level sharing. A hidden field still requires an explicit accessibility check or a strip; the class keyword does not open hidden fields. This is the single most-tested misreading in the objective. [^3]
 
 Trap two: expecting WITH SECURITY_ENFORCED to drop an inaccessible field and continue. It fails the entire query instead. If one selected field or object is not readable by the running user, the enforcement is all-or-nothing and throws, returning no data. That is intended behavior, not a defect, and it is the exact reason quiz question two's answer is the strict all-or-nothing enforcement. [^5][^6]
@@ -189,6 +249,9 @@ Trap two: expecting WITH SECURITY_ENFORCED to drop an inaccessible field and con
 Trap three: relying on the running user's session for FLS in system mode. FLS is supplied by the permission set of the context user, and in system mode the platform does not apply it for you. A system-mode trigger or service class can leak hidden fields unless the code explicitly checks accessibility or strips. System mode removes the guard; it never adds one. [^3]
 
 Trap four: reaching for without sharing as a convenience default. It is appropriate only for platform-context operations, a job, a batch, an integration acting on behalf of a user, and never as the default for a user-driven controller. When a scenario asks how to expose data to a user, the answer is user mode with enforcement, not a wider record scope. [^3][^7]
+
+</Callout>
+
 
 ## Try It
 
@@ -199,6 +262,18 @@ Create a test user on that profile. Write a with sharing class that queries the 
 Then test the inbound defense. Write a method that takes an Account payload, calls Security.stripInaccessible(AccessType.CREATABLE, payload), and inserts the result. Under the test user, submit a payload that sets Is_Confidential__c and confirm the field is not persisted, then check the value on the inserted record to prove it was stripped.
 
 Finish by writing a unit test that wraps all of this in System.runAs, running as the restricted user, so the assertions prove the behavior against the hidden-profile user rather than an admin. That test is the artifact you will carry into the exam, because it encodes the exact judgment the objective scores. [^3][^4]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Keep the two Apex security gates distinct: `with sharing` / `without sharing` govern record visibility only, while CRUD and FLS require user mode, `Security.stripInaccessible`, or Schema describe checks.
+- Pick `WITH SECURITY_ENFORCED` (or `WITH USER_MODE` at API v67.0+) for strict all-or-nothing queries, and `Security.stripInaccessible` for graceful client reads and inbound mass-assignment defense.
+- Reserve `without sharing` strictly for documented platform-context jobs and integrations, never as a convenience default for user-facing controllers.
+- Verify every read and write guard using `System.runAs` unit tests under a restricted-profile user rather than an administrator.
+
+</KeyTakeaways>
+
 
 ## What's Next
 

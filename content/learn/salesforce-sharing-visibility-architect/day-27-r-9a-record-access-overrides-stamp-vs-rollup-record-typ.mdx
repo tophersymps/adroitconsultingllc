@@ -14,7 +14,18 @@ The last few lessons built access from the ground up: OWD set the baseline, the 
 
 The exam objective r-9a asks you, given a scenario, to determine how record access overrides support the record access requirements. That is a decision question. You will be handed a requirement ("the Finance team sees only the records stamped for Finance, and only after recalc") and asked which override pattern produces it declaratively. The answer almost always comes down to the same judgment call you will make all day as an architect: do you store a value onto the record so a criteria rule can read it, or do you compute the value so it stays correct without anyone maintaining it? This lesson teaches you to name each approach, work the trade-offs, and pick the one the scenario rewards.[^1]
 
-## Define the terms
+<TLDR>
+
+- Stored stamps (record types or custom fields like `Visibility_Group__c`) query fast at scale, but require a flow or trigger to stay in sync and clear stale grants
+- Computed values (formulas and roll-up summary fields) stay current automatically without sync logic, but incur compute cost at scale and face aggregation limits
+- Use Record Type stamping first when access aligns with business processes, because normal process usage keeps the stamp accurate for free
+- Criteria-based sharing rules read stamped or computed fields asynchronously, so plan for the recalculation window
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 **Record access override.** Any mechanism that changes the access a specific record gets beyond what the org-wide defaults, role hierarchy, and standard sharing rules would otherwise give it. Overrides are how you carve out the exception: a record the whole team should see, or a record only one group may touch. They come in declarative forms (sharing rules driven by a stamped field, manual sharing, manual share via hierarchy) and programmatic forms (Apex Managed Sharing). This requirement is about the declarative override patterns and when each is the right tool.[^1]
 
@@ -30,7 +41,7 @@ The exam objective r-9a asks you, given a scenario, to determine how record acce
 
 **Override scenario.** The concrete situation the exam hands you: a business requirement that a subset of records be accessible to a group in a way the baseline does not produce, with the constraint that you should reach that outcome in the declarative model rather than writing Apex. Your job is to choose the stamp (or rollup) and wire the criteria rule so the requirement is met with the least machinery and the least risk of going stale.
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 Every architect eventually faces the requirement that one team sees a slice of records that OWD and the role hierarchy do not hand them, and that the slice is defined by something the business thinks of as a category ("the finance-process deals," "the high-priority cases," "the partner-tier accounts"). If you try to meet it by relaxing OWD or by giving the team View All, you over-grant and quietly break least privilege. If you try to meet it with a heavier mechanism than the requirement calls for, you pay maintenance and licensing cost you did not need to pay.
 
@@ -38,7 +49,7 @@ The stamp-then-share pattern is the adjustable middle ground. You pick the value
 
 The architect-specific nuance the exam watches for is that stamps and formulas have opposite failure modes. A stamp fails by going stale when nothing updates it. A formula fails by costing too much or by being too limited for sharing. The correct answer in a scenario is the one whose failure mode the requirement can tolerate, and a big part of this lesson is learning to name that trade-off cleanly.
 
-## Two ways a value reaches the record: stamp or compute
+### Two ways a value reaches the record: stamp or compute
 
 Everything in this requirement rests on one distinction, so make it instinctive before you touch any configuration.
 
@@ -50,7 +61,7 @@ The four-word exam slogan to carry: **stored stamps need sync, computed values c
 
 ![Two ways a value reaches the record: a stored stamp persists and queries fast but needs a flow or trigger to keep it in sync, while a computed value derives on demand and never goes stale but costs compute on every record scan](</diagrams/day-27-r-9a-record-access-overrides-stamp-vs-rollup-record-typ/1-stamp-vs-compute.png>)
 
-## Mechanism one: record-type stamping (process-based access)
+### Mechanism one: record-type stamping (process-based access)
 
 The cleanest stamp is the one Salesforce already gives every record: the record type. It is a real, required-in-effect field that splits an object into named business processes, and because it is a field, a criteria-based sharing rule can read it.[^3]
 
@@ -64,7 +75,7 @@ A worked example: an org runs a Support object with two record types, Standard a
 
 ![Record-type stamping: the support process sets a case to the Priority record type, a criteria rule on Case selects records where Record Type equals Priority, and the priority team gets Read/Write with no custom field, flow, or trigger](</diagrams/day-27-r-9a-record-access-overrides-stamp-vs-rollup-record-typ/2-record-type-stamp.png>)
 
-## Mechanism two: field-update stamping (the stamp-then-share pattern)
+### Mechanism two: field-update stamping (the stamp-then-share pattern)
 
 When the requirement does not align with a record type, you stamp a value into a dedicated field and point a criteria rule at it. This is the pattern the exam calls the custom-field stamp, and in practice it is the most common override you will build.
 
@@ -78,7 +89,7 @@ A worked example: an org wants the Finance group to see every Opportunity whose 
 
 This is the pattern to memorize as "stamp then share by criteria." Identify the criteria, stamp the value onto the record, write the rule that shares by that value, keep the stamp in sync, and test both the stamped and unstamped cases. We formalize it as numbered steps later in this lesson because it is the spine of the whole requirement.
 
-## Mechanism three: formula and rollup (computed access)
+### Mechanism three: formula and rollup (computed access)
 
 The third mechanism skips the stamp entirely. Instead of writing a value, you compute it from existing data, and the computed value drives sharing. This is the rollup and the formula, and it is the answer whenever the access label can be derived from the record's own fields or from a related record, rather than having to be separately authored.
 
@@ -92,7 +103,7 @@ A worked example: an org wants the team that deals with any high-value quote lin
 
 ![Formula and rollup computed access: a roll-up summary field on Quote computes the MAX line amount across QuoteLineItem children, and a criteria rule selects Quotes where the max exceeds the threshold and grants the team access, with no flow and no stale flag](</diagrams/day-27-r-9a-record-access-overrides-stamp-vs-rollup-record-typ/4-formula-rollup.png>)
 
-## The trade-off, stated precisely
+### The trade-off, stated precisely
 
 The exam wants you to reason, not just recognize patterns, so hold the three-way comparison explicitly.
 
@@ -101,6 +112,59 @@ A **stored stamp** (record type, custom field) is fast to query and stable, beca
 A **formula or rollup** is computed, so it can never disagree with the data it derives from, and it needs no sync. Its cost is compute, which scales with the rows a rule scans, and its aggregation limits, because rollups need a master-detail relationship and formulas cannot do everything. For access, a computed value is effectively limited: it can aggregate a fixed set of math (sum, count, max, min) and it cannot, for example, drive the deep per-record logic that a maintained stamp can encode.
 
 The decision rule the exam rewards: choose the stamp when the requirement is maintained by an existing process (a record type, a field the business already keeps current) or when queries must be fast at scale, and choose the formula or rollup when the label derives cleanly from existing data, stales dangerously when not recomputed, and the data volume is small enough that the compute cost is acceptable. When in doubt, a stored stamp on a process-maintained field is the safer default, and a computed value is the cleaner default when the data volume is low and correctness matters more than query cost.
+
+### When to pick which, in one screen
+
+Keep a short decision frame for the scenario questions. If the label already lives in a process-maintained field (record type, region, status), use that field as the stamp, no field and no flow to build. If the label does not exist and must be maintained, add a `Visibility_Group__c` style field and the flow or trigger that keeps it current. If the label can be derived from existing data (a MAX over children, a count, a threshold on related records), use a formula or rollup and skip the sync duty, provided the data volume is small and the relationship can support it. And if none of the declarative mechanisms reaches the requirement cleanly, the honest escalation is Apex Managed Sharing, which the curriculum covers in the programmatic lessons, not a relaxation of the baseline.[^1][^5]
+
+This decision frame is exactly what Lesson 28 sharpens next, so keep it vivid in your head.
+
+![When to pick which override: use a process-maintained field as the stamp, add a Visibility_Group style field with a flow when the label must be maintained, use a formula or rollup when the label derives from existing data, and escalate to Apex Managed Sharing when no declarative mechanism reaches the requirement](</diagrams/day-27-r-9a-record-access-overrides-stamp-vs-rollup-record-typ/5-decision-frame.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Define the override criteria and target group">
+
+Write the single rule in plain terms: which records must reach which public group, and whether the deciding value already exists or must be derived.
+
+</Step>
+
+<Step title="Choose record type, custom stamp, or computed field">
+
+Select Record Type for process-aligned streams, a custom stamped field (`Visibility_Group__c`) for maintained categories, or a formula or roll-up summary field for low-volume derived values.
+
+</Step>
+
+<Step title="Wire the criteria-based sharing rule">
+
+Create a criteria-based sharing rule in Sharing Settings that matches the stamped or computed field and grants the target group Read Only or Read/Write access.
+
+</Step>
+
+<Step title="Maintain stamp sync and plan recalculation">
+
+Build the Flow or trigger that writes and clears a stored stamp on relevant edits, and account for asynchronous criteria-rule recalculation when immediate access changes matter.
+
+</Step>
+
+<Step title="Test positive grants and negative un-stamping">
+
+Verify a group member sees stamped records, does not see other categories, and loses access after the stamp is cleared or inputs drop and recalculation runs.
+
+</Step>
+
+</Steps>
+
+**Comparison of declarative record access override patterns**
+
+| Override Mechanism | How Value Is Maintained | Query & Scale Profile | Key Constraints & Failure Mode |
+| --- | --- | --- | --- |
+| Record-Type Stamping | Maintained naturally by business process and page layouts | Fast stored field; scales cleanly for criteria rules | Coarse-grained; creates too many types if used for fine access matrices |
+| Custom Field Stamp (`Visibility_Group__c`) | Written and cleared explicitly by Flow or trigger | Fast stored, indexable field; works in any relationship | Goes stale and leaves persistent grants if sync logic misses an edit or clear path |
+| Roll-Up Summary Field | Platform-recomputed aggregate (sum, count, min, max) on master | No sync duty, but rule scans incur compute cost | Requires master-detail relationship; cannot aggregate across cross-object formulas |
+| Formula Field | Derived on demand from record or related parent fields | No sync duty, but expensive across large data scans | Subject to formula complexity and cross-object limits in sharing evaluation |
 
 ## Numbered configuration walkthrough
 
@@ -116,7 +180,9 @@ Walk these steps for the stamp-then-share pattern, which is the requirement's ca
 
 **Step 5: Test the positive and the negative.** Log in as a member of the target group. Confirm the records stamped to that group appear, that records stamped to another group do not, and that a record whose stamp or computed value puts it outside the rule stays invisible. Then change a record's stamp (or its inputs, for a computed value), run Recalculate, and confirm the grant appears or disappears as the new value dictates. The negative test is the one that proves the override is scoped correctly; a stamp that is never cleared or a rule that cannot distinguish categories will fail it loudly.[^4]
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 **Trap: a stored stamp goes stale when nothing updates it.** The field holds the value that sharing reads, but the value is only as current as the flow or trigger that writes it. If a record qualifies for a group and the flow does not fire (wrong trigger, a bypass, a field edited outside the flow's path), the record either misses a grant it should have or keeps a grant it no longer justifies. Treat the sync mechanism as part of the override, not as an afterthought, and test the path that changes a record's category, not just the happy path.[^2][^4]
 
@@ -126,17 +192,22 @@ Walk these steps for the stamp-then-share pattern, which is the requirement's ca
 
 **Trap: over-granting to avoid the override.** Giving the group View All, relaxing OWD, or throwing an Account Team at a requirement that calls for a stamped field destroys the model the override was supposed to protect. Overrides exist precisely so you can create precise access without over-granting; if the answer to a scenario relaxes the baseline, it is almost always the wrong answer.[^1]
 
+</Callout>
+
 ## Try it yourself
 
 In a sandbox, add a custom picklist field `Visibility_Group__c` to a custom object (or to Account) and create two public groups, Team Alpha and Team Beta. Build a before-save Flow that writes Team Alpha into the field when one condition holds and Team Beta when another does, and clears it otherwise. Create a criteria-based sharing rule that shares records where `Visibility_Group__c` equals Team Alpha with Team Alpha at Read Only, and the matching rule for Team Beta. Create a record stamped Team Alpha, log in as a Team Alpha member, and confirm you see it and not the Beta record. Now change the Alpha record's stamp to Beta, and before recalculation notice whether it stays visible to Alpha; run Recalculate and watch the grant move. Then, to feel the computed alternative, add a roll-up summary field that computes a MAX over a child object and drive a second criteria rule from it, add a child that changes the MAX, and confirm the rule picks the record up without any flow having touched the parent. You have just built both a stored stamp and a computed rollup, and watched the async recalc behavior that separates them.
 
-## When to pick which, in one screen
+## What an architect should walk away with
 
-Keep a short decision frame for the scenario questions. If the label already lives in a process-maintained field (record type, region, status), use that field as the stamp, no field and no flow to build. If the label does not exist and must be maintained, add a `Visibility_Group__c` style field and the flow or trigger that keeps it current. If the label can be derived from existing data (a MAX over children, a count, a threshold on related records), use a formula or rollup and skip the sync duty, provided the data volume is small and the relationship can support it. And if none of the declarative mechanisms reaches the requirement cleanly, the honest escalation is Apex Managed Sharing, which the curriculum covers in the programmatic lessons, not a relaxation of the baseline.[^1][^5]
+<KeyTakeaways>
 
-This decision frame is exactly what Lesson 28 sharpens next, so keep it vivid in your head.
+- Stored stamps (record types or custom fields like `Visibility_Group__c`) query fast at scale, but require a Flow or trigger to update and clear the stamp when records change.
+- Computed fields (formulas and roll-up summary fields) stay accurate automatically without sync code, but incur compute overhead at scale and obey master-detail and cross-object limits.
+- Prefer Record Type stamping when access aligns with business processes, reserving custom stamped fields for access categories outside the process model.
+- Criteria-based sharing rules evaluate asynchronously and persist until recalculation, so always design for the recalculation window and test negative un-stamping paths.
 
-![When to pick which override: use a process-maintained field as the stamp, add a Visibility_Group style field with a flow when the label must be maintained, use a formula or rollup when the label derives from existing data, and escalate to Apex Managed Sharing when no declarative mechanism reaches the requirement](</diagrams/day-27-r-9a-record-access-overrides-stamp-vs-rollup-record-typ/5-decision-frame.png>)
+</KeyTakeaways>
 
 ## What's next
 
