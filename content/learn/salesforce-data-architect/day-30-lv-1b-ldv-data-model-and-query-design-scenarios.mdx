@@ -16,7 +16,18 @@ The exam frames lv-1b as a scenario problem. You are given a customer with a ten
 
 The single idea that organizes this whole lesson is that you design for the query, not for the entity. A data model is not good because it mirrors the business nouns cleanly. It is good because the queries people actually run against it are fast. That reframing, from entity-first to query-first, is the difference between a data architect who passes this domain and one who memorizes feature names.
 
-## Design for the query, not the entity
+<TLDR>
+
+- Design for the top queries, reports, and list views first by mapping each one's entry object, filter fields, sort fields, and expected result size against selectivity rules.
+- Eliminate the four full-scan patterns: unindexed text filters, OR conditions across unindexed fields, negative filters (`!=`) with large complements, and leading-wildcard `LIKE` queries.
+- Denormalize frequently reported parent values onto the entry object for single-object reporting, distribute ownership and parents to prevent skew, and bound the working set via archiving and pagination.
+- Apply selectivity rules to Apex SOQL and Flows as well as UI reports, and load-test at production-representative volume in a full sandbox before go-live.
+
+</TLDR>
+
+## Deep Dive
+
+### Design for the query, not the entity
 
 The most common mistake in data modeling is to design the object structure first and worry about queries later. The exam wants you to invert that. You start from the shapes of the top queries and reports, and you let those shapes dictate the model.
 
@@ -30,7 +41,7 @@ So the design reflex is: for every top query, write down the entry object, the f
 
 ![The query-first design method: for each top query or report, capture the entry object, filter fields, sort fields, and expected result size, then check each against the selectivity rules, so a filter on an indexed field that returns a bounded set ships while one on an unindexed field or that can return millions of rows needs a design change](</diagrams/day-30-lv-1b-ldv-data-model-and-query-design-scenarios/1-design-for-the-query.png>)
 
-## Query patterns that force full scans
+### Query patterns that force full scans
 
 The exam tests your ability to recognize the query shapes that force a full table scan, because those are the shapes that take down a large object. Lesson 29 covered the unindexed-field filter. This lesson adds the rest of the family, and each one is a distinct exam trap.
 
@@ -46,7 +57,7 @@ Here is the pattern that ties these together. A query is selective when it filte
 
 ![The query shapes that force a full scan: a selective filter on an indexed field with a bounded set, versus an unindexed text filter, an OR across unindexed fields, a negative filter whose complement is huge, and a leading-wildcard LIKE, each with why it scans and the fix](</diagrams/day-30-lv-1b-ldv-data-model-and-query-design-scenarios/2-query-patterns-that-force-full-scans.png>)
 
-## Denormalize for read performance
+### Denormalize for read performance
 
 The next lever is denormalization, and it is the one that most directly changes the data model. The idea is to copy frequently filtered or reported values onto the object the query starts from, so the query does not have to traverse relationships to get them.
 
@@ -60,7 +71,7 @@ The exam's Q2 tests this directly. Denormalizing frequently reported values onto
 
 ![Denormalizing for read performance: a Case report that joins to Account to filter on Account.Industry is a multi-hop join, while copying Industry onto Case makes the report single-object, with the trade-off between a formula field and a stored field](</diagrams/day-30-lv-1b-ldv-data-model-and-query-design-scenarios/3-denormalize-for-read-performance.png>)
 
-## Distribute data to avoid skew and hot spots
+### Distribute data to avoid skew and hot spots
 
 Data distribution is the lever that affects writes as much as reads, and it is where the LDV domain connects to the data skew lessons from day 9 and day 10. The idea is that where records live, which owner holds them and which parent they hang under, determines how writes serialize.
 
@@ -70,7 +81,7 @@ Lookup skew is the parent-side version. When one parent has millions of children
 
 The exam frames this as a data-distribution strategy. When you design a data model for LDV, you do not just think about which fields to index. You think about how the records are distributed across owners and parents, because distribution affects both locking and sharing recalculation at scale. A model that is perfectly indexed but has one owner holding five million records will still collapse on writes.
 
-## Bound the working set
+### Bound the working set
 
 The next lever is bounding the working set, keeping the object that the hot queries and reports actually touch small. This is the archiving and pagination side of LDV design, and it is where the exam's Q1 lives.
 
@@ -82,7 +93,7 @@ Pagination is the read-side complement. Design list views and UIs to page rather
 
 The exam's Q1 is exactly this. A list view filters Cases by `Status != 'Closed'` on a ten-million-row object and is slow. The best redesign is to filter on an indexed positive field, an indexed status or open flag, and to archive old closed cases. The negative filter is the problem, because `Status != 'Closed'` can be non-selective when the complement is huge, and the working set is the problem, because ten million rows is too many to scan. Adding more columns to the list view does nothing about selectivity. Sorting by a formula field does nothing about selectivity. Converting Case to a Big Object would break interactive use, because Big Objects are not designed for the low-latency interactive access a list view needs. The redesign that works is a positive indexed filter plus archiving to bound the set. [^2][^4]
 
-## Keep objects narrow
+### Keep objects narrow
 
 Wide objects are a quiet LDV problem. An object with hundreds of fields slows record rendering and page layout, inflates storage, and makes every full-table operation touch more bytes. The same discipline that applies to the candidate set applies to fields: fewer fields is a faster object. [^2]
 
@@ -90,7 +101,7 @@ The design rule is to split rarely used fields into a child object where the rel
 
 The judgment the exam wants is about which fields belong on the main object. Fields that are frequently filtered, reported, or displayed belong on the main object, because they are part of the hot path. Fields that are rarely touched belong on a child, because they add width without adding query value. The trap is keeping every field on the main object out of convenience, which makes the object wide and slow.
 
-## Govern record types and picklist sprawl
+### Govern record types and picklist sprawl
 
 Lesson 29 covered record type and picklist proliferation in depth, and this lesson adds the design angle. Each record type and each picklist value adds overhead per record at scale, so the data architect governs them as part of the LDV design, not as an afterthought.
 
@@ -98,7 +109,7 @@ Record types should exist only where there is a genuine process difference worth
 
 Picklists should be kept lean. Large picklist value sets slow page load and consume storage, and multi-select picklists are stored as strings and cannot be efficiently indexed, which makes them non-selective filter and report fields at LDV. The design rule is to keep multi-select picklists out of the filter and report path, and to restructure them to a related child object or a skinny table when they must appear in a report. [^3][^6]
 
-## SOQL in Apex and Flows must be selective too
+### SOQL in Apex and Flows must be selective too
 
 A common blind spot is that LDV design is not only about reports and list views. SOQL in Apex and Flows must be selective too, because a non-selective query in a trigger, a batch class, or a Flow can fail or time out outright. [^4]
 
@@ -106,7 +117,7 @@ The exam wants you to understand that the selectivity rules apply everywhere the
 
 The practical consequence is that a data model that scales must make it easy for every query, in every context, to be selective. That means indexing the fields that filters actually use, denormalizing the values that queries need, and keeping the working set bounded, so that a developer writing a query against the object has a reasonable chance of writing a selective one.
 
-## Test at representative volume
+### Test at representative volume
 
 The final lever is validation, and it is the one the exam's Q3 tests. LDV problems rarely show in a sandbox with thousands of rows. A query that is perfectly selective at ten thousand rows can be a full scan at ten million, because the optimizer's index decisions and the data distribution change with volume.
 
@@ -114,7 +125,7 @@ The rule is to load-test at production-representative volume in a full sandbox b
 
 The exam's Q3 asks why LDV performance must be validated in a full sandbox at representative volume. The answer is that LDV behavior is volume-dependent, and small datasets hide the problems. It is not because sandbox data is encrypted, not because production cannot be tested, and not because record types differ in production. It is because the whole discipline only matters at scale, and a small sandbox cannot show you scale. [^2]
 
-## Worked example: the ten-million-row Case object
+### Worked example: the ten-million-row Case object
 
 Put the levers together with a full scenario, because that is how the exam presents lv-1b. A customer has a Case object with ten million records. Their list views crawl, their reports time out, and their nightly batch job fails with a non-selective query error. You are asked to design a data model that scales.
 
@@ -125,6 +136,52 @@ Then you apply the levers. The list view's negative filter is non-selective, so 
 Each of those moves maps to one of the levers in this lesson, and together they turn a slow, unscalable model into one that handles the volume.
 
 ![The worked example on a ten-million-row Case object: each symptom maps to a lever, a crawling list view to a positive filter plus archiving, a timing-out report to denormalization, a failing batch job to indexing, a write bottleneck to distributing ownership, and a wide object to a Case Detail child, then validate at ten million rows](</diagrams/day-30-lv-1b-ldv-data-model-and-query-design-scenarios/4-worked-example-ten-million-row-case.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Profile the top queries, reports, and list views">
+
+Document the entry object, filter fields, sort fields, and expected result sizes for every heavy UI report, list view, Flow, and Apex SOQL query.
+
+</Step>
+
+<Step title="Index filter fields and eliminate full-scan patterns">
+
+Map every filter to a native or custom index (or skinny table), replacing negative filters with positive indexed filters, splitting OR clauses across unindexed fields, and removing leading-wildcard LIKE patterns.
+
+</Step>
+
+<Step title="Denormalize frequently reported parent values">
+
+Copy commonly filtered parent values onto the entry object using a formula (for frequently changing values) or a maintained stored field (for slow-changing values) so reports become single-object.
+
+</Step>
+
+<Step title="Distribute ownership, narrow objects, and bound the working set">
+
+Prevent ownership and lookup skew, move rarely used fields to child objects, govern record types and multi-select picklists, archive cold records, and enforce list-view pagination.
+
+</Step>
+
+<Step title="Load-test at production-representative volume">
+
+Validate query plans, reports, and batch jobs in a full sandbox populated with representative production data volume and distribution before go-live.
+
+</Step>
+
+</Steps>
+
+**Full-scan query anti-patterns and their fixes**
+
+| Query anti-pattern | Why it forces a full scan | Recommended redesign |
+| --- | --- | --- |
+| Unindexed custom text filter | Optimizer has no index to walk | Request a custom index or query an indexed field |
+| `OR` across unindexed fields | Any non-selective branch degrades the whole plan | Split into separate queries or consolidate onto one indexed filter |
+| Negative filter (`Status != 'Closed'`) | Huge complement set pushes past selectivity threshold | Filter on a positive indexed status or open flag and archive closed rows |
+| Leading-wildcard `LIKE '%smith%'` | Leading wildcard prevents index range lookup | Use a trailing wildcard (`LIKE 'smith%'`) or SOSL search |
+| Multi-hop lookup report filter | Optimizer cannot index fields multiple lookups away | Denormalize the reported field onto the entry object |
 
 ## Config walkthrough: designing a scaling data model
 
@@ -140,7 +197,9 @@ Here is the numbered walkthrough the exam expects you to be able to reason throu
 
 5. Load-test at production-representative volume in a full sandbox before go-live. Validate the queries, reports, and batch jobs at realistic volume and data distribution, and fix any that degrade, before the model reaches production.
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, designing and testing at small volume. LDV problems only appear at scale, so a small sandbox hides them. A query that is selective at ten thousand rows can be a full scan at ten million. The fix is to validate at production-representative volume in a full sandbox, which is exactly the exam's Q3.
 
@@ -148,11 +207,24 @@ Trap two, using negative or leading-wildcard filters on indexed fields. A negati
 
 Trap three, building reports that traverse multiple lookups on huge objects instead of denormalizing the reported value. A multi-hop report is a join storm on a large object. The fix is to denormalize the reported value onto the entry object so the report is single-object, which is exactly the exam's Q2.
 
+</Callout>
+
 ![The three exam traps: designing and testing at small volume fixed by validating at representative volume, negative or leading-wildcard filters on indexed fields fixed by a positive indexed filter, and multi-lookup reports fixed by denormalizing the reported value](</diagrams/day-30-lv-1b-ldv-data-model-and-query-design-scenarios/5-three-exam-traps.png>)
 
-## Try it for yourself
+## Try It
 
 In a Developer Edition org or sandbox, build a small demonstration of the design method. Create a custom object and add a page of reference data, then open the Developer Console and run a few SOQL queries with the Query Plan view enabled. Run a filter on an indexed field like CreatedDate and confirm the plan is selective. Run a negative filter, `WHERE Status != 'Closed'` on a field where most records are Closed, and observe whether the plan degrades. Run a leading-wildcard LIKE, `WHERE Name LIKE '%smith%'`, and confirm it scans. Then create a second object, denormalize a value from the first onto it, and compare the query plans for a filter on the denormalized field versus a join to the parent. The point is to see, in miniature, the query shapes that this lesson teaches you to recognize and fix, because those same shapes, reproduced on a ten-million-row object, are the entire reason the design method exists.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Design LDV models around the entry object, filter fields, sort fields, and expected result size of the top queries rather than around business entities alone.
+- Replace full-scan patterns (unindexed text filters, ORs across unindexed fields, negative filters with large complements, and leading-wildcard LIKE) with positive indexed filters.
+- Denormalize frequently filtered parent fields onto the queried object to keep reports single-object, while balancing stored-field maintenance against on-read formula cost.
+- Distribute ownership and parents to prevent skew, archive old data to bound the working set, keep Apex and Flow SOQL selective, and validate at full-sandbox volume.
+
+</KeyTakeaways>
 
 ## What's next
 

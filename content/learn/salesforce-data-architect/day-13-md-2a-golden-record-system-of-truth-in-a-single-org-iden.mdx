@@ -14,7 +14,18 @@ Before you read this lesson, sit with the problem requirement md-2a expects you 
 
 Requirement md-2a asks you, given a customer scenario, to recommend and use techniques for establishing a golden record or system of truth for the customer domain in a single Salesforce org, including identity resolution, deduplication, and matching rules. [^1] This is the "make it the system of truth" lesson that follows the harmonization and consolidation theory from md-1a and md-1b. The exam wants you to translate those concepts into the concrete declarative tooling a Salesforce org actually ships with: Matching Rules, Duplicate Rules, External ID fields, and merge. You need to know not just that these tools exist, but when to reach for each one and how an architect decides between deterministic matching and fuzzy matching for a given source.
 
-## The golden record: what it is and where it lives in a single org
+<TLDR>
+
+- In a single org, Account (or Person Account) serves as the golden customer record, with per-attribute survivorship deciding which source owns each field.
+- Use deterministic matching on a unique External ID wherever a source provides a stable key; fall back to fuzzy matching rules only where no reliable key exists.
+- Pair Matching Rules with Duplicate Rules enabled for both UI and API so imports and integrations cannot bypass duplicate prevention.
+- Duplicate Rules detect and Alert, Block, or Allow with report at save time, whereas merging consolidates duplicates later and cannot be reversed.
+
+</TLDR>
+
+## Deep Dive
+
+### The golden record: what it is and where it lives in a single org
 
 A golden record is the single, authoritative, best-quality representation of an entity such as a customer, product, or location. [^2] It is the version of the record that the rest of the organization treats as the truth, consolidating the best attributes and relationships from the records that preceded it. The golden record wins the deduplication battle, keeps its own identifier, and carries forward the values that survivorship rules selected from the losing records.
 
@@ -25,7 +36,7 @@ The challenge is not choosing the golden record object. It is keeping that objec
 ![Three inbound channels, portal, manual entry, and marketing bulk load, all create Accounts for the same people; matching and duplicate rules collapse them into a single golden Account that becomes the system of truth](</diagrams/day-13-md-2a-golden-record-system-of-truth-in-a-single-org-iden/1-three-channels-golden-record.png>)
 
 
-## Identity resolution: deciding when two records are the same entity
+### Identity resolution: deciding when two records are the same entity
 
 Identity resolution is the process of deciding when two records refer to the same real-world entity. [^2] It is the matching half of the MDM flow introduced in md-1b. Before you can consolidate a customer, you have to decide that the portal record, the manual record, and the imported record are all the same person. That decision, done well, is what produces a golden record instead of a duplicate cluster. Done poorly, it does either of two bad things: it merges two distinct customers into one (a false positive), or it leaves two records for one customer because it never matched them (a false negative). [^4]
 
@@ -40,7 +51,7 @@ The exam draws a sharp line between the two and expects you to apply it like an 
 ![Comparing deterministic matching on an external ID with fuzzy matching on name and email fields; deterministic is cheaper and more accurate where a stable key exists, fuzzy is the fallback where none does](</diagrams/day-13-md-2a-golden-record-system-of-truth-in-a-single-org-iden/2-deterministic-vs-fuzzy.png>)
 
 
-## Deterministic matching: the external ID pattern
+### Deterministic matching: the external ID pattern
 
 The single most reliable identity-resolution technique in a single org is deterministic matching on an external ID. [^3] An external ID is a custom field marked as holding a record's identifier from an outside system: an ERP customer number, a billing account code, a portal user ID. [^5] When you flag a custom field as an external ID, Salesforce automatically indexes it, which keeps lookups and filters fast even at large data volumes, and it becomes a valid match key for upsert operations. [^5]
 
@@ -50,7 +61,7 @@ The exam trap here is reaching for fuzzy matching when a stable external ID alre
 
 Two external ID behaviors matter for the exam. First, mark the field Unique as well as External ID. [^5] External ID makes the field an upsert key; Unique guarantees a single match so an upsert never fails on ambiguity, and it prevents two records from ever sharing the same source key at the database level. [^5] Second, keep each external ID field to one source system. [^5] Do not reuse a single field to hold the portal ID, the ERP ID, and the marketing ID, because those systems produce different key domains and reuse invites collisions. Give each source its own external ID field: Portal_ID__c, ERP_Customer_ID__c, Marketing_Contact_Key__c. [^5]
 
-## Fuzzy matching and standard matching rules
+### Fuzzy matching and standard matching rules
 
 When no reliable key exists, on-platform identity resolution falls back to matching rules that compare normalized fields with exact and fuzzy methods. [^4]
 
@@ -60,7 +71,7 @@ Standard rules are a starting point, not the finish line. [^6] They compare a fi
 
 The design principle for a fuzzy rule is field weighting. [^6] Email is the strongest signal for a person: two records with the same email are almost certainly the same person. [^6] Last name rarely has legitimate variation, so it can be exact while first name tolerates "Robert"/"Bob" fuzziness. Company name on a Contact matches the customer org and tolerates "Acme Corp"/"Acme Corporation." [^6] Build the fuzzy rule so the strongest identifying fields carry the most weight and the fuzzier ones contribute context rather than deciding on their own. [^6]
 
-## Duplicate rules: matching plus action
+### Duplicate rules: matching plus action
 
 A matching rule on its own only finds candidates. A duplicate rule is what acts on them. [^6]
 
@@ -77,7 +88,7 @@ The exam tests two specific facts about duplicate rules. [^4] First, a duplicate
 ![A duplicate rule combines a matching rule with an action; the three actions are Alert, which warns and still saves, Block, which prevents the save, and Allow with report, which saves and logs the duplicate for review](</diagrams/day-13-md-2a-golden-record-system-of-truth-in-a-single-org-iden/3-duplicate-rule-actions.png>)
 
 
-## Deduplication: the operational process
+### Deduplication: the operational process
 
 Deduplication is the operational process that turns detection into a clean data set. [^6] It has two halves: clean up the duplicates that already exist, and prevent new ones from forming going forward. [^6]
 
@@ -89,7 +100,7 @@ Then merge. Salesforce's merge operation consolidates duplicate Account, Contact
 
 The exam trap is treating merge as reversible. It is not. [^7] Merging deletes the losing record and reparents its children to the master; the values you did not choose are gone. The deleted record goes to the Recycle Bin (recoverable for a window), but restoring it does not reverse the merge, because the related records and the field choices have already been applied to the master. [^7] The architect's discipline is to merge deliberately: review the field comparison, choose the master carefully, back up or export the records before a large cleanup, and test merging in a sandbox before running it against production data. [^7]
 
-## System of truth: attribute-level, not just record-level
+### System of truth: attribute-level, not just record-level
 
 The deepest exam point in md-2a is that system of truth is usually attribute-level, not just record-level. [^8]
 
@@ -101,7 +112,7 @@ This attribution is what the survivorship rules from md-1b implement. [^2] Sourc
 
 The architect sees this as a governance decision, not a feature decision. [^8] For each attribute on the customer entity you should know which system is authoritative and which survival rule applies when records merge. A matrix of attribute to authoritative source to survivorship rule documents that in one place. It is the difference between an org that cleans up every quarter and an org that knows, every time a merge happens, exactly which value should win and why. [^8]
 
-## Considerations an architect weighs
+### Considerations an architect weighs
 
 Three considerations shape the design beyond the mechanics.
 
@@ -111,7 +122,7 @@ Three considerations shape the design beyond the mechanics.
 
 **Governance to maintain rules as data evolves.** [^8] Matching rules and survivorship priorities are not set once. As channels change, as new sources feed the org, and as the data itself changes shape, the rules need review and versioning. [^8] Someone must own the golden-record definitions and reconcile conflicts the rules cannot decide. Without that stewardship, the system of truth drifts and rule drift quietly re-creates the duplicate problem it was built to solve. [^8]
 
-## Worked scenario: the portal and the manual rep
+### Worked scenario: the portal and the manual rep
 
 Put it together with the scenario from the opening. A single org gets customer records from a portal (stable Portal_ID__c), from manual entry (no key), and from a marketing bulk load (Marketing_Contact_Key__c). [^4]
 
@@ -124,7 +135,53 @@ Put it together with the scenario from the opening. A single org gets customer r
 
 The result: every portal and marketing record that already exists gets an exact, deterministic update, new manual entries get caught fuzzily before they multiply, and the documented survivorship matrix decides the winner when reconciliation merges happen. That is a single-org system of truth built from the native tooling. [^4]
 
-## Configuration walkthrough: five steps
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Configure Matching Rules for key and fuzzy paths">
+
+Customize standard or custom Matching Rules in Duplicate Management, selecting exact or fuzzy methods per field and setting blank-field handling.
+
+</Step>
+
+<Step title="Attach Duplicate Rules across UI and API">
+
+Pair each Matching Rule with Alert, Block, or Allow with report, and enable API-record creation so imports cannot bypass detection.
+
+</Step>
+
+<Step title="Add unique External IDs per source system">
+
+Create one custom field marked External ID and Unique for each known upstream system so integrations upsert deterministically without key collisions.
+
+</Step>
+
+<Step title="Report on Duplicate Record Sets and merge">
+
+Schedule reports on Duplicate Record Sets, back up candidate records, and merge confirmed duplicates deliberately by choosing the master and winning field values.
+
+</Step>
+
+<Step title="Document the attribute-level system of truth">
+
+Maintain a matrix mapping each attribute to its authoritative source and survivorship rule, and assign a steward to govern rule updates.
+
+</Step>
+
+</Steps>
+
+**Single-org identity and deduplication mechanisms compared**
+
+| Construct | Role in System of Truth | Key Behavior and Limit |
+| --- | --- | --- |
+| Unique External ID | Deterministic key for known systems | Indexed upsert match key; one field per source prevents collisions |
+| Matching Rule | Candidate detection criteria | Compares fields with exact or fuzzy methods and blank handling |
+| Duplicate Rule | Save-time enforcement action | Combines a Matching Rule with Alert, Block, or Allow with report; never auto-merges |
+| Merge Operation | Operational consolidation cleanup | Reparents children and deletes losers; irreversible even via Recycle Bin |
+| Attribute Survivorship Matrix | Governance of field ownership | Assigns authoritative source and winning rule per attribute |
+
+## Configuration Walkthrough: five steps
 
 Here is the concrete Setup sequence to stand this up.
 
@@ -134,15 +191,30 @@ Here is the concrete Setup sequence to stand this up.
 4. **Run and schedule duplicate reporting, then merge.** Use Standard Reports to run duplicate-records reports, or build a report on Duplicate Record Sets. [^6] Review the sets and use Merge Accounts or Merge Contacts to consolidate confirmed duplicates, selecting the master and the field values to keep. [^7] Merge deliberately and back up before a large cleanup. [^7]
 5. **Document the attribute-level system of truth.** Write a matrix of attribute to authoritative source to survivorship rule, and assign a steward to own it and review it as data and channels evolve. [^8]
 
-## Exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 - **Matching only on fuzzy fields when a stable external ID exists.** Deterministic matching on the external ID is cheaper and more accurate. [^4] Use fuzzy matching only where no reliable key exists. [^4]
 - **Assuming merge is reversible.** Merging deletes the losing record and reparents its children, so it must be done with care and a backup. [^7] Restoring the deleted record from the Recycle Bin does not reverse the merge. [^7]
 - **Treating the golden record as record-level when truth is often per-attribute.** A single winning record is not enough. [^8] System of truth is attribute-level: Account may master the record while telephony masters phone. [^8]
 
-## Try it
+</Callout>
+
+## Try It
 
 Model the identity-resolution decision for a single org you know. Pick one customer entity and its inbound sources. For each source, say whether it supplies a stable key, and if it does, name the external ID field you would create and mark Unique. Where no key exists, describe the fuzzy matching rule you would build: which fields, which match methods, and how you would set blank-field handling. Then specify duplicate-rule actions per channel, UI and API. Finally write a five-row attribute-level system-of-truth matrix for the customer entity: attribute, authoritative source, and survivorship rule. Review it as if a merge happened on the Phone attribute, and say which value wins and why.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Account or Person Account anchors the single-org golden record, while source-of-truth authority is assigned per attribute rather than record-wide.
+- Use unique, source-specific External ID fields for deterministic upsert matching where stable keys exist, and reserve fuzzy Matching Rules for unkeyed channels.
+- Enable Duplicate Rules on both UI and API paths with Alert, Block, or Allow with report, remembering that Duplicate Rules never auto-merge records.
+- Treat merge as an irreversible cleanup step backed by Duplicate Record Set reporting, record backups, and a documented survivorship matrix.
+
+</KeyTakeaways>
 
 ## What's next
 
