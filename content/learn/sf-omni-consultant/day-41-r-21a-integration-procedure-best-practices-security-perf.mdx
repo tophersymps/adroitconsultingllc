@@ -25,13 +25,13 @@ Requirement r-21a is the one where the exam stops asking what an Integration Pro
 
 ### Security starts with named credentials
 
-Security best practices start with named credentials. All external endpoints and secrets live in named credentials, never in the IP, in Apex, or in custom settings [^1]. The IP references the credential, so connection details and tokens are centralized and can be rotated without touching the IP.
+Security best practices start with named credentials. Salesforce recommends named credentials for securely managing authentication data [^1]. In practice that means all external endpoints and secrets live in named credentials, never in the IP, in Apex, or in custom settings. The IP references the credential, so connection details and tokens are centralized and can be rotated without touching the IP.
 
 A named credential is a Salesforce object that stores the endpoint URL, the authentication protocol, and the credentials needed to call an external system [^2]. When an HTTP Action in an IP references a named credential, the IP does not need to know the URL or the token. It just calls the named credential, and Salesforce handles the connection and the authentication.
 
-Why does this matter so much? Because the alternative is a security leak waiting to happen. If the endpoint URL and token are hard-coded in the IP, the connection detail lives in the IP, must be changed in every IP when it moves, and can leak through exports and logs [^1]. Every IP that hard-codes a URL is a copy of that secret, and every copy is a place it can leak.
+Why does this matter so much? Because the alternative is a security leak waiting to happen. If the endpoint URL and token are hard-coded in the IP, the connection detail lives in the IP, must be changed in every IP when it moves, and can leak through exports and logs. Every IP that hard-codes a URL is a copy of that secret, and every copy is a place it can leak.
 
-The exam tests this directly. Where should external endpoint URLs and secrets be stored for an Integration Procedure? In named credentials referenced by the HTTP Actions. Named credentials are the security boundary that holds endpoints and secrets, and the HTTP Actions reference them. Output variables, custom labels, and the Data Mapper are not the place for connection details or secrets [^1].
+The exam tests this directly. Where should external endpoint URLs and secrets be stored for an Integration Procedure? In named credentials referenced by the HTTP Actions. Named credentials are the security boundary that holds endpoints and secrets, and the HTTP Actions reference them. Output variables, custom labels, and the Data Mapper are not the place for connection details or secrets.
 
 The rotation story is the practical payoff. When the external system rotates its token, the consultant updates the named credential once, and every IP that references it picks up the new token. If the token were hard-coded in ten IPs, the consultant would have to find and update all ten, and would likely miss one. Centralizing in a named credential turns a risky, error-prone change into a single update. The same discipline extends to the security settings that govern how Data Mappers and Integration Procedures handle data, so the consultant reviews those settings as part of the security design [^3].
 
@@ -39,9 +39,9 @@ The rotation story is the practical payoff. When the external system rotates its
 
 ### Performance centers on minimizing external calls and payload size
 
-Performance best practices center on minimizing external calls and payload size [^1]. The consultant should filter at the source when the external system supports it, request only the fields the client needs, and avoid calling the same endpoint repeatedly in a single IP. Each external call adds latency and consumes API limits.
+Performance best practices center on minimizing external calls and payload size. The consultant should filter at the source when the external system supports it, request only the fields the client needs, and avoid calling the same endpoint repeatedly in a single IP. Each external call adds latency and consumes API limits.
 
-The exam tests this directly. A consultant wants to minimize the latency and API usage of an external call in an IP. What is the best practice? Filter at the source and request only the fields the client needs. Filtering at the source and requesting only needed fields reduces payload size and external call latency, and it avoids consuming API limits. Calling repeatedly, requesting full payloads, or raising the timeout all make performance worse [^1].
+The exam tests this directly. A consultant wants to minimize the latency and API usage of an external call in an IP. What is the best practice? Filter at the source and request only the fields the client needs. Filtering at the source and requesting only needed fields reduces payload size and external call latency, and it avoids consuming API limits. Calling repeatedly, requesting full payloads, or raising the timeout all make performance worse.
 
 Think about what each bad option does. Calling the endpoint multiple times to get all data multiplies the latency and the API consumption. Requesting the full payload and filtering in the client means the IP carries data across the network that the client will never use. Increasing the timeout to the maximum does not make the call faster; it just makes the IP wait longer when the call is slow. The best practice is to ask the external system for exactly what the client needs, nothing more.
 
@@ -51,9 +51,9 @@ The same logic applies to repeated calls. If the IP calls the same endpoint twic
 
 ### Error handling is designed, not added after the fact
 
-Error handling must be designed, not added after the fact [^1]. Every HTTP Action should have an error path that captures HTTP error codes, timeouts, and malformed responses, and the IP should return a structured error to the client. A generic failure with no detail is a support nightmare.
+Error handling must be designed, not added after the fact: Salesforce builds it into Integration Procedures with Try-Catch Blocks and configurable failure responses [^6]. Every HTTP Action should have an error path. Salesforce's error handling records the failed step and the HTTP status code of a failed call [^7], and a Try-Catch Block with a failure response turns that into a structured error the client can act on [^6]. A generic failure with no detail is a support nightmare.
 
-The exam tests this directly. Skipping the error path and returning a generic failure is a trap, because the client cannot tell whether the endpoint was down, auth failed, or the payload was malformed, and support has no diagnostic signal [^1]. A generic failure gives the user a blank screen and gives support nothing to work with.
+The exam tests this directly. Skipping the error path and returning a generic failure is a trap, because the client cannot tell whether the endpoint was down, auth failed, or the payload was malformed, and support has no diagnostic signal. A generic failure gives the user a blank screen and gives support nothing to work with.
 
 The designed error path captures the specifics. When the endpoint returns a 401, the error path knows auth failed. When the call times out, the error path knows the endpoint was slow or down. When the response is malformed, the error path knows the payload did not match the expected shape. Each of these is a different failure with a different fix, and the error path captures the difference so the client and support can act on it.
 
@@ -61,9 +61,9 @@ The IP should return a structured error to the client, an error object with a co
 
 ### Timeouts and retries are part of the design
 
-Timeouts and retries are part of the design [^1]. The consultant sets a timeout that matches the external system's expected response time and decides whether a retry is safe. Retrying a non-idempotent operation such as a POST can create duplicate records, so retries must be considered per operation.
+Timeouts and retries are part of the design: the HTTP Action exposes a Timeout property and a Retry Count for the consultant to set [^1]. A timeout should match the external system's expected response time, and whether a retry is safe has to be decided operation by operation. Retrying a non-idempotent operation such as a POST can create duplicate records, so retries must be considered per operation.
 
-The exam tests this directly. Why should a consultant avoid automatically retrying a POST operation on timeout? Because the first call may have succeeded, so a retry can create a duplicate record. A POST is non-idempotent, so if the first call succeeded but the response was lost, a retry creates a duplicate record. Retries must be considered per operation, and non-idempotent calls need special handling [^1].
+The exam tests this directly. Why should a consultant avoid automatically retrying a POST operation on timeout? Because the first call may have succeeded, so a retry can create a duplicate record. A POST is non-idempotent, so if the first call succeeded but the response was lost, a retry creates a duplicate record. Retries must be considered per operation, and non-idempotent calls need special handling.
 
 Here is the failure mode. The IP sends a POST to create a record. The external system receives the call, creates the record, and sends back a response, but the response is lost in transit and the IP times out. The IP retries the POST. The external system creates a second record. Now there are two records where the business wanted one, and the IP has no way to know.
 
@@ -73,17 +73,17 @@ The consultant sets a timeout that matches the external system's expected respon
 
 ### Observability means the IP is testable and diagnosable
 
-Observability means the IP should be testable and diagnosable [^1]. Consultants should test with real payloads, log enough detail to trace a failure without logging secrets, and keep the IP decomposed so a failure in one step is isolated. A monolithic IP is hard to debug.
+Observability means the IP should be testable and diagnosable. Consultants should test with real payloads, log enough detail to trace a failure without logging secrets, and keep the IP decomposed so a failure in one step is isolated. A monolithic IP is hard to debug.
 
 Testing with real payloads is the difference between a demo and a working integration. A sample payload that is tidy and complete will not reveal the problems that a real payload does, the optional fields, the nulls, the unexpected types. The IP only proves itself when it runs against the actual data it will see in production.
 
 Logging enough detail without logging secrets is a balance. The consultant logs the endpoint, the error code, the timing, and the shape of the failure, so support can trace what happened. But the consultant does not log the token or the credentials, because those are secrets and logging them creates a leak. The named credential keeps the secret out of the IP, and the log keeps it out of the log.
 
-Keeping the IP decomposed means each action does one job, so a failure in one step is isolated. A monolithic IP that does everything in one action is hard to debug, because a failure anywhere looks like a failure everywhere. A decomposed IP lets the consultant see which step failed and fix that step.
+Keeping the IP decomposed means each action does one job, so a failure in one step is isolated. Salesforce recommends a modular approach that groups a small set of related functions in each Integration Procedure to maximize reuse and performance [^5]. A monolithic IP that does everything in one action is hard to debug, because a failure anywhere looks like a failure everywhere. A decomposed IP lets the consultant see which step failed and fix that step.
 
 ### Governance means versioning, documenting, and reviewing
 
-Governance best practices include versioning the IP, documenting the external contract it depends on, and reviewing it when the external system changes [^1]. An IP that silently depends on a field the endpoint no longer returns fails in production, so the contract must be tracked.
+Governance best practices include versioning the IP, documenting the external contract it depends on, and reviewing it when the external system changes. An IP that silently depends on a field the endpoint no longer returns fails in production, so the contract must be tracked.
 
 Versioning the IP means the consultant can track changes and roll back when a change breaks something. Documenting the external contract means the consultant knows what fields the endpoint returns and what the IP depends on. Reviewing the IP when the external system changes means the consultant catches a removed field or a changed response shape before it fails in production.
 
@@ -93,11 +93,11 @@ The failure mode is silent. The external system drops a field that the IP's tran
 
 Put the pieces together with a concrete scenario. A consultant builds an IP that fetches a customer's account balance from an external billing system. The consultant starts with a named credential that holds the endpoint URL and the token, so the IP references the credential and never hard-codes a secret [^1].
 
-For performance, the consultant filters at the source, passing the account ID as a query parameter so the endpoint returns only that account's balance, and requests only the balance field, not the full account record. The IP makes one call, not several, and the payload is small [^1].
+For performance, the consultant filters at the source, passing the account ID as a query parameter so the endpoint returns only that account's balance, and requests only the balance field, not the full account record. The IP makes one call, not several, and the payload is small.
 
-For error handling, the consultant adds an error path to the HTTP Action that captures HTTP error codes, timeouts, and malformed responses, and returns a structured error object to the client. The client displays a meaningful message when the billing system is down [^1].
+For error handling, the consultant adds an error path to the HTTP Action that captures HTTP error codes, timeouts, and malformed responses, and returns a structured error object to the client through a failure response [^6]. The failed call records its HTTP status code, so support can see what the billing system returned [^7]. The client displays a meaningful message when the billing system is down.
 
-For timeouts and retries, the consultant sets a timeout that matches the billing system's expected response time. Because this is a read, a retry is safe, so the consultant can allow a retry. If this were a POST that creates a record, the consultant would handle the retry carefully to avoid a duplicate [^1].
+For timeouts and retries, the consultant sets the Timeout property to match the billing system's expected response time [^1]. Because this is a read, a retry is safe, so the consultant can allow a retry. If this were a POST that creates a record, the consultant would handle the retry carefully to avoid a duplicate.
 
 The result is an IP that is secure, because the secret lives in the named credential, fast, because it filters at the source and requests only what it needs, and resilient, because the error path and the timeout are designed, not added later.
 
@@ -107,25 +107,25 @@ Try it yourself. In a sandbox, build an IP that calls an external system through
 
 <Steps>
 
-<Step title="Store all external endpoints and secrets in named credential">
+<Step title="Store endpoints and secrets in named credentials">
 
 Store all external endpoints and secrets in named credentials and reference them from the HTTP Actions, never hard-coding URLs or tokens in the IP.
 
 </Step>
 
-<Step title="Filter at the source and request only the fields the client ">
+<Step title="Filter at the source and request only needed fields">
 
 Filter at the source and request only the fields the client needs to minimize payload size and external call latency.
 
 </Step>
 
-<Step title="Add an error path to every HTTP Action that captures HTTP er">
+<Step title="Design an error path into every HTTP Action">
 
 Add an error path to every HTTP Action that captures HTTP error codes, timeouts, and malformed responses, and returns a structured error to the client.
 
 </Step>
 
-<Step title="Set timeouts that match the external system's expected respo">
+<Step title="Set timeouts and decide retries per operation">
 
 Set timeouts that match the external system's expected response time and decide per operation whether a retry is safe, avoiding retries on non-idempotent calls.
 
@@ -137,13 +137,13 @@ Set timeouts that match the external system's expected response time and decide 
 ## Config Walkthrough
 The best practices map onto four concrete steps.
 
-1. Store all external endpoints and secrets in named credentials and reference them from the HTTP Actions, never hard-coding URLs or tokens in the IP. Centralize the connection details so they can be rotated without touching the IP [^1].
+1. Store all external endpoints and secrets in named credentials and reference them from the HTTP Actions, never hard-coding URLs or tokens in the IP [^1]. Centralize the connection details so they can be rotated without touching the IP.
 
-2. Filter at the source and request only the fields the client needs to minimize payload size and external call latency. Avoid calling the same endpoint repeatedly in a single IP [^1].
+2. Filter at the source and request only the fields the client needs to minimize payload size and external call latency. Avoid calling the same endpoint repeatedly in a single IP.
 
-3. Add an error path to every HTTP Action that captures HTTP error codes, timeouts, and malformed responses, and returns a structured error to the client. Design the error path before you test the happy path [^1].
+3. Add an error path to every HTTP Action that captures HTTP error codes, timeouts, and malformed responses, and returns a structured error to the client. A Try-Catch Block with a failure response makes that path a configured part of the Integration Procedure, not an afterthought [^6].
 
-4. Set timeouts that match the external system's expected response time and decide per operation whether a retry is safe, avoiding retries on non-idempotent calls. A POST that succeeded but lost its response creates a duplicate when retried [^1].
+4. Set the Timeout property to match the external system's expected response time, and set the Retry Count deliberately [^1]. Requests that are not idempotent, such as a POST, need the retry decision made per operation: a POST that succeeded but lost its response creates a duplicate when retried.
 
 ## Exam Traps
 
@@ -151,11 +151,11 @@ The best practices map onto four concrete steps.
 
 Three traps dominate this requirement, and each is a specific, avoidable mistake.
 
-**Hard-coding the endpoint URL or token in the IP.** The connection detail then lives in the IP, must be changed in every IP when it moves, and can leak through exports and logs [^1]. Store endpoints and secrets in named credentials and reference them from the HTTP Actions.
+**Hard-coding the endpoint URL or token in the IP.** The connection detail then lives in the IP, must be changed in every IP when it moves, and can leak through exports and logs. Store endpoints and secrets in named credentials and reference them from the HTTP Actions [^1].
 
-**Retrying a POST automatically on timeout.** The first call may have succeeded, so the retry creates a duplicate record [^1]. A POST is non-idempotent, so retries must be considered per operation, not applied blindly.
+**Retrying a POST automatically on timeout.** The first call may have succeeded, so the retry creates a duplicate record. A POST is non-idempotent, so retries must be considered per operation, not applied blindly.
 
-**Skipping the error path and returning a generic failure.** The client cannot tell whether the endpoint was down, auth failed, or the payload was malformed, and support has no diagnostic signal [^1]. Design the error path to capture the specifics and return a structured error.
+**Skipping the error path and returning a generic failure.** The client cannot tell whether the endpoint was down, auth failed, or the payload was malformed, and support has no diagnostic signal. Design the error path to capture the specifics and return a structured error [^6].
 
 The exam tip that ties these together: centralize secrets in named credentials, filter at the source, and design the error path before you test the happy path. Security, performance, and error handling are design decisions, not afterthoughts.
 
@@ -181,3 +181,6 @@ This lesson covered the best practices for building secure, fast, and resilient 
 [^2]: Salesforce, "Named Credentials and External Credentials": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.nc_named_creds_and_ext_creds.htm&type=5
 [^3]: Salesforce, "Data Mapper and Integration Procedure Security Settings": https://help.salesforce.com/s/articleView?id=xcloud.os_dataraptor_and_integration_procedure_security_settings_56587.htm&language=en_US&type=5
 [^4]: Salesforce, "Salesforce Certified OmniStudio Consultant Exam Guide": https://help.salesforce.com/s/articleView?id=005298970&language=en_US&type=1
+[^5]: Salesforce, "Integration Procedure Best Practices": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_integration_procedure_best_practices_54721.htm&type=5
+[^6]: Salesforce, "Handle Errors by Using a Try-Catch Block": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_handle_errors_using_try_catch_blocks_49845.htm&type=5
+[^7]: Salesforce, "Error Handling in Integration Procedures (Managed Package)": https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_error_handling_in_integration_procedures.htm&type=5
