@@ -14,7 +14,19 @@ Lesson 37 gave you the machinery: Bulk API, serial and parallel modes, batch siz
 
 The exam frames it as a comparison task. Compare and contrast the techniques for improving performance when migrating large data volumes into Salesforce, applying incremental versus big-bang approaches, cutover planning, and continuous synchronization to real scenarios. [^2] Read that as: half of this objective is strategy, and the other half is a sequence of decisions that turns a strategy into a date on a calendar. You are not picking an API here. You are picking how the whole migration unfolds, and you are proving you can apply that choice to a stated scenario instead of just naming it.
 
-## Two families: big-bang and incremental
+<TLDR>
+
+- Reserve big-bang cutovers for small, simple datasets that tolerate a single freeze window and cannot justify parallel-run sync overhead.
+- Default to an initial full load in incremental waves plus continuous delta sync for large, business-critical migrations so the cutover freeze covers only the final delta.
+- Build a cutover plan around a timed, rehearsed final delta sync, explicit go/no-go checks, clear user communications, and a defined rollback window.
+- Keep the legacy system read-only during the post-cutover rollback window rather than decommissioning immediately on day one.
+
+</TLDR>
+
+
+## Deep Dive
+
+### Two families: big-bang and incremental
 
 Every data migration comes down to choosing between two ways of getting from the old system to the new one: move it all at once, or move it in pieces. [^3]
 
@@ -26,7 +38,7 @@ There is a natural instinct to read those as "big-bang is bad, incremental is go
 
 ![Comparison of the two migration families: big-bang moves all records in one cutover window with the highest risk and no sync burden, while incremental moves data in waves with a lower risk and an ongoing sync burden, each suited to a different scenario](</diagrams/day-38-mg-2b-ldv-migration-scenarios-incremental-vs-big-bang-cu/1-big-bang-vs-incremental.png>)
 
-## Big-bang: when one window is the right answer
+### Big-bang: when one window is the right answer
 
 Big-bang migrates every record in a single cutover event, and it is the right tool for a narrower set of situations than people admit. [^3]
 
@@ -36,7 +48,7 @@ The price of that simplicity is that everything stakes on the single window. [^3
 
 So the exam's rule of thumb is consistent. Big-bang suits small or simple datasets with low business criticality and low tolerance for parallel-run cost. [^3] The moment the volume is large or the data is business-critical, big-bang stops being the safe default.
 
-## Incremental migration: waves reduce risk
+### Incremental migration: waves reduce risk
 
 An incremental migration moves the data in waves, and each wave is a smaller, safer version of the same idea. [^3]
 
@@ -48,7 +60,7 @@ The cost is the parallel run itself. [^3] Because different waves live in differ
 
 Incremental is not a way to avoid delta sync; it is a way to make each delta smaller and each decision less catastrophic. [^3]
 
-## Delta and continuous sync: shrink the freeze to the final delta
+### Delta and continuous sync: shrink the freeze to the final delta
 
 This is the technique that makes a long migration and a short cutover coexist, and it is the modern default for large migrations. [^3]
 
@@ -60,7 +72,7 @@ The reason this matters is the freeze window. In a big-bang, the freeze covers t
 
 The quiz builds its hardest question directly on this. [^2] A business-critical migration cannot tolerate a long downtime but has 40 million records. A single big-bang load on a cutover weekend needs a long freeze, because all 40 million records move in that window. [^3] An initial full load plus continuous delta sync moves the 40 million records ahead of time, so the go-live freeze only has to cover the final delta, which is a fraction of the volume. [^3] Manual weekend re-entry and loading only current-year data do not meet the requirement at all, the first because it is not a real migration and the second because it abandons history. [^2] The continuous-delta answer wins because it is the only one that both moves the full volume and keeps the freeze short.
 
-### Capturing the delta
+#### Capturing the delta
 
 Continuous sync needs a way to know what changed, and there are two broad mechanisms.
 
@@ -70,7 +82,7 @@ The second is the delta extract, which polls for changes by timestamp. [^5] The 
 
 Which one you choose depends on whether you are syncing into Salesforce or out of it, and on latency. When a legacy system writes changes and you need them inside Salesforce, you capture deltas on the source, whether by CDC if the source is another Salesforce org or by timestamped extracts if it is a conventional database. [^4][^5] When you need to keep an external store current with Salesforce, CDC's event stream is the near-real-time option and the Replication API is the polling option. [^5]
 
-### Gaps, overflow, and reconciliation
+#### Gaps, overflow, and reconciliation
 
 Delta capture is not magic, and the exam wants you to know its failure modes. [^4]
 
@@ -78,7 +90,7 @@ Change Data Capture is not a transactional guarantee. Salesforce queues and buff
 
 The lesson is scaffolding. Delta capture does not absolve you of building reconciliation into the process. [^4] The three-stage model, initial copy, continuous sync, and reconciliation, names reconciliation as an explicit stage, not an afterthought. [^4]
 
-## Cutover planning: the event you rehearse
+### Cutover planning: the event you rehearse
 
 The cutover is the moment all this preparation serves, and it is an event, not an impulse. [^3]
 
@@ -94,13 +106,13 @@ The rollback plan is the answer to the question nobody wants to ask: what do we 
 
 The quiz checks this exact pair. A rehearsed final delta sync with measured timing, and go/no-go checks with a defined rollback window: those are the two essential elements. [^2] Immediate decommission of the legacy system at cutover is the trap, because it removes the rollback path. [^3] And no user communication until after cutover creates exactly the confusion the plan exists to prevent. [^3]
 
-### Rehearse, and time it
+#### Rehearse, and time it
 
 The single most important property of a cutover is that it has been practiced. [^3] Run through the whole sequence at least once, ideally in a full-copy sandbox at production volume, and measure the duration of each step. [^3] The dry run is where you discover that the final delta takes six hours when your freeze is four, or that a validation query that seemed instant on small data takes twenty minutes on a 40-million-record org. [^2][^3] A cutover that has never been rehearsed is a cutover whose freeze window is a guess, and a guess can sink the whole go-live.
 
 The rehearsal also produces the numbers the go/no-go checks rely on. [^3] If the dry run tells you the final delta takes ninety minutes for the change volume it carried that week, then on cutover weekend, when changes may have accumulated more, you know to expect longer and to have accounted for it. [^3] Timing measurement is what turns a runbook from a list of intentions into a schedule you can hold a freeze against.
 
-## Rollback: keep the door open, then close it deliberately
+### Rollback: keep the door open, then close it deliberately
 
 Rollback is designed before the go-live, not discovered after it. [^3]
 
@@ -110,7 +122,7 @@ The window is finite and deliberate. [^3] After the agreed number of days, the t
 
 ![Rollback window timeline: the legacy system stays read-only for a defined window after cutover, then is decommissioned on purpose, preserving a path back instead of decommissioning on day one](</diagrams/day-38-mg-2b-ldv-migration-scenarios-incremental-vs-big-bang-cu/5-rollback-window.png>)
 
-## Continuous sync technologies: matching the tool to the volume
+### Continuous sync technologies: matching the tool to the volume
 
 The delta you sync is only as good as the machinery that moves it, and the choice of machinery depends on volume, latency, and whether the source supports change capture. [^7]
 
@@ -126,7 +138,7 @@ The decision rule the exam rewards is scenario-based. [^2] Very high volume from
 
 ![Decision tree for continuous sync technology: ETL with CDC driving the Bulk API for very high volume from an external database into Salesforce, Change Data Capture for near-real-time Salesforce to warehouse, and Data Pipelines for consolidation inside the Salesforce trust boundary](</diagrams/day-38-mg-2b-ldv-migration-scenarios-incremental-vs-big-bang-cu/4-sync-technology-decision.png>)
 
-## Performance during migration waves
+### Performance during migration waves
 
 Continuous sync reduces the freeze, but it does not change the fact that each load still has to be fast and safe, and that is where the lesson 37 levers come back. [^3]
 
@@ -136,7 +148,7 @@ Monitoring is continuous. Bulk and API limits are shared across the whole migrat
 
 The scenario guidance ties all of this together. [^3] A big, business-critical migration gets incremental waves plus continuous delta sync, because the freeze must be short and no single load should be able to take the whole migration down. [^3] A small, simple migration gets a big-bang, because the freeze is short anyway and there is no benefit to paying the parallel-run sync cost. [^3]
 
-## Worked example: the 40-million-record go-live
+### Worked example: the 40-million-record go-live
 
 Put the pieces together on the case the quiz uses. [^2] A business-critical migration holds 40 million records, and management has said the org cannot be down for a long weekend. That constraint rules out a big-bang immediately, because a big-bang freeze has to cover loading all 40 million records, which is days, not a weekend. [^3]
 
@@ -145,6 +157,52 @@ Design it as an initial full load plus continuous delta sync. [^3] Months before
 At the go-live, you begin the cutover plan. [^3] You communicate the freeze window to every user. You stop writes to the legacy system. You run the final delta sync, the changes that accumulated since the last extract, and you do it against a delta volume you have rehearsed and timed, so you know how long it will take relative to the four-hour freeze. [^3] The full 40 million records never move during the freeze; only the final delta does, which is why the freeze fits. [^3]
 
 You run the go/no-go checks: record counts reconcile, field samples match, relationships resolved, key reports return expected totals. [^3] You keep the legacy system read-only for a defined rollback window, watching the first days closely. [^3] When the window closes and the migration has held, you decommission the legacy system, on purpose, as a single deliberate step. [^3] That is the full mg-2b scenario in one run: incremental waves, continuous delta, a rehearsed and timed cutover, and a rollback window that you close on schedule rather than throwing away on day one.
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Choose big-bang versus incremental waves">
+
+Select big-bang for small, simple datasets with low parallel-run tolerance, or incremental waves with continuous delta sync for large, business-critical programs.
+
+</Step>
+
+<Step title="Load the bulk ahead of time and run continuous delta sync">
+
+Perform the initial full load in advance, then stream or extract deltas via CDC, Replication API, or ETL pipelines and reconcile gap or overflow events.
+
+</Step>
+
+<Step title="Rehearse and measure the cutover plan">
+
+Practice the full freeze window, final delta sync, go/no-go checks, and user communications in a production-sized sandbox so the final delta fits the window.
+
+</Step>
+
+<Step title="Preserve a read-only legacy rollback window">
+
+Keep the legacy system read-only for an agreed post-cutover period so critical go-live failures remain reversible before deliberate decommissioning.
+
+</Step>
+
+<Step title="Apply LDV performance levers and limit budgets per wave">
+
+Run Bulk API, parent-first ordering, batch grouping, deferred sharing, and off-peak scheduling per wave while budgeting the 15,000-batch daily limit across waves.
+
+</Step>
+
+</Steps>
+
+
+**Migration approach comparison**
+
+| Approach | Freeze window | Sync overhead | Primary fit |
+| --- | --- | --- | --- |
+| Big-bang cutover | Covers entire load and validation | None | Small, simple datasets with low parallel-run tolerance |
+| Incremental waves | Per region, division, or domain wave | Required between active waves | Multi-unit rollouts learning between waves |
+| Full load plus continuous delta sync | Covers only the final delta | Continuous CDC, ETL, or Replication API | Large, business-critical orgs needing short downtime |
+
 
 ## Configuration walkthrough: sequence a migration scenario
 
@@ -156,7 +214,9 @@ Work these steps in order. [^2] This is the recommendation you give when a clien
 4. Keep the legacy system read-only post-cutover for a defined rollback window, then decommission. [^3] Preserve the rollback path for the agreed period, and close it deliberately when the window ends. [^3]
 5. Apply the LDV performance levers per wave and monitor Bulk and API limits throughout. [^3][^10] Bulk API, the right mode, tuned batches, parent-first, deferred sharing, off-peak scheduling, and a running watch on remaining allocation across all waves. [^10][^11]
 
-## Exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Three traps cover this objective, and each one is a real go-live mistake. [^2]
 
@@ -166,13 +226,27 @@ The second is running incremental waves without a sync between the legacy system
 
 The third is decommissioning the legacy system immediately at cutover, eliminating the rollback path. [^3] The preserved rollback window is exactly what makes a bad go-live recoverable. [^3] Decommission on a schedule, after the window closes, never on day one. [^3]
 
+</Callout>
+
 ## The migration strategy, in one line
 
 For large, business-critical data, the shape is fixed: full load, delta sync, rehearsed cutover, and a rollback window, with big-bang reserved for small, simple datasets. [^3]
 
-## Try it for yourself
+## Try It
 
 Take the 40-million-record business-critical case and write the plan in five bullets: the migration family you choose and why the other family fails the downtime constraint; the technique that keeps the freeze short; the four elements of a cutover plan in the order you would sequence them; how you determine the freeze window in hours; and what you do with the legacy system at cutover and after the rollback window. Then reverse the exercise: state the scenario where a big-bang is the better choice, and name the two costs you avoid by not running an incremental migration in that scenario. Finally, write the two-line answer to the trap: why does a rehearsed, timed final delta sync matter, and why does immediate decommission of the legacy system remove a safety you are not done with? [^3][^2]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Match the migration strategy to dataset scale and downtime tolerance: big-bang for small simple datasets, incremental waves with continuous delta sync for large business-critical systems.
+- Shrink the go-live freeze window by loading full volumes ahead of time, syncing deltas continuously via ETL CDC, Change Data Capture, or Replication API, and reconciling gap events.
+- Rehearse and time the cutover runbook at production volume so the final delta fits the freeze alongside explicit go/no-go checks and user communications.
+- Keep the legacy system read-only for a defined rollback window after cutover instead of decommissioning immediately on day one.
+
+</KeyTakeaways>
+
 
 ## What's next
 
