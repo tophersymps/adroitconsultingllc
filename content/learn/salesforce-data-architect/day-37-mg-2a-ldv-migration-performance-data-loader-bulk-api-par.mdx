@@ -14,7 +14,19 @@ Lesson 36 closed the quality half of migration: keep the data right at load time
 
 The exam frames the objective as a comparison: compare and contrast the techniques for improving performance when migrating large data volumes into Salesforce, including Data Loader, Bulk API in serial and parallel modes, batch sizing, ETL tools, and API limits. [^3] Read that list carefully. It is not asking you to name an API. It is asking you to choose the right API for the volume, the right mode, the right batch size, the right load client, and the right way to stay inside the limits that are watching you. The whole lesson is one decision ladder: volume up, then API, then mode, then batch, then client, then limits.
 
-## Choose the right API for the volume
+<TLDR>
+
+- Switch from synchronous SOAP or REST APIs to asynchronous Bulk API once volumes pass roughly 2,000 records, and enable Bulk mode in Data Loader for large loads.
+- Default to parallel mode for speed, but prevent `unable to obtain row lock` by loading parents before children, sorting children by parent ID, and using serial mode only when grouping cannot stop contention.
+- Tune batches from the 10,000-record maximum downward if timeouts occur while respecting the 15,000 daily batch cap and 2,000-request async queue threshold.
+- Defer sharing calculations during off-peak loads (and always run a full recalculation afterward) while keying every upsert on an External ID for safe retries.
+
+</TLDR>
+
+
+## Deep Dive
+
+### Choose the right API for the volume
 
 Salesforce gives you two families of load APIs, and they exist for different jobs. [^4]
 
@@ -28,7 +40,7 @@ Data Loader, the native client, sits on top of this choice. [^7] It reads CSV fi
 
 ![The load-API decision ladder: route volumes above about 2,000 records to the asynchronous Bulk API and smaller jobs to bulkified synchronous SOAP or REST calls, then use Data Loader's Use Bulk API option once records reach the hundreds of thousands.](</diagrams/day-37-mg-2a-ldv-migration-performance-data-loader-bulk-api-par/1-choose-load-api.png>)
 
-## Parallel versus serial mode
+### Parallel versus serial mode
 
 The Bulk API's concurrency modes decide how many batches run at once, and that decision sits inside the job definition, not the client. [^2]
 
@@ -42,7 +54,7 @@ There is a class of operations that force the serial question, because they are 
 
 ![Parallel versus serial mode: parallel batches run concurrently for a faster load but risk record-lock contention on shared parents, while serial batches run one at a time to avoid contention at the cost of speed, with user-role, territory, and sharing operations forcing the serial question.](</diagrams/day-37-mg-2a-ldv-migration-performance-data-loader-bulk-api-par/2-parallel-vs-serial.png>)
 
-## Tune the batch size
+### Tune the batch size
 
 Batch size is where the abstract API decision becomes a concrete number, and the number moves two ways at once. [^2]
 
@@ -54,7 +66,7 @@ There is a second limit inside the job, the one that bites when you misjudge con
 
 ![Tune the batch size between two risks: larger batches near the 10,000-record maximum cut per-batch overhead but widen the blast radius of a 200-record-chunk failure, while smaller batches isolate failures but spend the daily batch allocation faster.](</diagrams/day-37-mg-2a-ldv-migration-performance-data-loader-bulk-api-par/4-batch-size-tuning.png>)
 
-## Why parent lock contention breaks parallel loads, and how to fix it
+### Why parent lock contention breaks parallel loads, and how to fix it
 
 Here is the failure that the first quiz question is built around, so follow it closely. [^3]
 
@@ -74,7 +86,7 @@ Third, when grouping is not enough, fall back to serial mode for the child load.
 
 This is what the exam means when the trap asks which change most directly fixes the failed load. [^3] Ordering and grouping attack the root cause, the collision itself. Switch to serial mode attacks the collision when you cannot organize your way out of it. Bigger batches amplify the collision, and synchronous APIs make everything worse from the first step. [^9]
 
-## Defer sharing and rollup cost, and schedule off-peak
+### Defer sharing and rollup cost, and schedule off-peak
 
 The load does not compete only with itself. It competes with the org, and two background costs dominate. [^2]
 
@@ -86,7 +98,7 @@ Rollup summary recalculation is the quieter cousin. A child insert can trigger a
 
 The scheduling decision follows from both. A load running at full throughput during business hours consumes CPU, locks records, and triggers recalculations that live users depend on. [^2] The standard pattern is to run migrations off-peak, when the only people waiting on locks and recalculation are the migration itself. [^2][^12] If a big load must touch records during the day, defer the sharing and schedule the heavy recalculation for the weekend, as the deferral feature is designed around. [^12]
 
-## Watch the limits, and make every run re-runnable
+### Watch the limits, and make every run re-runnable
 
 Bulk API is fast, and fast is not free. The limits are there whether you watch them or not. [^6]
 
@@ -98,6 +110,53 @@ There is also a queue fairness limit that most people miss. Salesforce routes as
 
 Retries bring the whole performance story back to data design. Because any batch can fail, and because failures are not retried automatically, every job should be re-runnable without loading duplicates. [^2] The mechanism is the external ID keyed upsert: you match records on a source key stored in an external ID field, so re-running a failed batch updates the records that already loaded instead of inserting them again. [^1] This is the same external ID discipline from lesson 36, and it is what makes retry safe. A migration that cannot be re-run is a migration that turns one late-night failure into a full reconciliation. [^1][^2]
 
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Choose the Bulk API for large volumes">
+
+Use Bulk API (or Data Loader with Use Bulk API enabled, or an ETL Bulk connector) once records exceed a few thousand instead of synchronous REST or SOAP calls.
+
+</Step>
+
+<Step title="Pick concurrency mode per object">
+
+Run parallel mode by default for independent objects and reserve serial mode for lock-prone operations such as users, roles, territories, or ownership updates.
+
+</Step>
+
+<Step title="Order parents first, group children, and tune batch size">
+
+Start at 10,000 records per batch, measure processing time, load parents before children, sort child files by parent ID, and fall back to serial only if locks persist.
+
+</Step>
+
+<Step title="Defer sharing calculations and schedule off-peak">
+
+Suspend sharing and group membership recalculation before high-volume loads, run during low-activity windows, then resume and execute a full recalculation.
+
+</Step>
+
+<Step title="Monitor limits and make every job idempotent">
+
+Check the `/limits` endpoint for daily batch (15,000) and record (150 million) headroom, avoid flooding the 2,000-request async queue, and upsert by External ID for safe retries.
+
+</Step>
+
+</Steps>
+
+
+**Load API and concurrency trade-offs**
+
+| Option | Processing model | Best fit | Primary risk |
+| --- | --- | --- | --- |
+| Synchronous REST or SOAP | Real-time per request | Interactive saves and small jobs under 2,000 records | High API call burn and slow single-transaction throughput at LDV |
+| Bulk API (Parallel mode) | Asynchronous concurrent batches up to 10,000 rows | Multi-million-row loads with parents pre-loaded and children grouped | Row lock contention (`unable to obtain row lock`) on shared parents |
+| Bulk API (Serial mode) | Asynchronous single batch at a time | Lock-prone objects, users, roles, territories, or unavoidable contention | Significantly slower elapsed load duration |
+| Data Loader (Bulk enabled) | Desktop or CLI CSV client driving Bulk API | Scripted overnight loads and tactical pulls of hundreds of thousands of rows | Exhausting daily batches if sized too small without monitoring |
+
+
 ## Configuration walkthrough: tune a large-volume load
 
 Work these steps in order. This is the recommendation you give when a client asks how to make a multi-million-row migration fast and safe. [^3]
@@ -108,7 +167,9 @@ Work these steps in order. This is the recommendation you give when a client ask
 4. Defer sharing calculation for the load window and schedule the job off-peak. Suspend sharing and group membership calculations, run the load when the org is quiet, then resume and complete a full sharing recalculation. [^12]
 5. Monitor the bulk and API limits, and make the job re-runnable. Check remaining allocation before submitting. Key every operation on an external ID so a failed batch can be resubmitted without duplicating records. [^6][^13][^1]
 
-## Exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Three traps cover this objective, and the exam leans on them hard. [^3]
 
@@ -118,13 +179,27 @@ The second is loading children in parallel with their parents. Concurrent loads 
 
 The third is maximizing concurrency without watching the limits. Uncontrolled parallelism exhausts the bulk batch allocation, spikes API usage, and saturates the asynchronous queue, degrading the org for live users. Monitor the limits, minimize batches in the queue, and schedule the heaviest work off-peak. [^2][^6][^12]
 
+</Callout>
+
 ## The performance levers, in one line
 
 Bulk API for the volume, the right mode for the object, tuned batch sizes, parent-before-child ordering, deferred sharing, off-peak scheduling, and ETL or custom orchestration for retries: that is the full mg-2a performance recipe. [^2][^6][^12]
 
-## Try it for yourself
+## Try It
 
 Take a flat CSV of a thousand child records that all point at one of ten parent records. Simulate the lock decision by hand: split the children into batches of 200 and count how many batches would touch the same parent twice if the parents and children loaded concurrently. Then group the CSV by parent so each parent's children stay in one batch, and state how many batches would still collide. Now write the two-line answer to the trap: if a twelve-million-row Contacts-and-Accounts load fails on `unable to obtain row lock`, what do you change, and why does increasing the batch size make it worse? Finish by laying out, in order, the parallel-versus-serial decision and the batch-size tuning rule you would apply to a job schema. [^2][^9]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Route large data volumes to the asynchronous Bulk API (or Bulk-enabled Data Loader and ETL connectors) instead of synchronous SOAP or REST calls.
+- Resolve `unable to obtain row lock` by loading parents before children and sorting children by parent ID, falling back to serial mode only when reorganization cannot stop lock timeouts.
+- Start batches at 10,000 records and tune based on execution time while tracking the 15,000 daily batch limit, 150M record cap, and 2,000-request async queue threshold.
+- Run heavy loads off-peak, defer sharing calculations with a mandatory full recalculation afterward, and upsert by External ID so every failed batch is safely re-runnable.
+
+</KeyTakeaways>
+
 
 ## What's next
 

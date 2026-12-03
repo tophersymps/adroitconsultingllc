@@ -16,6 +16,7 @@ import {
   markLessonSources,
   renameFootnoteHeading,
 } from "@/components/MDX/footnote-plugins";
+import { unwrapImageParagraphs } from "@/components/MDX/image-paragraph-plugins";
 
 /** Two references, two definitions — the shape every Learn lesson has. */
 export const DOC_WITH_SOURCES = [
@@ -72,8 +73,14 @@ function legacyRenameFootnoteHeading() {
 }
 
 /** Plugin lists matching each render the production components perform. */
-export const INLINE_PLUGINS = [renameFootnoteHeading];
-export const SPLIT_BODY_PLUGINS = [renameFootnoteHeading, dropFootnoteSection];
+export const INLINE_PLUGINS = [renameFootnoteHeading, unwrapImageParagraphs];
+/** The inline pipeline as it was before `unwrapImageParagraphs` (the control). */
+export const PRE_UNWRAP_PLUGINS = [renameFootnoteHeading];
+export const SPLIT_BODY_PLUGINS = [
+  renameFootnoteHeading,
+  unwrapImageParagraphs,
+  dropFootnoteSection,
+];
 export const SOURCES_PLUGINS = [
   renameFootnoteHeading,
   markLessonSources,
