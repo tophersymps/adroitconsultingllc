@@ -21,8 +21,10 @@ import {
   INLINE_PLUGINS,
   LEGACY_PLUGINS,
   parseHtml,
+  PRE_UNWRAP_PLUGINS,
   renderMdx,
 } from "@/test-utils/mdx";
+import { stripImageParagraphWrappers } from "@/test-utils/mdx-html";
 
 type RemoteElementProps = {
   source: string;
@@ -50,9 +52,12 @@ function pluginNames(options: RemoteElementProps["options"]): string[] {
 }
 
 describe("MDXArticle", () => {
-  it("defaults to the inline pipeline (rename only) — no caller change", async () => {
+  it("defaults to the inline pipeline (rename + image unwrap) — no caller change", async () => {
     const element = await articleOptions({ mdx: "Body[^1]\n\n[^1]: Source\n" });
-    expect(pluginNames(element.options)).toEqual(["renameFootnoteHeading"]);
+    expect(pluginNames(element.options)).toEqual([
+      "renameFootnoteHeading",
+      "unwrapImageParagraphs",
+    ]);
     expect(element.components).toHaveProperty("img");
   });
 
@@ -61,21 +66,25 @@ describe("MDXArticle", () => {
       mdx: "Body[^1]\n\n[^1]: Source\n",
       sources: "inline",
     });
-    expect(pluginNames(element.options)).toEqual(["renameFootnoteHeading"]);
+    expect(pluginNames(element.options)).toEqual([
+      "renameFootnoteHeading",
+      "unwrapImageParagraphs",
+    ]);
   });
 
-  it("adds the drop filter after the rename when sources='split'", async () => {
+  it("adds the drop filter after the rename and unwrap when sources='split'", async () => {
     const element = await articleOptions({
       mdx: "Body[^1]\n\n[^1]: Source\n",
       sources: "split",
     });
     expect(pluginNames(element.options)).toEqual([
       "renameFootnoteHeading",
+      "unwrapImageParagraphs",
       "dropFootnoteSection",
     ]);
   });
 
-  it("renders a real blog post byte-identically to the pre-split pipeline", async () => {
+  it("renders a real blog post identically to the pre-split pipeline, modulo image paragraphs", async () => {
     const raw = readFileSync(
       path.join(
         process.cwd(),
@@ -87,14 +96,20 @@ describe("MDXArticle", () => {
 
     const legacy = await renderMdx(body, LEGACY_PLUGINS);
     const now = await renderMdx(body, INLINE_PLUGINS);
-    expect(now).toBe(legacy);
+
+    // The ONE intended difference: an image that used to be wrapped in a
+    // paragraph is now a sibling block (the fix for the figure-in-<p>
+    // hydration error). Everything else must be byte-identical.
+    expect(legacy).toContain("<p><img");
+    expect(now).not.toContain("<p><img");
+    expect(stripImageParagraphWrappers(now)).toBe(stripImageParagraphWrappers(legacy));
 
     // Sanity: the fixture really does exercise the footnotes section.
     expect(now).toContain('data-footnotes="true"');
     expect(now).toContain(">Sources</h2>");
   });
 
-  it("renders a real lesson byte-identically to the pre-split pipeline", async () => {
+  it("renders a real lesson identically to the pre-split pipeline, modulo image paragraphs", async () => {
     const raw = readFileSync(
       path.join(
         process.cwd(),
@@ -106,8 +121,59 @@ describe("MDXArticle", () => {
 
     const legacy = await renderMdx(body, LEGACY_PLUGINS);
     const now = await renderMdx(body, INLINE_PLUGINS);
-    expect(now).toBe(legacy);
+    expect(legacy).toContain("<p><img");
+    expect(now).not.toContain("<p><img");
+    expect(stripImageParagraphWrappers(now)).toBe(stripImageParagraphWrappers(legacy));
     expect(now).toContain('data-footnotes="true"');
+  });
+
+  /**
+   * The regression this change exists for: `img` is mapped to the `Figure`
+   * component, which renders a `<figure>`. With the image left inside its
+   * Markdown paragraph that produced `<p><figure>…</figure></p>`, which the
+   * browser cannot represent (a `<p>` is closed before the block element), so
+   * React threw the server HTML away and re-rendered on hydration.
+   */
+  it("renders a markdown image as a <figure> that is not inside a <p>", async () => {
+    const source = [
+      "Intro paragraph.",
+      "",
+      "![Diagram](/diagrams/demo/a.png)",
+      "",
+      "![Diagram with a source](/diagrams/demo/b.png)[^1]",
+      "",
+      "[^1]: A source — https://example.com/source",
+    ].join("\n");
+
+    const element = await articleOptions({ mdx: source });
+    const { content } = await compileMDX({
+      source,
+      components: element.components as never,
+      options: {
+        mdxOptions: {
+          remarkPlugins: [remarkGfm],
+          rehypePlugins: INLINE_PLUGINS as never,
+        },
+      },
+    });
+
+    // Control: without the rehype plugin the invalid nesting is what renders.
+    const before = await compileMDX({
+      source,
+      components: element.components as never,
+      options: {
+        mdxOptions: {
+          remarkPlugins: [remarkGfm],
+          rehypePlugins: PRE_UNWRAP_PLUGINS as never,
+        },
+      },
+    });
+    expect(renderToStaticMarkup(before.content)).toContain("<p><figure");
+
+    const dom = parseHtml(renderToStaticMarkup(content));
+    expect(dom.querySelectorAll("figure")).toHaveLength(2);
+    expect(dom.querySelectorAll("p figure")).toHaveLength(0);
+    expect(dom.querySelectorAll("figure figcaption")).toHaveLength(2);
   });
 
   it("registers exactly the six component names in the MDX components map", async () => {
