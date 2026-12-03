@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { learnSeries } from "@/data/learn";
 import { cramSheetSeries, getCramSheet, type CramSheet } from "./cram-sheets";
 
 /**
@@ -10,8 +11,15 @@ import { cramSheetSeries, getCramSheet, type CramSheet } from "./cram-sheets";
 const SHEETS = cramSheetSeries().map((s) => [s, getCramSheet(s)!] as [string, CramSheet]);
 
 describe("cram sheet registry", () => {
-  it("registers at least one sheet and resolves by series slug", () => {
-    expect(cramSheetSeries().length).toBeGreaterThan(0);
+  it("registers all seven certification-prep sheets and resolves by series slug", () => {
+    const slugs = cramSheetSeries();
+    expect(slugs).toHaveLength(7);
+    const certSlugs = learnSeries
+      .filter((s) => s.examKind === "certification-prep")
+      .map((s) => s.slug);
+    for (const certSlug of certSlugs) {
+      expect(getCramSheet(certSlug), `missing cram sheet for ${certSlug}`).not.toBeNull();
+    }
     for (const [slug, sheet] of SHEETS) {
       expect(sheet.series).toBe(slug);
       expect(getCramSheet(slug)).toBe(sheet);
@@ -51,9 +59,17 @@ describe("cram sheet registry", () => {
     }
   });
 
+  it.each(SHEETS)("%s: examFacts carries valid duration, pass mark, and release label", (_slug, sheet) => {
+    expect(sheet.examFacts.minutes).toBeGreaterThan(0);
+    expect(sheet.examFacts.passPct).toBeGreaterThan(0);
+    expect(sheet.examFacts.passPct).toBeLessThanOrEqual(100);
+    expect(sheet.examFacts.versionLabel.trim().length).toBeGreaterThan(0);
+  });
+
   it.each(SHEETS)("%s: copy is ASCII with no banned punctuation", (_slug, sheet) => {
     const strings = [
       sheet.title,
+      sheet.examFacts.versionLabel,
       ...sheet.domains.map((d) => d.domain),
       ...sheet.objectives.flatMap((o) => [o.id, o.domain, o.objective, o.trap, ...o.rules]),
     ];

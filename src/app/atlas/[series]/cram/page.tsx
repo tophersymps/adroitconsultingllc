@@ -27,10 +27,6 @@ import { isDbTokenUnavailable } from "@/lib/db/degraded-client";
 import { isPubliclyLaunchedSeries } from "@/lib/atlas-launch";
 import { mayDiscloseSeriesLive } from "@/lib/atlas-disclosure";
 import { accessSeam, getAccessUserId } from "@/lib/access";
-import {
-  CERT_EXAM_MINUTES,
-  CERT_EXAM_PASS_PCT,
-} from "@/lib/exam-config";
 
 interface Props {
   params: Promise<{ series: string }>;
@@ -127,8 +123,8 @@ export default async function CramPage({ params }: Props) {
 
         <div className="cram-stats mt-7 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Questions" value={String(sheet.examFacts.scoredQuestions)} />
-          <Stat label="Minutes" value={String(CERT_EXAM_MINUTES)} />
-          <Stat label="Pass mark" value={`${CERT_EXAM_PASS_PCT}%`} />
+          <Stat label="Minutes" value={String(sheet.examFacts.minutes)} />
+          <Stat label="Pass mark" value={`${sheet.examFacts.passPct}%`} />
           <Stat label="Release" value={sheet.examFacts.versionLabel} />
         </div>
         <p className="mt-3 text-sm text-[var(--ink-muted)]">

@@ -2,6 +2,7 @@ import { type MetadataRoute } from "next";
 import { posts } from "@/data/posts";
 import { learnLessons } from "@/data/learn";
 import { getCertExam, getKnowledgeChecks } from "@/lib/quiz";
+import { getCramSheet } from "@/lib/cram-sheets";
 import { getAllTags } from "@/lib/tags";
 import { siteConfig } from "@/lib/seo";
 import {
@@ -145,6 +146,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly" as const,
       priority: 0.6,
     }));
+  const cramPages: MetadataRoute.Sitemap = visibleSeries
+    .filter((s) => getCramSheet(s.slug) !== null)
+    .map((s) => ({
+      url: `${learnUrl}/${s.slug}/cram`,
+      changeFrequency: "weekly" as const,
+      priority: 0.7,
+    }));
 
   return [
     ...staticPages,
@@ -154,5 +162,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...learnLessonPages,
     ...checkPages,
     ...examPages,
+    ...cramPages,
   ];
 }

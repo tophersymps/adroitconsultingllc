@@ -1,0 +1,9 @@
+### Exam cram sheets for all six remaining certification courses (atlas-cram-sheets-all-certs)
+
+**What** - authored and registered `/atlas/[series]/cram` cram sheets for all six remaining `certification-prep` courses (`sf-data360-consultant`, `sf-agentforce-sales-consultant`, `sf-omni-consultant`, `omni-studio-cert`, `salesforce-data-architect`, and `salesforce-sharing-visibility-architect`) in `src/data/cram/`, registered all seven sheets in `src/lib/cram-sheets.ts`, added `minutes` and `passPct` to `CramSheet["examFacts"]` (updating `src/data/cram/sf-agentforce-specialist.ts` and `src/app/atlas/[series]/cram/page.tsx` so per-exam timing and pass marks render accurately), emitted guest-visible `/atlas/[series]/cram` routes in `src/app/sitemap.ts`, and expanded unit tests in `src/lib/cram-sheets.test.ts` and `src/app/sitemap.test.ts`.
+
+**Why** - extend the public night-before revision sheet surface from Agentforce Specialist to all seven live Salesforce certification courses with accurate per-exam durations and pass thresholds (such as 120 minutes and 58% for Platform Sharing and Visibility Architect) and search-engine discoverability via `/sitemap.xml`.
+
+**Verified** - `npx vitest run src/lib/cram-sheets.test.ts src/app/sitemap.test.ts src/app/sitemap.degraded.test.ts` (3 files, 53 tests passing); full `npx vitest run` (207/208 files, 2078/2079 tests passing, with the sole failure being the pre-existing Windows backslash separator issue in `src/proxy.matcher.test.ts` on `origin/main`); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - None for this change (`src/proxy.matcher.test.ts` fails only on Windows due to pre-existing `readdirSync` path separators on `origin/main`; Linux CI covers it).
