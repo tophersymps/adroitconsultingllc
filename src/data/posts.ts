@@ -2,6 +2,31 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "salesforce-write-api-failure-modes-2026",
+    "title": "Bulk, Composite, or REST: Choose by Failure Mode",
+    "excerpt": "Every Salesforce write API fails at a different granularity. Pick the one whose failure you can reconcile, then build the recovery before the load runs.",
+    "category": "Salesforce",
+    "categoryColor": "sf",
+    "categoryGradient": "from-sky to-sky-dark",
+    "date": "December 3, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "8 min read",
+    "featured": false,
+    "tags": [
+      "Salesforce",
+      "API",
+      "Bulk API",
+      "Composite API",
+      "Integration",
+      "Data Migration",
+      "Recovery"
+    ],
+    "bannerImage": "/banners/salesforce-write-api-failure-modes-2026.webp",
+    "ogImage": "/banners/salesforce-write-api-failure-modes-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "non-functional-requirements-2026",
     "title": "Non-Functional Requirements: The Half Your Spec Forgot",
     "excerpt": "A functional requirement says what the system does. The one that says how well it must work decides the architecture, the estimate and the acceptance test.",

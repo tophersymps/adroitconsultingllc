@@ -1,0 +1,124 @@
+---
+title: "Bulk, Composite, or REST: Choose by Failure Mode"
+slug: salesforce-write-api-failure-modes-2026
+excerpt: "Every Salesforce write API fails at a different granularity. Pick the one whose failure you can reconcile, then build the recovery before the load runs."
+category: "Salesforce"
+categoryColor: sf
+categoryGradient: "from-sky to-sky-dark"
+date: "December 3, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "8 min read"
+tags: [Salesforce, API, Bulk API, Composite API, Integration, Data Migration, Recovery]
+bannerImage: "/banners/salesforce-write-api-failure-modes-2026.webp"
+ogImage: "/banners/salesforce-write-api-failure-modes-2026-og.jpg"
+---
+
+The nightly load finishes green. The job state reads `JobComplete`, the dashboard turns the tile blue, and nobody looks again until support asks why the parent records exist and their child records do not.
+
+Nothing failed loudly. Bulk API 2.0 did what it promises. It processed the job, marked a set of rows as failed, and parked another set as unprocessed in a file nobody opened.
+
+<TLDR>
+
+- A Salesforce write API does not fail as a unit. Each commits, retries and reports at a different granularity, and that granularity is the design decision.
+- Bulk API 2.0 can report `JobComplete` while rows sit in a failed set, and unprocessed records are a third file entirely.
+- Choose the API by the size of the thing that must succeed together, then build reconciliation first.
+
+</TLDR>
+
+## A job state describes processing, not success
+
+Bulk API 2.0 tracks six states: `Open`, `UploadComplete`, `InProgress`, `JobComplete`, `Failed` and `Aborted`.[^1] Five of them are self-explanatory. `JobComplete` is the one that gets misread, because the vendor definition is "the job was processed", not "the records were saved".
+
+Success lives in three separate result sets. Successful records come from one endpoint, failed records from another, and unprocessed records from a third that exists only for jobs that failed or were aborted.[^11] A load is reconciled when all three have been read, and almost nobody reads all three.
+
+The reason unprocessed records exist is lock handling. When Bulk API hits a record lock it does not fail immediately. It waits a few seconds for the lock to clear, then marks that record failed and moves on. If more than 100 records in a batch hit lock problems, the rest of that batch goes back in the queue for a later pass. When the batch is reprocessed, records already marked failed are skipped. A batch gets reprocessed up to 10 times before it is permanently failed.[^3]
+
+That sequence defines the recovery job you have to write. The API is forgiving about timing and unforgiving about outcomes: it will keep retrying a batch at no cost, and never come back for a row it already wrote off.
+
+So the status endpoint is not the control. The control is a reconciliation step that reads all three result sets, compares them to the source, fixes the cause, and resubmits the missing rows as their own job. Without it, a green dashboard reports only on the half of the problem the API handled by itself. Store the failed set with the source key on it, not just the error text, or the resubmission job cannot map a row back to the record it was supposed to create.
+
+![Bulk API 2.0 job states, then the three result files a finished job leaves behind and which two the reconciliation must read](</diagrams/salesforce-write-api-failure-modes-2026/1-job-states-and-results.png>)
+
+## Budget the allowance in batches, not rows
+
+Bulk API 2.0 accepts 150,000,000 records in a rolling 24-hour window, and a job payload of up to 150 MB after base64 encoding. Encoding inflates a file by roughly a third to a half, so a practical raw CSV stays near 100 MB.[^3]
+
+The second limit is the one that catches teams. Batches, not records, are the scarce unit: 15,000 per day, shared between Bulk API and Bulk API 2.0, and only ingest jobs consume them.[^4] One job of 900,000 rows at the automatic 10,000-record chunk is 90 batches. Two hundred jobs of 4,500 rows each is 200 batches for the same 900,000 rows.
+
+Queries carry a separate budget of 10,000 query jobs and 1 TB of results per 24 hours, with result files deleted after 7 days.[^3]
+
+The structural consequence matters more than the arithmetic. A Bulk API 2.0 job handles exactly one object, so a five-object migration is five jobs in sequence, and every job boundary is a commit you cannot roll back.[^5] Load parents before children, and accept that a failure on object three leaves objects one and two committed. We covered the ordering problem in more depth in a [field note on Salesforce integration seams](/field-notes/salesforce-integration-seams-2026).
+
+That is why migrations are planned around the object graph rather than row counts. The largest object is rarely the risky one. The risky one is the child whose rows depend on what an earlier job wrote, because rerunning that job alone will never repair the gap.
+
+![Four allowances on one board: ingest records per window, job payload size after encoding, daily batch allocations, and the separate query allocation](</diagrams/salesforce-write-api-failure-modes-2026/2-allowance-board.png>)
+
+## Atomicity has four sizes, and the largest is 500
+
+REST offers several ways to write more than one record per call, and they disagree about what commits or rolls back together.
+
+**sObject Collections** takes up to 200 records per request and accepts objects of different types. Mixed types are processed as chunks, with a cap of 10 chunks per request, and `allOrNone` defaults to false, so each row succeeds or fails on its own.[^6] A payload that alternates Account and Contact can hit the chunk cap long before the record cap. Set `allOrNone` to true and one bad row rolls back all 200, which is the right trade when the rows only make sense together.
+
+**Composite** takes up to 25 subrequests, and only 5 of them may be collection or query operations. It adds `referenceId` chaining, so a later subrequest can pull a value out of an earlier response with the `@{referenceId.Field}` syntax. With `allOrNone` false, subrequests that depend on a failed one are skipped while independent ones still run.[^7]
+
+Here is the detail that catches teams. `collateSubrequests` defaults to true from API version 49.0, and collation reorders independent subrequests so the server can bulkify them. Order survives only where an explicit reference creates a dependency. If a trigger on one subrequest reads a record that another subrequest creates, collation can run them in the wrong order and the failure looks intermittent.[^7]
+
+**Composite Graph** is the atomicity ceiling: 500 nodes per graph, 75 graphs per payload, 500 nodes per payload across all graphs, and 15 levels deep. Each graph commits or rolls back whole, `allOrNone` is implicit, and after 14 graph failures in one payload the remainder stops and reports `PROCESSING_HALTED`.[^8]
+
+**Composite Batch** looks similar and behaves differently. It takes 25 subrequests, each one counts separately against your API limit, a failure does not roll back what already committed, and the whole request has a 10-minute ceiling.[^9]
+
+![Four atomicity ceilings side by side: one record, collections at 200, 25 chained composite subrequests, and 500 nodes in a graph](</diagrams/salesforce-write-api-failure-modes-2026/3-atomicity-tiers.png>)
+
+The decision comes from one question: which records must be saved or lost together? If the answer is one object's rows, collections at 200 is enough. If it is a parent with its children, the graph at 500 is the only tier that gives the guarantee, and 500 is where it stops.
+
+## Order the batches before you serialize the load
+
+Lock contention comes from records that many batches want at once. The documented offenders are creating users, updating ownership on records with private sharing, updating user roles, and updating territory hierarchies.[^2] The classic shape is a child object where many rows point at the same parent: load AccountTeamMember rows across parallel batches and they all queue for the same account lock.
+
+The first fix is not serial mode. It is ordering. Sort the file by `AccountId` so every row for one account lands in the same batch, and the contention disappears without giving up parallelism.[^2]
+
+Serial mode is the narrower second fix. It processes one batch at a time within and across serial jobs, which costs elapsed time, and those batches still run alongside batches from parallel jobs, so a small chance of locking remains.[^2] Use it for the object that provably contends, not for the whole migration.
+
+Two other levers cut time per batch. Fewer fields loaded means faster processing, and complex triggers slow large loads enough that the documented advice is to move that logic into batch Apex that runs after the load.[^2] Retries should ship as their own serial job carrying only the failed set.
+
+One piece of housekeeping belongs in the same review. Salesforce supports each API version for at least three years, and versions 31.0 through 40.0 are deprecated and unsupported from Summer '27, then retired from Summer '28. A call against a retired version returns `410 GONE`.[^10] An integration pinned to a decade-old version will not degrade gracefully. It will stop.
+
+![The contention path: parallel batches ordered by parent key, then the narrow serial fallback and a separate retry job for the failed set](</diagrams/salesforce-write-api-failure-modes-2026/4-contention-path.png>)
+
+<KeyTakeaways>
+
+- `JobComplete` means processed, not saved. Reconcile against all three result sets before calling a load done.
+- Batches are the scarce allowance, 15,000 per day shared across both Bulk API versions, so plan jobs around object boundaries.
+- Pick atomicity by what must survive together: 200 records for collections, 25 chained subrequests for composite, 500 nodes per graph.
+- Order batches by parent key before reaching for serial mode, and check your API version before Summer '27.
+
+</KeyTakeaways>
+
+Three things to do before the next load runs:
+
+1. Write the reconciliation job first. Read all three result sets, store them, and make a green tile impossible while the failed set is non-empty.
+2. Draw the object graph and set the job order from it. Every job boundary is a commit you cannot take back.
+3. Count what must commit together, then pick the API. If that count exceeds 500 nodes, split the transaction instead of retrying it.
+
+[^1]: Salesforce, [Job States](https://developer.salesforce.com/docs/platform/api-asynch/guide/bulk-api-2-job-states.html), Bulk API 2.0 Developer Guide.
+
+[^2]: Salesforce, [General Guidelines for Data Loads](https://developer.salesforce.com/docs/platform/api-asynch/guide/asynch-api-planning-guidelines.html), Bulk API 2.0 and Bulk API Developer Guide. Backs lock wait behaviour, the requeue threshold and serial mode.
+
+[^3]: Salesforce, [Limits and Allocations](https://developer.salesforce.com/docs/atlas.en-us.228.0.api_bulk_v2.meta/api_bulk_v2/bulk_api_2_limits.htm), Bulk API 2.0. Backs the ingest, payload and query figures.
+
+[^4]: Salesforce, [Bulk API and Bulk API 2.0 Limits and Allocations](https://developer.salesforce.com/docs/platform/salesforce-app-limits-cheatsheet/guide/salesforce-app-limits-platform-bulkapi.html), Developer Limits and Allocations Quick Reference. Backs the shared 15,000 batch allocation and the roughly 50 percent base64 increase.
+
+[^5]: Salesforce, [Bulk API 2.0](https://developer.salesforce.com/docs/platform/api-asynch/guide/bulk-api-2-0.html). A job names one object and one operation.
+
+[^6]: Salesforce, [Create Records Using sObject Collections](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-composite-sobjects-collections-create.html), REST API Developer Guide. Backs the 200-record cap, the 10-chunk mixed-type limit, and the `allOrNone` default.
+
+[^7]: Salesforce, [Composite Request Body](https://developer.salesforce.com/docs/platform/api-rest/guide/requests-composite.html), REST API Developer Guide. Backs the subrequest limit, `referenceId` syntax, and the `collateSubrequests` default.
+
+[^8]: Salesforce, [Composite Graph Limits](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-composite-graph-limits.html), REST API Developer Guide. Backs 75 graphs, 15 levels, 500 nodes per graph, 500 per payload, and the halt after 14 failures.
+
+[^9]: Salesforce, [Composite Batch](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-composite-batch.html), REST API Developer Guide. Backs the 25 subrequests, per-subrequest rate limit counting, no rollback, and the 10-minute timeout.
+
+[^10]: Salesforce, [Bulk API 2.0 End-of-Life Policy](https://developer.salesforce.com/docs/platform/api-asynch/guide/bulk-api-2-0-end-of-life.html). Backs the three-year support floor, the Summer '27 and Summer '28 dates for versions 31.0 through 40.0, and the `410 GONE` response.
+
+[^11]: Salesforce, [Get Job Unprocessed Record Results](https://developer.salesforce.com/docs/platform/api-asynch/guide/get-job-unprocessed-results.html), Bulk API 2.0 Developer Guide. Unprocessed rows are a separate resource from failed rows and exist only for failed or aborted jobs.
