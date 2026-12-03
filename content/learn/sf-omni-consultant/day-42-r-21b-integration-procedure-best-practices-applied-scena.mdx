@@ -45,23 +45,23 @@ Now the failure. The POST times out. The external system may have created the re
 
 ![A write scenario showing that a blind retry after a timeout can create a duplicate record, so the error path checks whether the record already exists before retrying](</diagrams/day-42-r-21b-integration-procedure-best-practices-applied-scena/3-write-retry-duplicate.png>)
 
-### A SOAP scenario: legacy system with WS-Security
+### A SOAP scenario: legacy system that exposes only SOAP
 
-Now a SOAP scenario. The client needs data from a legacy system that exposes only SOAP. The consultant builds the XML envelope, applies WS-Security through the named credential, and uses a Data Mapper Transform to extract values from the namespaced response before the Response action [^1].
+Now a SOAP scenario. The client needs data from a legacy system that exposes only SOAP. The consultant builds the XML envelope, points the call at a named credential that carries the endpoint and the authentication, and uses a Data Mapper Transform to extract values from the namespaced response before the Response action [^1].
 
-SOAP is the older, XML-based web service protocol, and some legacy systems expose only SOAP. The consultant builds the XML envelope that the SOAP endpoint expects, including the operation and the parameters. The named credential applies WS-Security, the standard that authenticates SOAP calls, so the IP does not handle the security headers itself [^2].
+SOAP is the older, XML-based web service protocol, and some legacy systems expose only SOAP. The consultant builds the XML envelope that the SOAP endpoint expects, including the operation and the parameters. The named credential holds the endpoint URL and the authentication protocol, so the IP never carries the secrets in the action itself [^2].
 
 The response comes back as namespaced XML, which is not the shape the client expects. A Data Mapper Transform extracts the values from the namespaced response and maps them into the flat fields the client needs, before the Response action assembles the result [^1].
 
-The lesson is that the configuration follows the protocol. A SOAP call needs an XML envelope and WS-Security, where a REST call needs a JSON body and a query parameter. The consultant does not apply the REST configuration to a SOAP call; the use case dictates the method, the request surface, and the response handling.
+The lesson is that the configuration follows the protocol. A SOAP call needs an XML envelope and a namespaced response, where a REST call needs a JSON body and a query parameter. The consultant does not apply the REST configuration to a SOAP call; the use case dictates the method, the request surface, and the response handling.
 
 ### A multi-step scenario: token, then data
 
-Now a multi-step scenario. The IP must fetch a token, then call the data endpoint with that token. The consultant runs a first HTTP Action to obtain the token, stores it in a variable, and passes it to the second HTTP Action. The named credential handles standard flows, but a custom flow needs this explicit two-step design [^1].
+Now a multi-step scenario. The IP must fetch a token, then call the data endpoint with that token. The consultant runs a first HTTP Action to obtain the token, stores it in a variable, and passes it to the second HTTP Action. A custom token sequence like this needs an explicit two-step design [^1].
 
-The exam tests this directly. In a multi-step scenario, the IP must fetch a token and then call a data endpoint with it. What is the correct design? Run a first HTTP Action to obtain the token, store it in a variable, and pass it to a second HTTP Action. A custom multi-step flow needs a first HTTP Action to obtain the token, a variable to hold it, and a second HTTP Action that passes it to the data call. One action cannot do both, and the named credential handles standard flows, not this custom sequence [^1].
+The exam tests this directly. In a multi-step scenario, the IP must fetch a token and then call a data endpoint with it. What is the correct design? Run a first HTTP Action to obtain the token, store it in a variable, and pass it to a second HTTP Action. A custom multi-step flow needs a first HTTP Action to obtain the token, a variable to hold it, and a second HTTP Action that passes it to the data call. One action cannot do both, because the token does not exist until the first call returns [^1].
 
-Here is the concrete flow. The external system uses a custom token flow, not a standard OAuth flow that the named credential can handle. The consultant runs a first HTTP Action that calls the token endpoint and receives a token. The token is stored in a variable in the IP. A second HTTP Action calls the data endpoint, passing the token in the request header. The data endpoint returns the records, and the IP processes them [^1].
+Here is the concrete flow. The external system uses a custom token flow, not a standard OAuth flow that the named credential can handle [^2]. The consultant runs a first HTTP Action that calls the token endpoint and receives a token. The token is stored in a variable in the IP. A second HTTP Action calls the data endpoint, passing the token in the request header. The data endpoint returns the records, and the IP processes them [^1].
 
 The trap is trying to do it in one action. One HTTP Action cannot both obtain the token and use it, because the token does not exist until the first call completes. The two-step design is the only way to make a custom token flow work.
 
@@ -79,7 +79,7 @@ The walkthrough shows why the error path is designed, not added later. If the er
 
 Across all scenarios, the same best practices hold: named credentials for security, source-side filtering and minimal payloads for performance, designed error paths for resilience, and the Data Mapper, Set Values, and Response actions each doing one job so the IP stays readable and testable [^1].
 
-The read scenario used source-side filtering and a Data Mapper Transform. The write scenario used a designed error path that respects idempotency. The SOAP scenario used a named credential for WS-Security. The multi-step scenario used a designed sequence of HTTP Actions. The error scenario used a designed error path. Every scenario is different, and every scenario applies the same best practices.
+The read scenario used source-side filtering and a Data Mapper Transform. The write scenario used a designed error path that respects idempotency. The SOAP scenario used a named credential for the endpoint and the authentication. The multi-step scenario used a designed sequence of HTTP Actions. The error scenario used a designed error path. Every scenario is different, and every scenario applies the same best practices.
 
 ![A comparison table showing how the read, write, SOAP, multi-step, and error scenarios each apply the same best practices with different methods, request surfaces, and error handling](</diagrams/day-42-r-21b-integration-procedure-best-practices-applied-scena/1-scenario-matrix.png>)
 
@@ -117,11 +117,11 @@ Walk through a write scenario: use a POST, map input into the request body, and 
 
 <Step title="Walk through a SOAP scenario: build the XML envelope">
 
-Walk through a SOAP scenario: build the XML envelope, apply WS-Security through the named credential, and extract values with a Data Mapper Transform.
+Walk through a SOAP scenario: build the XML envelope, use a named credential for the endpoint and the authentication, and extract values with a Data Mapper Transform.
 
 </Step>
 
-<Step title="Walk through a multi-step scenario: run a first HTTP Action ">
+<Step title="Walk through a multi-step scenario: run a first HTTP Action to get the token">
 
 Walk through a multi-step scenario: run a first HTTP Action to obtain a token, store it in a variable, and pass it to the data call.
 
@@ -137,9 +137,9 @@ The scenario walkthroughs map onto four concrete steps.
 
 2. Walk through a write scenario: use a POST, map input into the request body, and design the error path so a non-idempotent call is not blindly retried. A write that succeeded but lost its response creates a duplicate when retried [^1].
 
-3. Walk through a SOAP scenario: build the XML envelope, apply WS-Security through the named credential, and extract values with a Data Mapper Transform. The configuration follows the protocol [^1].
+3. Walk through a SOAP scenario: build the XML envelope, use a named credential for the endpoint and the authentication, and extract values with a Data Mapper Transform. The configuration follows the protocol [^1].
 
-4. Walk through a multi-step scenario: run a first HTTP Action to obtain a token, store it in a variable, and pass it to the data call. One action cannot do both, and the named credential handles standard flows, not this custom sequence [^1].
+4. Walk through a multi-step scenario: run a first HTTP Action to obtain a token, store it in a variable, and pass it to the data call. One action cannot do both, because the token does not exist until the first call returns [^1].
 
 ## Exam Traps
 
@@ -164,7 +164,7 @@ The exam tip that ties these together: run the scenario walkthroughs with real p
 
 - In a read scenario, filter in the request query parameters so the endpoint returns only matching records, minimizing payload and latency
 - In a write scenario, use a POST and shape the response, but the error path must not blindly retry a non-idempotent call
-- A SOAP call needs an XML envelope and WS-Security through the named credential, then a Data Mapper Transform to extract values
+- A SOAP call needs an XML envelope and a named credential that carries the endpoint and the authentication, then a Data Mapper Transform to extract values
 - A custom token flow needs two HTTP Actions: a first to obtain the token into a variable, a second to pass it
 
 </KeyTakeaways>
