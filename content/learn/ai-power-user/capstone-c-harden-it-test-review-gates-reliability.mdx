@@ -16,7 +16,18 @@ Hardening is the work of making a working workflow survive the runs you did not 
 
 This is Capstone C, and it has one job: make your pipeline fail in ways you can see, at a cost you can absorb, before it ever fails in front of someone who matters.
 
-## Define the terms
+<TLDR>
+
+- One passing dry run proves only the happy path, not survival against missing files, extra columns, or renamed inputs
+- Build a mechanical regression set of three to six past runs plus deliberate edge-case folders to re-run after every change
+- Turn human review from an informal habit into a blocking gate with named checks, a stop condition, a run-log record, and a deadline
+- Make failures loud, early, and cheap using post-run reconciliation checks, staleness alarms, capped retries, and idempotent delivery
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 **Hardening** is the set of changes that make an existing workflow durable rather than merely functional. It does not add new capability. It changes how the workflow behaves when reality does not match the happy path you built against, and how quickly you find out.
 
@@ -30,7 +41,7 @@ This is Capstone C, and it has one job: make your pipeline fail in ways you can 
 
 **Idempotency** is the property that running the same job twice produces the same result as running it once. It sounds abstract until the first time a retry sends your manager the same monthly digest twice, or leaves two dated files on the shared drive, one of which is stale.
 
-## The dry run passed. That is one sample.
+### The dry run passed. That is one sample.
 
 A single passing dry run tells you the pipeline can work. It says nothing about how it behaves when an input is shaped differently, and it says nothing about the runs where you are not watching. Richard Cook's essay on complex systems makes the point in a way that transfers cleanly to workflows: catastrophe requires multiple failures, and small, apparently innocuous failures join to create the opportunity for a systemic accident. [^1] Your workflow will rarely break for one dramatic reason. It breaks when a renamed vendor meets a column that shifted and a check that was never really checking anything.
 
@@ -38,7 +49,7 @@ That is why hardening is not "test it once more and call it done." It is buildin
 
 ![Hardening has three layers: a regression set that catches changes you made, a review gate that catches output that is wrong in a way tests cannot see, and failure handling that makes a broken run loud and cheap instead of silent and expensive](</diagrams/capstone-c-harden-it-test-review-gates-reliability/1-three-layers-of-hardening.png>)
 
-## Layer one: a regression set you can actually run
+### Layer one: a regression set you can actually run
 
 Assemble your regression set from history, not from imagination. Pick three to six past inputs you already processed by hand or with an earlier version of the workflow, and pair each with the output you actually delivered. For Priya, that means three months of vendor files and the three digests her manager received. For a content workflow, it means four briefs and the four posts that shipped.
 
@@ -50,7 +61,7 @@ Then extend the set with edge cases. This is where most of the hardening value l
 
 Write down, for each edge case, two things: what the workflow should do, and how you would know it did it. "Should do" is a decision you have to make now, deliberately, and it is the part people skip. When the file is missing, does the workflow stop and tell you, or does it run with two files and note the gap? Both can be right. Only one of them is right for a digest your manager reads, and if you have not decided, the workflow will decide for you by accident.
 
-## Layer two: turn the habit into a gate
+### Layer two: turn the habit into a gate
 
 Your capstone has a review step. In Capstone B it was designed as a pause between draft and deliver. Now check whether it is actually a gate, using four tests.
 
@@ -64,7 +75,7 @@ Fourth, is there an owner and a deadline? Review gates rot when nobody knows whe
 
 ![A habit and a gate look similar in a diagram and behave nothing alike in a bad month: the gate names the checks, blocks delivery on failure, and records the decision](</diagrams/capstone-c-harden-it-test-review-gates-reliability/3-habit-vs-gate.png>)
 
-## Layer three: make failure loud, early, and cheap
+### Layer three: make failure loud, early, and cheap
 
 Every failure has three properties you can design: how it surfaces, how soon, and what it costs. Defaults are usually the worst of all three: it surfaces as a wrong document, weeks later, at the cost of your credibility.
 
@@ -80,7 +91,7 @@ Every failure has three properties you can design: how it surfaces, how soon, an
 
 **Make reruns safe.** The most common hardening miss is not detection, it is recovery. Test what happens when you re-run a step that already half-succeeded. The deliver step should check whether today's dated file already exists and whether the link was already sent, so a retry repairs the run instead of duplicating its output. [^2]
 
-## Worked example: Priya hardens the digest
+### Worked example: Priya hardens the digest
 
 Priya's workflow has five steps: validate the three files, normalize both sources into the vendor contract shape, draft the digest with her template and house style, review the draft, and deliver the one-pager with the dated filename. [^11] It passed one dry run against last month's files. Here is what she does next, in the order the layers arrive.
 
@@ -98,13 +109,51 @@ Priya's workflow has five steps: validate the three files, normalize both source
 
 None of those four changes are clever. Each one came from running a folder she already had. That is the whole method: the hardening is not insight, it is coverage.
 
-## What hardening is not
+### What hardening is not
 
 It is not adding steps. A workflow that has grown two extra approval stages and a manual review of the review has not been hardened, it has been inflated, and every added step is another place to fail. If a new step does not catch a failure you have actually seen or can name, leave it out.
 
 It is not eliminating failure. Cook's point about degraded operation is the honest frame: complex systems run with flaws present, and the goal is defenses that divert most trajectories away from the accident, not a system without flaws. [^1] Your workflow will break. Hardening decides whether you find out from a message at 9am or from your manager at noon.
 
 It is not a one-time pass, either. The regression set is worth keeping precisely because it is re-runnable: every time you change a prompt, a template, or a connector, you run it, and you learn in ten minutes whether the change broke August. [^5] That habit is what keeps the workflow from quietly rotting as the tools underneath it update. [^13]
+
+### The hardening sequence in four steps
+
+<Steps>
+
+<Step title="Assemble historical regression pairs">
+
+Collect three to six past inputs paired with their approved outputs and verify them with mechanical checks like row counts and required sections.
+
+</Step>
+
+<Step title="Build edge-case test folders">
+
+Create deliberate failure folders for missing files, extra columns, unmatched names, zero results, duplicates, and stale files, and decide each expected behavior.
+
+</Step>
+
+<Step title="Enforce a blocking review gate">
+
+Replace an informal glance with named checks, a stop condition that blocks delivery on failure, a run-log verdict, and a due time.
+
+</Step>
+
+<Step title="Wire alarms, caps, and safe reruns">
+
+Add step-specific failure messages, post-run reconciliation checks, a staleness alarm, a two-retry cap, canary parallel runs, and idempotent delivery.
+
+</Step>
+
+</Steps>
+
+**Three layers of workflow hardening**
+
+| Layer | What it catches | Key mechanism |
+| --- | --- | --- |
+| Regression set | Regressions from prompt edits and common real-world edge cases | Past input-output pairs plus edge-case folders with mechanical checks |
+| Blocking review gate | Subtle judgment errors that automated counts cannot evaluate | Named checks, stop condition before deliver, logged verdict, and deadline |
+| Loud, cheap failure handling | Silent errors, missed schedules, runaway retries, and duplicate sends | Post-run reconciliation, staleness alarm, capped retries, and idempotency |
 
 ## Try it
 
@@ -121,6 +170,28 @@ Here is a prompt that runs the audit with you and refuses to be encouraging abou
 > You are auditing a workflow I have already built and run once successfully. I will paste my workflow description step by step, my definition of done, and the list of past inputs I have available. Be adversarial and specific, and do not praise the design. First, propose a regression set of three to six past inputs and, for each, the mechanical checks that would prove the output still matches what I approved. Second, generate an edge-case matrix of at least eight realistic failures for this specific workflow, including the boring ones (missing input, extra column, a name spelled two ways, an empty result set, a duplicate, a stale file in the folder). For each, state what the workflow should do and how I would detect that it did it, and mark any case where I have not actually decided the correct behavior. Third, audit my review step against four tests: does it name the checks, does it block delivery on failure, is the decision recorded, does it have a due time. Fourth, list the failures in my workflow that would currently be silent, meaning the run reports success and the output is wrong, and give me the specific post-run check that would catch each one. Do not tell me the workflow is ready. Tell me what is still unverified.
 
 Run that, then do the work it names. When the regression set passes on every folder including the ugly ones, when the gate blocks a bad output in a test, and when you have seen a deliberate failure produce a message within a minute, you are done with Capstone C.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Mistaking a review habit for a gate.** Telling yourself to glance at a draft without named checks, a blocking stop condition, a run-log entry, and a due time fails under pressure.
+- **Validating folders by file count alone.** Counting files passes when a leftover prior-month file masks a missing current file; match filenames against the expected pattern instead.
+- **Alerting only on step crashes.** Waiting for explicit errors misses silent failures where counts disagree and missed runs where a schedule never fired at all.
+- **Uncapped retries and duplicate delivery.** Letting failing steps retry indefinitely burns tokens, while re-running delivery without checking existing files sends the output twice.
+
+</Callout>
+
+## Key Takeaways
+
+<KeyTakeaways>
+
+- Hardening makes a working workflow survive ordinary real-world breaks without failing silently or expensively
+- A mechanical regression set of past runs and edge-case folders catches regressions every time you edit a prompt or connector
+- A real review gate names specific checks, blocks delivery on failure, records the verdict, and sets a clear deadline
+- Keep blast radius small and recovery safe using canary cycles, post-run count checks, staleness alarms, capped retries, and idempotent delivery
+
+</KeyTakeaways>
 
 ## What's next
 
