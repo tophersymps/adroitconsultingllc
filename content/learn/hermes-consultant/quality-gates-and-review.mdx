@@ -18,7 +18,18 @@ Consider the shape of the problem. The intake agent answers a client's question 
 
 This lesson is about the layer that catches that. It is the quality gate, and it is where the series stops being about making an agent run and starts being about running a delivery.
 
-## Define the terms: gate, criteria, reviewer, verdict
+<TLDR>
+
+- A quality gate is a checkpoint that can fail and is cheap enough to run every time, not a formality that always passes
+- Never let the builder review their own work: shared context creates shared blind spots, so use a separate profile or fresh run
+- Separate automated artifact checks from human decision review, and route rejections back via `changes_requested` instead of blocking
+- Enforce "no evidence, no review" by requiring actual verification commands and open residual risk on every handoff
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms: gate, criteria, reviewer, verdict
 
 A **quality gate** is a checkpoint between finished and delivered where work is compared against stated criteria and can be refused. Two properties make it a gate instead of a hope. It can fail, and it is cheap enough to run every single time. Anything that always passes is a formality, and a formality is worse than no gate because it produces the feeling of having checked.
 
@@ -30,7 +41,7 @@ A **verdict** is a routable decision, not an opinion. A pass, or a list of concr
 
 There is one more term worth naming because it explains why gates exist at all. **Builder blindness** is the gap between what you meant to build and what you built. The author of an artifact reads the artifact as intended, filling in the missing step from memory. Every review process in every industry exists because that gap is universal, and because the person least able to see it is the person closest to the work.
 
-## Who checks: never the builder
+### Who checks: never the builder
 
 Independence is not a formality of org charts. It is a context property. A reviewer who shares the builder's session, memory, and assumptions will read the artifact the same way the builder did and miss the same thing.
 
@@ -42,7 +53,7 @@ The reviewer also needs the right checklist, and the checklist does not have to 
 
 For a solo consultant with one agent, independence gets harder and matters more. The reviewer is still a separate run: a fresh session whose context contains the acceptance criteria, the artifact, and the evidence, and does not contain the story of how the work was made. That is a weaker form of independence than a different agent, and it is far stronger than asking the builder whether it did a good job.
 
-## What they check for: artifacts against criteria, decisions against intent
+### What they check for: artifacts against criteria, decisions against intent
 
 Two kinds of review happen in a delivery, and confusing them produces both rubber stamps and endless arguments.
 
@@ -56,7 +67,7 @@ The trap is a delivery where every gate checks artifacts. That system reliably p
 
 For either kind of review to work, the criteria have to be testable. Hermes gives a sharp illustration of the cost of vague criteria in goal mode, where a worker loops until an auxiliary judge agrees the work is done. The judge compares the worker's output against the card's title and body, and the docs treat those fields as the acceptance criteria. [^3] Write a body of "make the docs good" and you have built a judge with no standard, so it approves whatever it reads. Write a body that names the pages, the language, and the link check, and the same judge becomes a real gate. The same rule governs a client deliverable. "The digest arrives Monday at seven, contains the counts table, and reports no errors" is testable. "A high quality digest" is a mood.
 
-## How review works as a first-class state
+### How review works as a first-class state
 
 A quality gate that lives in a chat thread disappears the moment the conversation ends. A gate needs a place to sit, and in Hermes it is a board status: a task moves through triage, todo, ready, running, blocked, review, done, and archived, and review is one of them. [^4] The card physically sits in a column until a verdict moves it. That visibility is most of the value. You can open the board and see what is waiting on a check.
 
@@ -73,7 +84,7 @@ Notice what the routing achieves commercially. A rejection has a destination: ba
 
 Two configuration details decide what kind of gate you are running. Review dispatch is on by default, and when a review is dispatched the assigned profile spawns with a bundled review skill; turning it off gives you a human-only review board. [^4] And board transitions fire hooks, `kanban_task_completed` and `kanban_task_blocked` among them, each carrying the task id and profile name, fired after the state change commits so a handler always sees durable state. [^6] That is how a gate reaches a person. A gate nobody gets told about is a gate that fails into a board nobody opened.
 
-## The evidence that makes review cheap
+### The evidence that makes review cheap
 
 A reviewer's scarcest resource is attention. Every handoff that arrives without evidence spends it on reconstruction.
 
@@ -83,7 +94,7 @@ Two of those fields do the real work of a quality gate. **Verification holds the
 
 There is a corollary worth stating as a rule. No evidence, no review. A handoff that arrives as a confident paragraph with no verification list goes back unread, because a reviewer who starts by reconstructing the work is doing the builder's job instead of checking it. Keeping credentials, tokens, and raw logs out of the handoff is part of the same discipline: store a pointer, not the secret.
 
-## Worked example: gating the claims-intake engagement
+### Worked example: gating the claims-intake engagement
 
 Take the engagement you have carried through this series. An intake agent answers client questions from a data service, a daily digest lands in a channel, and a weekly report pulls the intake queue and summarizes it. Lessons 21 and 22 made it observable and priced. Now gate it.
 
@@ -97,7 +108,7 @@ The third gate is a scheduled review, and it is the one most consultants skip. A
 
 Now the failure that motivates all of it. In the version of this engagement that had gates on the layout and none on the arithmetic, the weekly report rendered beautifully and reported forty-one open tickets against the data service's forty-four. The reviewer had opened the file, seen the table, and approved the presentation. The missing gate was a comparison, which is the cheapest gate in the entire engagement and the one that would have caught the error before a client did.
 
-## Gate design rules
+### Gate design rules
 
 Three rules come out of that example and they apply to any platform.
 
@@ -109,7 +120,54 @@ Three rules come out of that example and they apply to any platform.
 
 ![Three rules for building a gate: use the cheapest gate that catches the failure, test a gate by feeding it something bad, and gate the unattended work first](</diagrams/quality-gates-and-review/4-gate-design-rules.png>)
 
-## The pitfalls to avoid
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Write testable acceptance criteria">
+
+Define what done means in writing before work starts so an independent reviewer can check outcomes without guessing intent.
+
+</Step>
+
+<Step title="Separate builder and reviewer contexts">
+
+Assign a distinct reviewer profile or fresh session with task-specific audit skills attached rather than mixing builder memory with review.
+
+</Step>
+
+<Step title="Require a structured evidence handoff">
+
+Collect changed files, verification commands that actually ran, retry notes, and open residual risk before any review begins.
+
+</Step>
+
+<Step title="Automate artifact checks and keep judgment human">
+
+Use cheap scripts for counts and format read-backs, and reserve human decision gates for approach and irreversible actions.
+
+</Step>
+
+<Step title="Route verdicts cleanly and test the gate">
+
+Return rejections via `changes_requested`, keep `blocked` for external escalations, and test every gate with a deliberately bad input.
+
+</Step>
+
+</Steps>
+
+**Quality gate layers**
+
+| Gate layer | What it checks | Who runs it | Failure destination |
+| --- | --- | --- | --- |
+| Automated artifact check | Counts, formats, and source read-backs | Script or skill verification step | Run fails before delivery |
+| Independent profile review | Deliverable against written acceptance criteria | Separate reviewer profile or fresh run | Routed back via `changes_requested` |
+| Human decision and approval gate | Approach judgment and irreversible actions | Client operator or designated owner | Action paused or refused before execution |
+| Scheduled sample review | Ongoing accuracy and escalation triggers | Weekly reviewer profile on sampled runs | Change list routed to agent owner |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
 
 **Reviewing your own work.** Same context, same assumptions, same blind spot. A separate run with a different context is the minimum viable independence.
 
@@ -125,6 +183,8 @@ Three rules come out of that example and they apply to any platform.
 
 **Running the review as a heroic act.** A review that happens when someone remembers is a review that stops happening. Anything recurring gets a schedule, a scope, and a place to put the verdict.
 
+</Callout>
+
 ## Try it
 
 Take one deliverable from your engagement and build its gate on paper before you build anything else:
@@ -138,6 +198,17 @@ Take one deliverable from your engagement and build its gate on paper before you
 7. Schedule it. For anything recurring, put the review on a schedule so the check is a job instead of a promise.
 
 If you can answer all seven, you have moved from shipping work to shipping work you can defend, which is the difference between a system that ran and a delivery you can put your name on.
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Quality gates only protect delivery when they can fail loudly, run every time, and check written criteria rather than builder memory
+- Independence is a context property: keep builder and reviewer in separate profiles or fresh sessions so blind spots do not carry over
+- Automate mechanical artifact checks and reserve human attention for decision review, irreversible actions, and scheduled sample audits
+- Every handoff requires verification commands and explicit residual risk, with rejections routed back to the implementer instead of parked in blocked
+
+</KeyTakeaways>
 
 ## What's next
 

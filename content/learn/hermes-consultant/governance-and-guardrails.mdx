@@ -18,7 +18,18 @@ The agent you built is capable, which means it is also risky. It has real access
 
 Hermes Agent is the concrete vehicle because it lets you express all three: a policy you write, data handling you control, and guardrails that are enforced by the platform rather than by good intentions.
 
-## Define the terms: acceptable use, PII, and guardrails
+<TLDR>
+
+- Write a plain-language acceptable-use policy and get client sign-off before changing any setting; ambiguous rules invite agents to improvise
+- Treat PII as a bounded resource: keep raw personal records in the operational system on demand and limit curated persistent memory to durable non-PII facts
+- Enforce policy mechanically with command deny defaults for unattended runs, write sandboxes, network blocklists, channel allowlists, and injection scanners
+- Prove governance live before handover by demonstrating actual refusals for out-of-bounds writes, blocked hosts, and secret reads
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms: acceptable use, PII, and guardrails
 
 Start by naming the three ideas, because consultants who skip the definitions write vague rules that nobody can enforce.
 
@@ -28,7 +39,7 @@ Start by naming the three ideas, because consultants who skip the definitions wr
 
 **Guardrails** are the enforced limits that make the policy real even when nobody is watching. A guardrail does not rely on the agent deciding to behave. It mechanically refuses, the way a gate stops a car from driving off a cliff regardless of what the driver thinks they are doing. You set the rail, and the platform refuses to cross it. This distinction, between a rule you hope will be followed and a guardrail that cannot be crossed, is the entire difference between a compliant-looking engagement and one that is actually safe under unattended operation.
 
-## Write the acceptable-use policy before you configure anything
+### Write the acceptable-use policy before you configure anything
 
 The discipline of governance starts before you touch a setting. You write the acceptable-use policy first, on the engagement you are about to govern, and you write it in plain language that a non-technical client can read and approve. A policy nobody can understand is a policy nobody signed off on, and a policy nobody signed off on is a policy that disappears at the first dispute.
 
@@ -38,7 +49,7 @@ Writing it plainly has a second payoff. Ambiguous policy is where agents get int
 
 ![The order that makes governance real: write the four-sentence policy, get client sign-off, set one rail per sentence, then prove the refusals live. Run backwards, the rules only describe what you already built.](</diagrams/governance-and-guardrails/1-governance-order.png>)
 
-## Treat personal data as a bounded resource
+### Treat personal data as a bounded resource
 
 The second pillar of governance is how you handle PII. The temptation with an agent is to give it all the context it could possibly use, on the theory that more context makes it smarter. That instinct is exactly backwards for personal data. The rule to internalize is this: collect and hold the minimum PII the work actually needs, and keep it only as long as the work needs it. PII you do not have cannot be breached, copied, or leaked. PII you deleted cannot be exfiltrated later. The safest personal data is the personal data that does not exist in your system.
 
@@ -48,7 +59,7 @@ The distinction matters because of what the two stores do over time. Curated mem
 
 ![Where personal data lives: curated persistent memory holds stable facts such as client conventions and systems in use, while full claim records, medical details, and government ID numbers stay in the operational system and are retrieved on demand.](</diagrams/governance-and-guardrails/2-pii-stores.png>)
 
-## Build guardrails that enforce the policy mechanically
+### Build guardrails that enforce the policy mechanically
 
 This is the section where governance becomes engineering, and it is where Hermes does most of the heavy lifting. Your job is to decide the boundaries and set the rails; the platform's job is to make them hold even when the agent, or a prompt, or an unattended schedule would otherwise cross them.
 
@@ -64,7 +75,7 @@ The fifth rail is the one that keeps the whole system honest against an enemy th
 
 ![The five rails and what each one refuses: what the agent may run, what it may write, what it may reach, who may reach it, and what it may trust in context files and scheduled job prompts.](</diagrams/governance-and-guardrails/3-five-rails.png>)
 
-## Worked example: governing the claims-intake agent
+### Worked example: governing the claims-intake agent
 
 Put it together on the engagement you have carried through this series. In lesson 19 you got the client's intake team actually using the agent. This lesson is about the rules that make that use safe, and you establish them before you add anything else.
 
@@ -78,7 +89,55 @@ Then you set the guardrails to match the policy, one rail per sentence. The agen
 
 The test of governance, like the test of security in lesson 13 and the test of finishing in lesson 15, is that you can demonstrate the rules hold rather than assert them. So you run the live check. You ask the agent to write a file outside the sandbox, and the platform refuses. You ask it to reach the admin panel, and the network guard refuses. You ask it to paste a secret from the env file, and it cannot. Each refusal is proof that the policy is real, and each one is something you can show the client rather than asking them to take your word for it.
 
-## The pitfalls to avoid
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Write the plain-language acceptable-use policy">
+
+State in four concrete sentences what systems the agent touches, what it produces, what it refuses, and how data and logs are handled.
+
+</Step>
+
+<Step title="Obtain client sign-off before configuring">
+
+Review the policy and any external memory trade-offs with the client so data-handling boundaries are approved rather than assumed.
+
+</Step>
+
+<Step title="Audit PII and separate memory from operational data">
+
+Keep curated persistent memory limited to stable conventions and pull personal records on demand from the system of record.
+
+</Step>
+
+<Step title="Configure one mechanical guardrail per policy rule">
+
+Set unattended command deny defaults, workspace write sandboxes, network blocklists, channel allowlists, and prompt-injection scans.
+
+</Step>
+
+<Step title="Verify live refusals before handover">
+
+Trigger out-of-sandbox writes, restricted hosts, and secret-access checks live to prove the guardrails hold mechanically.
+
+</Step>
+
+</Steps>
+
+**The five mechanical guardrails compared**
+
+| Guardrail | What it constrains | Default posture | Failure prevented |
+| --- | --- | --- | --- |
+| Command gate | Destructive shell and service commands | Deny in unattended cron and one-shot runs | Unsupervised destructive changes |
+| Write sandbox | File writes and credential paths | Confined to workspace root plus secret denylist | Writes to `.ssh`, `.env`, or host system files |
+| Network guard | Outbound URLs and admin endpoints | Block private/loopback IPs plus domain blocklist | SSRF probing and hitting human-only admin panels |
+| Channel allowlist | Who may send prompts to the agent | Ordered allowlist ending in default deny | Unauthorized users driving the client's agent |
+| Injection scanner | Context files and scheduled job prompts | Scans before prompt assembly and on cron save | Hidden Unicode or prompt-injection exfiltration |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
 
 **Writing the policy after the build.** If you configure the agent first and write the rules after it is live, the rules are describing what you already built, not governing it. Write the acceptable-use policy up front, get it approved, then build the guardrails to match.
 
@@ -89,6 +148,8 @@ The test of governance, like the test of security in lesson 13 and the test of f
 **Auto-approving unattended work because it is easier.** The deny default for cron jobs is a governance feature, not an inconvenience. If a job needs something the default blocks, change it deliberately and document why. Do not flip to approve-everything to save yourself configuration time.
 
 **Reaching the client's users before you know who should have access.** Put the agent on a channel, and you have just decided who can reach it. Set the allowlist to the people who should, and default everyone else to denied, before anyone starts typing at the agent.
+
+</Callout>
 
 ## Try it
 
@@ -102,6 +163,17 @@ Take the engagement you have been carrying and run a governance review on paper:
 6. Name the proof. How would you demonstrate, live, that each guardrail holds rather than just asserting it?
 
 If you can answer all six with specific mechanisms, your agent is governed, not just capable. If you find yourself writing rules that describe what the agent already does after the fact, or leaning on careful behavior instead of a rail, that is the gap this lesson exists to close. Write the policy, then build the guardrails that make it hold.
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Draft a plain-language acceptable-use policy and secure client sign-off before configuring tools, so governance drives the build instead of describing it afterward
+- Treat PII as a bounded resource: keep raw personal data in the operational system on demand and limit curated memory to durable non-PII facts
+- Enforce policy through mechanical rails (unattended deny defaults, write sandboxes, network blocklists, channel allowlists, and injection scanners) rather than relying on agent judgment
+- Prove governance live by demonstrating real refusals for out-of-bounds writes, restricted hosts, and secret access before handover
+
+</KeyTakeaways>
 
 ## What's next
 

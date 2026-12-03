@@ -16,7 +16,18 @@ Lesson 9 asked what an agent can do by itself. This lesson asks what it can do o
 
 The skills here transfer to any agent platform, because they are not really about Hermes. They are about three disciplines that apply the moment an agent reaches outside itself. Naming what an integration actually is and why a standard matters. Deciding, deliberately and in writing, exactly which actions the agent gets to take on a system the client depends on. And proving the connection works in the running configuration before you ever claim it to the client. Hermes Agent is the concrete vehicle because it makes all three concrete, and because the way it treats integrations exposes the exact questions a consultant has to answer anyway.
 
-## Define the terms: what an integration is, and why a standard matters
+<TLDR>
+
+- Treat MCP as the standard tool socket so connecting to client systems stays an auditable configuration task instead of fragile bespoke glue code
+- Read transport as a blast-radius signal: stdio runs local subprocesses on the host, while HTTP connects to remote client services over authenticated endpoints
+- Enforce least privilege up front with `tools.include` and `tools.exclude` so destructive actions (delete, bulk-write, refund) do not exist in the agent's reach
+- Scope credentials one key at a time per server, vet server manifests before installing, and verify the live integration end to end before handover
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms: what an integration is, and why a standard matters
 
 Before you promise a client that "the agent works with Salesforce," or "it talks to our ticket system," slow down and name what you are actually describing. An integration is a connection that lets the agent take actions inside a system it does not own. Without one, an agent can only act on what is inside its own head and its own filesystem. With one, it can read a customer record, create a ticket, post to an internal API, query a database, run something in a browser against a web app. Every one of those is an action the agent performs in a system that predates it and that the business depends on.
 
@@ -28,7 +39,7 @@ That is what the Model Context Protocol, MCP for short, provides. MCP is an open
 
 Why does the consultant care about the standard rather than about each vendor? Because it changes the shape of the work. When a client's systems speak MCP, or can be reached through an MCP server, wiring the agent into them stops being a series of one-off engineering efforts and becomes a configuration exercise you can repeat, audit, and hand over. The standard is what makes the integration manageable at the scale a consulting practice actually runs, across many clients with many different stacks. When you hear a vendor or a colleague say "there's an MCP server for that," what they mean is that reaching that system now rides on a protocol the agent already understands, not on bespoke code only one person can maintain.
 
-## Two kinds of servers, and what each one tells you about reach and risk
+### Two kinds of servers, and what each one tells you about reach and risk
 
 MCP servers come in two transport forms, and the difference between them is not a technical curiosity. It maps directly onto how much the agent can touch and where the risk sits.
 
@@ -40,7 +51,7 @@ The consultant reads the transport as a signal about where the blast radius sits
 
 ![Comparison table of stdio and HTTP MCP servers covering how each runs, when to use it, what it reaches, and where the risk sits](</diagrams/mcp-servers-and-integrations/2-stdio-vs-http.png>)
 
-## Least privilege: the discipline of deciding what the agent gets to touch
+### Least privilege: the discipline of deciding what the agent gets to touch
 
 Here is the consulting principle that separates a safe integration from a dangerous one, and it transfers to any platform and any system. Give the agent the narrowest set of actions that lets it do the job, and nothing more. You do not connect an agent to a client's ticketing platform and hand it every action that platform offers. You connect it and let it do the small set of things the scoped task requires, and you deliberately withhold the actions that could damage data or that the client never asked it to perform.
 
@@ -54,7 +65,7 @@ The exclusion matters more than most people expect, because some real integratio
 
 Hermes also runs a curated catalog of MCP servers that have been reviewed, and you can install an entry from the catalog rather than hand-writing its config. The catalog install flow goes further and, after credentials are set, probes the server for everything it exposes and walks you through a checklist of tools to enable, so the narrow set is chosen deliberately rather than assumed. That install-time checklist is the least-privilege conversation made concrete: you look at every action the system offers and you tick only the ones the job needs.[^4] The discipline of this lesson is to treat that checklist not as a formality to speed through but as the design decision it is.
 
-## Credentials and trust: how to handle the keys without leaking them
+### Credentials and trust: how to handle the keys without leaking them
 
 Connecting an agent to a system the client owns almost always means handling credentials, and this is where an integration either earns trust or destroys it. The rules here are simple and non-negotiable, and the consultant who treats credentials carelessly will not survive contact with a client's security team.
 
@@ -66,7 +77,7 @@ Third, and this is the trust discipline that has no equivalent in a config file,
 
 The consulting lesson under all three is that an integration is a trust boundary, and you are the one who designs and defends it. You decide which credentials cross it, and you do it one key at a time. You make sure failures do not leak what crossed. And you do not let code you have not read cross it at all. A client will forgive an integration that took a little longer to set up. They will not forgive one that leaked a credential or reached a system it should not have.
 
-## The verification reflex, applied to a live connection
+### The verification reflex, applied to a live connection
 
 Everything from lesson 8 and lesson 9 comes back here, because an integration is a claim you must verify in the running system before you believe it. Configuring a server is not the same as connecting to it, and connecting to it is not the same as the agent successfully using its tools on the client's real system.
 
@@ -74,7 +85,7 @@ The two failure modes you will actually meet in the field are both configuration
 
 Then there is the test that decides the handover, and it is the same test lesson 9 drilled into you. You do not trust that the connection works because you configured it. You give the agent a real task that requires the integration, and you watch it work end to end. You confirm the MCP tool actually fired, that the agent reached the client's real system and not a guess, that the action it took is exactly the action the scope allowed, and that nothing it was not supposed to touch was touched. The integration you present at handover is the one you watched succeed against the live system, not the one that connects on paper.
 
-## Worked example: wiring the intake agent into the client's stack
+### Worked example: wiring the intake agent into the client's stack
 
 Put it together on the engagement you have carried through this series. The claims-intake agent drafts responses to customer queries, checks account history, and flags anything it cannot verify. Up to now it reached a policy document and an account-history file that you gave it. That was the demo. The client now wants it to do the real thing: work against the actual systems their team uses every day, their ticketing platform and their internal customer-data service. This is the moment this lesson is about, and it is where the consultant earns the fee or loses the account.
 
@@ -86,7 +97,52 @@ Then you configure the integrations to match the boundary. The internal customer
 
 Then you prove it. You give the agent a real customer query and you watch it work against the live systems. You confirm it calls the customer-data tool before it says anything about the account, that it files the draft into the ticketing platform for review, and that it never reaches for an action you excluded. You check the trace the way lesson 9 taught you, because the integration is only real when you have watched it fire. When the client's team asks, at handover, whether the agent "works with their systems," you answer from the run you just watched: it reads a customer's data, it drafts a reply, it files it for review, and it cannot touch the actions you locked away. Every word of that answer is a thing you verified, and the boundary you drew is exactly why you can say it without crossing your fingers.
 
-## The pitfalls to avoid
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Define the integration boundary on paper">
+
+Write down the systems the agent needs, the minimal actions required, and the destructive actions explicitly excluded before touching configuration.
+
+</Step>
+
+<Step title="Select the transport and vet the server">
+
+Choose stdio for local tools or HTTP for remote endpoints, and inspect the server's source manifest and bootstrap commands before installing.
+
+</Step>
+
+<Step title="Apply least-privilege tool filtering">
+
+Configure per-server `tools.include` and `tools.exclude` rules so destructive actions are removed from the agent's reach completely.
+
+</Step>
+
+<Step title="Scope credentials one key at a time">
+
+Pass only the exact secret each integration needs in its own server environment configuration rather than exposing your full shell environment.
+
+</Step>
+
+<Step title="Verify the live integration end to end">
+
+Confirm startup logs and registered tools, then run a real task against the client's live system and trace that only allowed actions fired.
+
+</Step>
+
+</Steps>
+
+**MCP transport forms compared**
+
+| Transport | How it runs | When to use | Reach and risk boundary |
+| --- | --- | --- | --- |
+| stdio | Local child subprocess over standard input and output | Local tools, npm/Python packages, low-latency disk resources | Reaches host machine resources; protect with filtered env vars |
+| HTTP | Direct network connection to a remote endpoint | Hosted SaaS, internal client APIs, remote production stacks | Reaches live client systems; protect with auth, TLS, and tool filtering |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
 
 **Connecting before scoping the boundary.** The instinct is to wire the agent up and see what happens. The discipline is to write down, before you configure anything, the exact actions the job needs and the exact actions it does not. If you connect first and decide later, the dangerous actions are already in reach while you figure it out.
 
@@ -97,6 +153,8 @@ Then you prove it. You give the agent a real customer query and you watch it wor
 **Trusting a connection because you configured it.** Configuring is not connecting, and connecting is not succeeding against the real system. Check the logs, confirm the tools appear, and watch the agent do the real task end to end before you claim the integration to the client.
 
 **Installing integrations you have not read.** A catalog entry that installs in one click is still code, and code can do things you do not expect. Read what a server runs, its source, its bootstrap commands, before you let it near the client's systems.
+
+</Callout>
 
 ## Try it
 
@@ -109,6 +167,17 @@ Take the engagement you have been carrying and plan its integrations on paper be
 5. Name the proof. What real task will you run against the live system to watch the integration succeed before you claim it to the client?
 
 If you can answer all five, you can wire an agent into a client's stack without breaking it. If your instinct is to find a server, install it, and try the flashiest action first, that is the builder reflex again. Stop, and write the boundary down first.
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Treat MCP as a standard integration socket so connecting to client tools becomes repeatable, auditable configuration rather than fragile bespoke glue code
+- Use transport (`stdio` vs. `HTTP`) to reason about blast radius, and vet every server's manifest and bootstrap commands before installing
+- Enforce least privilege in configuration with `tools.include` and `tools.exclude`, and scope credentials one key at a time instead of passing your full environment
+- Prove every integration on a live task end to end, confirming in logs and traces that allowed tools fire and excluded actions remain unreachable
+
+</KeyTakeaways>
 
 ## What's next
 

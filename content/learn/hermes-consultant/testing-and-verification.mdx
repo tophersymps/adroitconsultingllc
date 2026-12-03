@@ -18,7 +18,18 @@ The stakes are the whole engagement. When you hand a client an agent and tell th
 
 ![Three tiers of proof: run it and watch the tool fire proves the agent tried, verify the result proves it is right, and make the test repeatable proves it works every time](</diagrams/testing-and-verification/2-three-tiers-of-proof.png>)
 
-## Define the terms: a claim is not a result, and a result is not proof
+<TLDR>
+
+- Treat every agent response as a claim, never proof: evidence lives in tool outputs, exit codes, and changed artifacts
+- Verify in three tiers: watch the tool fire, read the result back against the live source, and turn the check into a repeatable gate
+- Run tests in clean, isolated environments matching production rather than relying on your local laptop setup
+- Encode verification procedures inside the skill itself so the agent runs the check every time instead of improvising
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms: a claim is not a result, and a result is not proof
 
 Start with words, because consultants lose credibility in the gap between them. An agent produces two kinds of things. The first is a claim, which is what the agent says about its work: a summary, an answer, a sentence that begins with "done" or "it should work." A claim can be smooth and confident and entirely wrong. The second is a result, which is what actually happened in the world: a file that now exists, a command that returned output, a tool that fired and left a trace. The gap between the claim and the result is where fabrication lives, and it is the consultant's job to close that gap.
 
@@ -28,7 +39,7 @@ The rule that holds all of it together is simple enough to write on a sticky not
 
 ![Claim vs result: a claim is what the agent says, a result is what actually happened in the world, and the gap between them is where fabrication lives](</diagrams/testing-and-verification/1-claim-result-proof.png>)
 
-## The first tier of proof: run it and watch the tool fire
+### The first tier of proof: run it and watch the tool fire
 
 The cheapest proof is watching the work happen. In an agent, the work happens through tools, and a tool that fires leaves evidence you can read. Lesson 9 introduced the habit of checking the trace to confirm a tool ran. This lesson pushes that habit further, because Hermes makes the evidence unusually explicit.
 
@@ -36,7 +47,7 @@ When the agent runs a command through the terminal tool, it does not just receiv
 
 The same discipline applies to the tools that do not run commands. A web tool returns the page it actually fetched, not a claim that it fetched one. A file tool returns a diff or the on-disk content, not an assertion that an edit landed. The consulting reflex is to look at what the tool handed back and judge it against what the task needed, instead of accepting the agent's framing. Every tool is a witness, and the witness's account is the output, not the summary paragraph that follows it.
 
-## The second tier of proof: verify the result, not the report
+### The second tier of proof: verify the result, not the report
 
 Watching a tool fire proves the agent tried. It does not prove the result is right. A command can succeed and still do the wrong thing. A file edit can return a clean diff and still be the wrong content. The second tier of proof is verifying the result in the system, reading it back the way a customer would, and confirming it matches what you promised.
 
@@ -48,7 +59,7 @@ That read-back is the whole lesson in miniature. The agent is a generator of dra
 
 ![The read-back: three checks before you claim the summary works, did it reach the data service, is the summary accurate, and is the format right](</diagrams/testing-and-verification/3-read-back-check.png>)
 
-## The third tier of proof: make the test repeatable
+### The third tier of proof: make the test repeatable
 
 Watching one run succeed proves it worked once. Clients, and your reputation, need it to work every time, which is a different problem. The third tier of proof is turning the one-off test into a repeatable gate, a check that can be run again after any change and that fails loudly when something silently breaks.
 
@@ -58,7 +69,47 @@ The second capability is encoding the verification step so it does not depend on
 
 A repeatable gate also changes how you handle a failed run. When the check fails, you do not smooth it over and push anyway. You read the failure, fix the cause, and run the gate again until it passes. The gate is not a formality you satisfy to get a green tick. It is the mechanism that keeps a silently broken agent from being handed to a client as if it were fine.
 
-## The pitfalls to avoid
+### The build sequence in four steps
+
+<Steps>
+
+<Step title="Inspect tool outputs and exit codes">
+
+Read actual terminal output, signal labels, file diffs, and fetched results instead of trusting the agent's summary paragraph.
+
+</Step>
+
+<Step title="Run a live read-back against the source">
+
+Execute the workflow against real inputs and verify counts, records, and output format independently in the target system.
+
+</Step>
+
+<Step title="Test in a clean target environment">
+
+Reproduce the run in a Docker container, SSH host, or cloud sandbox matching production rather than relying on your local machine.
+
+</Step>
+
+<Step title="Encode checks into a repeatable gate">
+
+Write verification steps into the skill's Verification section and rerun the gate after every edit until failures are resolved.
+
+</Step>
+
+</Steps>
+
+**Three tiers of agent proof**
+
+| Tier | What it proves | How you verify it | What it misses alone |
+| --- | --- | --- | --- |
+| Tier 1: Watch the tool fire | The agent actually invoked the tool | Read exit codes, signal notes, diffs, and raw output | A clean tool call can still produce the wrong result |
+| Tier 2: Verify the result | Output matches the live source system | Pull source counts independently and open delivered artifacts | One passing run does not prove future edits are safe |
+| Tier 3: Repeatable gate | The behavior holds across environments and changes | Run in isolated sandboxes and encode checks inside skills | Requires fixing failures rather than overriding the gate |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
 
 **Trusting the agent's summary instead of the tool's output.** A smooth "done" is not evidence. Read the exit code, the returned content, and the diff, and judge those against the task. When the agent's prose and the tool's output disagree, the output wins.
 
@@ -67,6 +118,8 @@ A repeatable gate also changes how you handle a failed run. When the check fails
 **Verifying the report instead of the result.** Watching a tool fire shows effort, not correctness. Read the result back in the system, compare it to the source, and confirm it matches what you promised, the way the client's own team would use it.
 
 **Leaving the quality check to the agent's memory.** A model improvising a verification step will skip it. Write the verification down in the skill where the procedure lives, so the agent runs your check instead of hoping to remember it.
+
+</Callout>
 
 ## Try it
 
@@ -78,6 +131,17 @@ Take the engagement you have been carrying and build its proof, on paper, before
 4. Name the gate. What repeatable check would catch a future change that silently breaks this behavior, and where would you write it down so the agent runs it every time?
 
 If you can answer all four, you can make a claim to the client and stand behind it. If your answer to number three is that you would trust the agent's report because the tool call looked clean, you are not verifying yet. You are still taking the claim on faith, and that is exactly the gap this lesson exists to close.
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Never treat an agent's prose claim as proof: verify every claim against tool outputs, exit codes, and changed artifacts
+- Run a live read-back against the source system to confirm accuracy and format before telling a client the workflow works
+- Validate in clean, isolated environments matching production rather than trusting tests that only passed on your laptop
+- Encode verification steps inside skills so repeatable checks run automatically after every change
+
+</KeyTakeaways>
 
 ## What's next
 
