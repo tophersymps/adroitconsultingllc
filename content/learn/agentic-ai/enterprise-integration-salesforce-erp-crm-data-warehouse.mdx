@@ -10,15 +10,24 @@ readTime: "19 min read"
 tags: [LLMs, AI Agents, Enterprise Integration, CRM, ERP, Data Warehousing]
 ---
 
-# Lesson 44: Enterprise Integration: Connecting Agents to Salesforce, ERP, CRM, and Data Warehouses
-
 Lesson 43 built the coding agent that operates on a filesystem and a shell, and the loop closed because the tests ran themselves. This lesson makes the agent operate on the systems of record a company depends on: Salesforce, an ERP, a CRM, and a data warehouse. That changes almost everything about how you design the seam. Writing to a repo is reversible, a diff is inspectable, and a test either passes or fails. Writing to a customer record is a business action with consequences, an audit trail, and a real owner who may have to unwind it.
 
 Most teams approach this as an integration problem: which connector, which SDK, which API endpoint. That is the small part. The large part is deciding what the agent is allowed to see and do once the connection works. Enterprise integration fails far more often on permissions, identity, and reversibility than on bit rate.
 
 The one idea to carry out: **separate the read path from the write path, connect each with the narrowest identity that can do that path's job, and make every write reversible or gated. The connection is the interface that makes the agent useful; the identity and the guardrails are the interface that make it safe. Design both, and design identity first.**[^7]
 
-## The seam: agents and systems of record
+<TLDR>
+
+- Separate the read path from the write path with distinct credentials, identities, and guardrails because reading and mutating live business records carry completely different blast radii.
+- Choose direct APIs for tight control over small operation sets, MCP servers to inherit existing warehouse governance, or managed agent platforms when data and actions share one boundary.
+- Keep data warehouse reads inside governed semantic views and Analyst tools with `read_only` enabled, least-privileged roles, and per-tool grants.
+- Prefer governed platform actions over raw record writes, gate destructive commits behind human confirmation, and audit tool graphs for cycles and tool bloat.
+
+</TLDR>
+
+## Deep Dive
+
+### The seam: agents and systems of record
 
 A system of record is the authoritative source for a given fact about the business. The CRM owns the customer relationship, the ERP owns orders, inventory, and finance, and the data warehouse holds the analytical store that these operational systems feed. When an agent needs a fact to reason over or an action to take, it reaches through a connector into one of these systems, and the connector is where the design decisions actually live.[^2]
 
@@ -28,7 +37,7 @@ The second decision is that connectors are not just plumbing. Anthropic's notes 
 
 ![The read path and the write path compared across what each touches, its identity, its blast radius, who refuses, and its guardrail](</diagrams/enterprise-integration-salesforce-erp-crm-data-warehouse/1-read-write-paths.png>)
 
-## Three shapes of connection
+### Three shapes of connection
 
 Enterprise systems connect to agents in three recognizable shapes. Most real deployments use a mix of all three, and picking which shape fits a given system is most of the architecture.
 
@@ -42,7 +51,7 @@ The rough guidance: use a direct API when you have a small, stable set of operat
 
 ![Three shapes of connection compared, direct API, MCP server, and managed agent platform, showing what each gains, what you own, and when to choose it](</diagrams/enterprise-integration-salesforce-erp-crm-data-warehouse/2-connection-shapes.png>)
 
-## The read path: a governed query into the data warehouse
+### The read path: a governed query into the data warehouse
 
 The cleanest read path in enterprise integration is the data warehouse, and the cleanest version of that path is a governed query tool, not a raw SQL shell. Snowflake's managed MCP server is the current reference for why.
 
@@ -58,7 +67,7 @@ The read path has a second risk that is easy to miss. High tool counts and broad
 
 ![Four tool-surface failure modes with the fix for each: SQL bypass on a shared server, untrusted third-party MCP servers, too many tools, and recursive tool calls](</diagrams/enterprise-integration-salesforce-erp-crm-data-warehouse/3-tool-surface-failure-modes.png>)
 
-## The write path: actions in a CRM or ERP
+### The write path: actions in a CRM or ERP
 
 Writing is where enterprise integration earns its reputation. A write into Salesforce is not return data, it is a commitment in shared business state, and the consequences of an incorrect write are not confined to the agent's run.
 
@@ -70,7 +79,7 @@ The third discipline is that the write tool is where the agent's authority is th
 
 The partnership also illustrates why the same systems appear again and again in regulated work. The expanded Anthropic and Salesforce arrangement made Claude a preferred model in Agentforce for financial services, healthcare, and life sciences, keeping sensitive data inside Salesforce's trust boundary, and the two companies point to advisors using the integration to summarize portfolios and automate consent tracking rather than to move money directly.[^6] That is the pattern worth copying: the agent gathers context and prepares an action, and the human or the governed platform commits it.
 
-## The security boundary is identity, not connectivity
+### The security boundary is identity, not connectivity
 
 Every claim this lesson has made about tools comes back to one point: the connection is how the agent gets in, and the identity is what it is allowed to do once inside. Enterprise integrations are not secured by firewalls and VPNs. They are secured by scoped identities, and the agent's identity must be scoped exactly like the most dangerous user of that system, because from the system's perspective it is a user.
 
@@ -82,7 +91,7 @@ Three rules hold across every shape of connection in this lesson.
 
 None of this is new security. It is the existing discipline of least privilege and reversible changes applied to a new kind of actor that acts fast and gets its permissions from you. The agent does not expand what the system allows. It expands how fast a given allowed action can happen.
 
-## Worked example: the order-support agent
+### Worked example: the order-support agent
 
 A support agent answers a customer's question about a late order. It needs two facts and one action: the order history from the warehouse, the account status from the CRM, and, when the customer is eligible, a case opened in the CRM. Here is the integration, with the governance on each path.
 
@@ -96,7 +105,7 @@ The whole example fits in one mental model: the agent can see exactly what it ne
 
 ![The three paths of the order-support agent: a governed warehouse read, a read-only CRM read, and a write that creates a pending case awaiting a human confirmation](</diagrams/enterprise-integration-salesforce-erp-crm-data-warehouse/4-order-support-agent.png>)
 
-## A checklist for your first enterprise seam
+### A checklist for your first enterprise seam
 
 Run these before you connect anything live.
 
@@ -107,17 +116,83 @@ Run these before you connect anything live.
 5. **Review the tool surface like it is attack surface.** Fewer tools is better, and verify every tool a third-party MCP server offers for poisoning or shadowing.[^3]
 6. **Check the graph for cycles.** A span of systems invites recursive tool calls that loop and burn money. Audit for them and set a depth cap.[^3]
 
+### Governance as the core of enterprise integration
+
+Connecting an agent to Salesforce, an ERP, a CRM, or a data warehouse is a governance problem wearing an integration costume. Separate the read path from the write path and give each its own least-privileged identity. On the read side, keep the agent inside the system's existing governance: read-only query tools, semantic views, and role-based access, so the store refuses what the agent should not see rather than trusting the prompt to. On the write side, prefer governed platform actions over raw record writes, and put a human confirmation on anything destructive or irreversible, because the effect is a change to live business data, not a diff in a repo. Then treat the tool surface as attack surface: fewer tools, verified third-party servers, and a check for recursive loops across the graph. Identity is the security boundary on every shape of connection, direct API, MCP server, or managed platform, and it is the choice you make first, not last.[^1][^2][^3][^7]
+
+The reframing that makes enterprise integration tractable is that you are not giving an agent access to a system. You are granting a given action to a narrow identity, and the action is small, readable, and reversible. Do that once for the read side and once for the write side, and the agent inherits the governance the enterprise already spent years building.
+
+### Wiring an enterprise system integration in five steps
+
+<Steps>
+
+<Step title="Split read and write paths">
+
+Assign separate tools, credentials, and least-privileged roles to read queries and write mutations so they never share one blast radius.
+
+</Step>
+
+<Step title="Pick the connection shape that inherits governance">
+
+Choose direct APIs for small custom tool surfaces, managed MCP servers to inherit data-store permissions, or managed platforms when reasoning and data live in the same trust boundary.
+
+</Step>
+
+<Step title="Lock reads inside governed views">
+
+Expose semantic views or Analyst tools with `read_only` enabled and per-tool grants rather than exposing raw SQL execution alongside governed orchestration.
+
+</Step>
+
+<Step title="Route writes through platform actions and confirmation">
+
+Use business-logic-enforcing platform actions over raw field updates, and stage destructive or costly commits as pending proposals awaiting human confirmation.
+
+</Step>
+
+<Step title="Audit tool count and recursion depth">
+
+Keep tool counts small, verify third-party MCP servers against tool poisoning or shadowing, and enforce a maximum recursion depth across interconnected agent graphs.
+
+</Step>
+
+</Steps>
+
+**Three enterprise connection shapes compared**
+
+| Connection shape | What it inherits | Key architectural trade-off |
+| --- | --- | --- |
+| Direct API | Full control over schema and endpoint shape | Best for small, stable operation sets, team builds and maintains the tool surface |
+| MCP server | Standardized discovery plus data-store access controls | Reduces integration glue, requires auditing the exposed tool list and third-party servers |
+| Managed agent platform | Reasoning engine, actions, guardrails, and data in one boundary | Minimizes guardrail gaps inside the platform, ties prompts and limits to vendor model |
+
 ## Try it
 
 1. **Map one real system's read and write paths.** Pick a CRM, ERP, or warehouse in your environment and write down, for one task, which facts are reads, which are writes, and the least-privileged role each could use. If the same role today does both, that is your first finding. Separate them on paper before wiring anything.[^7]
 2. **Replace a raw query surface with a governed view.** If your agent talks to a database, put the analyst or view in front of it, confirm the tool is read-only, and verify that asking for data outside the view is refused by the system rather than by your prompt. That refusal coming from the data store is the test that your governance is real, not decorative.[^3]
 3. **Put confirmation on one write.** Take the single most dangerous thing your agent can do today and make it a pending proposal that a human confirms. Then run the happy path and the declined path and confirm both leave the system in the expected state.[^5]
 
-## Summary
+## Pitfalls to Avoid
 
-Connecting an agent to Salesforce, an ERP, a CRM, or a data warehouse is a governance problem wearing an integration costume. Separate the read path from the write path and give each its own least-privileged identity. On the read side, keep the agent inside the system's existing governance: read-only query tools, semantic views, and role-based access, so the store refuses what the agent should not see rather than trusting the prompt to. On the write side, prefer governed platform actions over raw record writes, and put a human confirmation on anything destructive or irreversible, because the effect is a change to live business data, not a diff in a repo. Then treat the tool surface as attack surface: fewer tools, verified third-party servers, and a check for recursive loops across the graph. Identity is the security boundary on every shape of connection, direct API, MCP server, or managed platform, and it is the choice you make first, not last.[^1][^2][^3][^7]
+<Callout kind="warning">
 
-The reframing that makes enterprise integration tractable is that you are not giving an agent access to a system. You are granting a given action to a narrow identity, and the action is small, readable, and reversible. Do that once for the read side and once for the write side, and the agent inherits the governance the enterprise already spent years building.
+- **Exposing raw SQL on the same MCP server as governed tools.** Putting a SQL execution tool next to Cortex Analyst lets an MCP client bypass semantic views, verified queries, and governed orchestration.[^3]
+- **Sharing one credential across reads and writes.** Using a single broad service account lets a read-oriented prompt or retrieval flow mutate live CRM or ERP records unintentionally.[^7]
+- **Overloading or trusting unverified MCP tool lists.** Exceeding roughly 50 tools degrades tool-selection accuracy, and unverified third-party MCP servers can introduce tool poisoning or shadowing.[^3]
+- **Omitting recursion limits on cross-system graphs.** Agents invoking external MCP servers that call back into other agents can trigger unbounded loops unless recursion depth is capped.[^3]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Separate read and write integrations completely with distinct tools, least-privileged identities, and guardrails matched to each path's blast radius.
+- Select direct APIs, managed MCP servers, or managed agent platforms based on which option inherits the most existing enterprise governance with the smallest new attack surface.
+- Protect data warehouse reads behind semantic views, `read_only` execution defaults, per-tool grants, and dedicated roles rather than raw SQL shells.
+- Channel CRM and ERP mutations through governed platform actions and human confirmation gates, while capping tool counts and recursion depth across servers.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -14,7 +14,17 @@ By this point in the series you have built a platform with a policy layer, wired
 
 The one idea to carry out of this lesson: **a threat model is a working system, not a binder. Start with what you are protecting, map the trust boundaries in the agent's chain, run a defined threat set against each one, tier by the damage a success would do, and write down the risk you choose to accept.** An agent makes that discipline harder than a normal service, because everything it reads, the user prompt, a retrieved document, a tool result, becomes part of the same context that decides its next action. Untrusted data and standing instructions blend by default, and that is the structural fact every threat in this lesson leans on. [^2]
 
-## What threat modeling means for an agent
+<TLDR>
+
+- Start threat modeling with assets and hard "never-boundaries" (including context integrity and action integrity), then map every trust boundary along the prompt-to-tool execution chain.
+- Run a defined threat set covering prompt injection, tool misuse, excessive agency, and data exfiltration, cross-checked against STRIDE and MITRE ATLAS.
+- Defend with deterministic code boundaries (verified preconditions, least-privilege tool identities, default-deny policies, and boundary DLP) rather than system-prompt refusals, and record residual risk with named owners.
+
+</TLDR>
+
+## Deep Dive
+
+### What threat modeling means for an agent
 
 Threat modeling is a structured, repeatable way to understand the security characteristics of a system from an attacker's point of view. The OWASP threat modeling cheat sheet frames the whole process with four questions every session must answer: what are we working on, what can go wrong, what are we going to do about it, and did we do a good enough job. [^1] Those four questions have driven threat modeling across decades of conventional software, and they still apply. What has changed is what the answers look like.
 
@@ -22,7 +32,7 @@ Traditional software treats untrusted input as data, something separate from the
 
 Those three properties do not create brand-new categories of attack. They take familiar risks and give them unfamiliar forms. Microsoft names the results directly: prompt injection and indirect prompt injection through external data, misuse of tools, privilege escalation through chaining, silent data exfiltration, and confidently wrong outputs treated as fact. [^2] Read that sentence again, because it is the syllabus of this lesson.
 
-## Start with assets, not attacks
+### Start with assets, not attacks
 
 The most common mistake in agent threat modeling is jumping straight to the attack list. You cannot decide what to protect against prompt injection until you have said what the injection is meant to reach. Microsoft's guidance is explicit on the order: effective AI threat modeling starts by being explicit about what you are protecting, and in an AI system the assets extend well beyond databases and credentials. [^2] The asset list for an agent includes user safety, because an agent can generate guidance that influences a real action; user trust in the outputs; the privacy of sensitive user and business data; the integrity of the prompts, instructions, and contextual data the agent reasons over; and the integrity of the agent's actions and their downstream effects. [^2]
 
@@ -30,7 +40,7 @@ The assets exercise forces the honest question that most teams never ask: what a
 
 Because agents are probabilistic and act through tools, the asset list also has to include the things that are easy to under-protect: correctness of the agent's actions and the hidden state it accumulates. A leaked credential in a log file is a confidentiality failure you can see. A poisoned instruction quietly riding inside a retrieved policy document is an integrity failure that changes every decision that follows, and it is far easier to miss.
 
-## Map the trust boundaries in the chain
+### Map the trust boundaries in the chain
 
 Once the assets are named, draw the system as it actually operates, not as the design doc describes it. An agent is a chain, and the OWASP cheat sheet's advice to model with data flow diagrams and mark every trust boundary applies to agents with one crucial addition: the trust boundary sits inside the agent itself. [^1]
 
@@ -42,7 +52,7 @@ The boundary matters because of how the trust question gets answered on each sid
 
 Each trust boundary in the chain gets its own read. The boundary between an external caller and the agent decides who can talk to it at all. The boundary between a retrieved data source and the context decides whether that source's words can steer the agent. The boundary between the model and a tool decides whether the model's output, which can be coaxed, is checked before it becomes an action. The boundary between a tool and its downstream system decides what that tool is allowed to do. Mark all of them, and for each one ask where injected or attacker-controlled content could cross it.
 
-## Run the threat set
+### Run the threat set
 
 With the assets and boundaries drawn, you need a defined list of what to test against them. The OWASP LLM Top 10 for 2025 is the checklist, and the two that dominate an agent's risk surface are the ones this lesson leans on hardest. Prompt injection, LLM01, is ranked the top vulnerability in AI systems, and in an agent it is amplified because every tool call is a chance for the injected instruction to become an action. [^3][^6] Excessive agency, LLM06, is the gap between what the agent is technically able to do and what it should be allowed to do, and it is the reason a single injection can become a damaging action. [^6] An agent that has too many tools, too-broad permissions, or too much autonomy converts every injection or every mistake into a wider blast radius. AWS's prescriptive guidance for agentic security treats this as the first-line control: determine agent scoping and use deterministic execution logic unless AI is needed, so the design starts with the smallest viable capability surface. [^5]
 
@@ -54,7 +64,7 @@ Spoofing becomes agent implied identity: one agent presents itself as another, o
 
 MITRE ATLAS is the companion vocabulary for the same exercise, because it maps the real attack techniques and tactics against AI systems the way MITRE ATT&CK maps conventional malware, from reconnaissance through initial access right down to exfiltration and impact. [^4] Where STRIDE makes you brainstorm by security property, ATLAS makes you check whether the actual techniques an adversary would use, prompt injection, tool poisoning, exfiltration through a tool call, are covered. In the piece I read for the previous lesson, one real-world threat-modeling exercise used a knowledge base of these techniques and found nine distinct threats on a small agent scaffold, the most dangerous of which was a prompt injection that flowed straight into a tool dispatcher with no permission model, effectively giving a crafted message an authenticated reach into file read, shell execution, and database queries. [^7] That is the finding a proper boundary map is built to surface: the injected input crossed from the context into the action plane with nothing in between.
 
-## The four threat classes an autonomous agent invites
+### The four threat classes an autonomous agent invites
 
 The broad taxonomy collapses into four classes that cover most of what will actually hurt your agent, and each maps to a control you already met earlier in this series.
 
@@ -68,7 +78,7 @@ The broad taxonomy collapses into four classes that cover most of what will actu
 
 ![The four threat classes an autonomous agent invites, each mapped to the control this series already built: prompt injection to injection defense, tool misuse to the policy-layer allowlist, excessive agency to least-privilege scoping, and data exfiltration to boundary data-loss watching](</diagrams/security-threat-model-full-review-for-agent-systems/3-four-threat-classes-controls.png>)
 
-## Worked example: the refund agent, attacked and defended
+### Worked example: the refund agent, attacked and defended
 
 Put the whole model on one concrete system we have visited before: a customer support agent. The form is small. It can read the incoming request, retrieve a policy document, update a CRM row, and call a refund tool against the payment system. The user side is a customer email. The policy document is the retrieved content.
 
@@ -82,7 +92,7 @@ The refund tool is gated behind a hard condition that no prompt can override: a 
 
 What stops the attack is not the model being told to be careful. What stops it is that the action the injection wanted, issuing a refund, is unachievable from where the agent sits. The injection can move the model's intent, and it cannot move the deterministic boundaries the model cannot override. That is the whole lesson in practice: the injection targets the model, and the defense lives in the wiring around the model. [^6]
 
-## Turn it into a written security review
+### Turn it into a written security review
 
 A threat model that stays inside your head is a conversation, not a system. The audit output is a written review with a row per threat, and the discipline of writing it down is what makes it auditable and re-runnable. Each row names the threat, the trust boundary it crosses, the asset it reaches, the control that stops it, and the residual risk you accept if you choose not to control it.
 
@@ -92,46 +102,90 @@ The review re-runs on change, not on a calendar alone. OWASP is clear that threa
 
 ![The security review as a written, re-runnable audit: map the boundaries, run the threat set, tier by actual risk, write the residual risk you accept, and re-run whenever the agent grows a tool or a boundary moves](</diagrams/security-threat-model-full-review-for-agent-systems/5-security-review-audit-pipeline.png>)
 
-## The pitfalls to avoid
+### How to run the review, step by step
 
-The first is modeling the design doc instead of the running system. If you draw the architecture the way it was intended and the retrieval source, the tool grant, or the identity is different in production, every threat after that is aimed at a system that does not exist. Ground the review in the data flow as it actually operates. [^2]
+<Steps>
 
-The second is protecting only the obvious asset. If your asset list stops at databases and credentials, you will protect confidentiality and miss the two that do the lasting damage in an agent: the integrity of the context the model reasons over, and the integrity of the actions it takes. A poisoned instruction is an integrity failure that silently compromises every later decision.
+<Step title="Draw the boundary in a data flow diagram">
 
-The third is treating the model as the control. Telling the system prompt to refuse dangerous actions is not a control, because the component being told to decide is the component that can be influenced. The bound must be in deterministic code that the injection cannot reach. This is the excessive-agency lesson from OWASP and the repeated theme of this course: constrain the capability, and the influence has nowhere to land. [^6]
+Map the agent as it actually runs, marking every trust boundary with the direction data crosses it and every point where untrusted content can enter. [^1][^2]
 
-The fourth is skipping the residual-risk record. A threat model where someone says we will deal with it later and nobody writes down who owns that decision is a plan to forget the risk on purpose. Every accepted risk needs a name and a reason, or it is not a decision, it is an omission.
+</Step>
 
-## How to run the review, step by step
+<Step title="Name the assets and the never-boundaries">
 
-1. **Draw the boundary a data flow diagram** of the agent as it actually runs, and mark every trust boundary with the direction data crosses it and where untrusted content can enter. [^1][^2]
-2. **Name the assets and the never-boundaries.** Write the thing this agent must never do, and the assets, including context integrity and action integrity, that a success would reach. [^2]
-3. **Run the threat set against each boundary.** Walk prompt injection, tool misuse, excessive agency, and data exfiltration, and check them with STRIDE and against the MITRE ATLAS technique list. One row per threat, one boundary each. [^1][^3][^4][^6]
-4. **Assign a control to every threat you mitigate.** Point each one at a real mechanism from this series: a policy-layer allowlist, an identity with no permission, a deterministic verify step, a data-loss watch on the boundary, a token budget. [^5]
-5. **Tier by impact and decide the residual.** Rank by the damage a success would do, and for anything you do not control, write the accepting owner and the reason. [^1]
-6. **Re-run on change.** Any change to a tool, a model, a retrieval source, or an identity reopens the review, because the boundary moved. [^1]
+Write down the single action this agent must never take, alongside the assets a successful attack would reach, including context integrity and action integrity. [^2]
 
-## The pattern to take away
+</Step>
 
-1. **A threat model names what to protect before it names what to fear.** Start with assets and never-boundaries, then map the trust boundaries in the actual chain. [^2]
-2. **The trust boundary sits inside the model.** Everything the agent reads joins the context that chooses its next action, and untrusted data and standing instructions blend by default. [^2][^3]
-3. **Run a defined threat set.** Prompt injection, tool misuse, excessive agency, and data exfiltration, cross-checked with STRIDE and MITRE ATLAS, cover the realistic surface. [^3][^4][^6]
-4. **Constrain the capability, not the model's mood.** The injection moves model intent; only deterministic boundaries can stop the action it wants. [^6]
-5. **Write the residual risk down.** A review that records who accepted each remaining risk is the auditable system; a review that mitigates everything is theater. [^1]
+<Step title="Run the threat set against each boundary">
 
-If you walk away with one skill, it is the ability to produce, on demand, a written threat model for a given agent: name the assets, draw the boundaries, run the threat set, and record what you chose to accept. That single document, current and owned, is what separates an agent that happens to be secure from an operation that can prove it, and audit it, and re-run it the day the agent grows a tool.
+Walk prompt injection, tool misuse, excessive agency, and data exfiltration across every trust boundary, cross-checking with STRIDE and the MITRE ATLAS technique list. [^1][^3][^4][^6]
+
+</Step>
+
+<Step title="Assign a deterministic control to each mitigated threat">
+
+Map each mitigated threat to a concrete mechanism such as a policy-layer allowlist, a scoped identity without dangerous grants, a deterministic verify step, boundary DLP, or a token budget. [^5]
+
+</Step>
+
+<Step title="Tier by impact and record residual risk">
+
+Rank threats by the damage a success would cause, and for any threat you do not fully mitigate, record the accepting owner and the rationale. [^1]
+
+</Step>
+
+<Step title="Re-run on change">
+
+Treat any addition of a tool, model switch, retrieval source change, or identity change as a trigger to reopen and re-run the threat model because the boundary moved. [^1]
+
+</Step>
+
+</Steps>
+
+**Four agent threat classes mapped to deterministic controls**
+
+| Threat class | How it exploits the chain | Deterministic control |
+| --- | --- | --- |
+| Prompt injection (direct and indirect) | User text or retrieved content steers model intent inside the shared context | Isolate untrusted content, version prompts, and enforce layered input checks [^3][^5] |
+| Tool misuse | Model invokes an unintended tool or passes arguments exceeding intent | Policy-layer allowlist checking every tool call at the gateway boundary [^5] |
+| Excessive agency | Broad tool grants or autonomy turn mistakes or injections into high-impact actions | Narrowest toolset, read-only defaults, deterministic verification, and human approvals [^6] |
+| Data exfiltration | Secrets or sensitive data leave via tool arguments, outbound calls, logs, or replies | Boundary DLP watching inbound and outbound flows plus keeping secrets out of context [^2][^4] |
+
+### Putting the threat model to work
+
+An agent's security review starts differently from a web service's, because the model treats the user prompt, retrieved documents, and tool results as one input stream that decides the next action, and untrusted data and instructions blend by default. [^2] The process is still the classic one: name the assets and the never-boundaries, map the trust boundaries in the data flow, then run a defined threat set against each one and tier by impact. [^1][^2] The four classes an autonomous agent invites are prompt injection including indirect injection through retrieved content, tool misuse, excessive agency, and data exfiltration, and each maps to a control this series already built: injection defense, policy-layer allowlists, least-privilege scoping, and boundary data-loss watching. [^3][^5][^6] STRIDE re-read as though each category threatens the agent's context and action chain, and MITRE ATLAS checks the real techniques an adversary would use. [^1][^4] The controls that stop an attack are the deterministic ones the model cannot override, not the refusal instructions the injection can influence. [^6] The written review records each threat, the boundary it crosses, and the residual risk a named owner accepts, and it re-runs whenever a tool, model, or boundary changes. [^1] A threat model that changed one tool, one quota, or one approval is a working system, and that is the test to hold every review to.
 
 ## Try it
 
 Take an agent you have running or a design you are about to build, and produce its security review on paper before you touch another line of configuration. Start by drawing the boundary as a data flow diagram and marking, in red, each place where untrusted content can enter the context. Then write the assets and the one never-boundary: the single action this agent must be structurally unable to take. Next, run the four threat classes against each boundary and write a row for each: threat, boundary, asset reached, and the control from this series that stops it. Where you find a threat with no clean control, decide between accepting it with a named owner and redesigning the scope, and write that decision down. Last, list the three changes, a new tool, a model switch, a new retrieval source, that would each force a re-review. You should end with a one-page threat model: the boundary map, the never-boundary, the threat rows, and the recorded residual risk, the document a real security review is supposed to produce.
 
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Modeling the design doc instead of the running system.** If you draw the architecture the way it was intended while the production retrieval source, tool grant, or identity differs, every threat targets a system that does not exist; ground the review in the live data flow. [^2]
+- **Protecting only the obvious asset.** Stopping your asset list at databases and credentials protects confidentiality while missing context integrity and action integrity, where a poisoned instruction silently compromises every downstream decision.
+- **Treating the model as the control.** Telling the system prompt to refuse dangerous actions is not a control because the component deciding is the component that can be steered; constrain capability in deterministic code that injection cannot override. [^6]
+- **Skipping the residual-risk record.** Deferring an unmitigated risk without naming who owns the decision is an omission, not governance; every accepted risk needs a named owner and a written rationale.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Start every agent threat model with assets and hard never-boundaries before mapping trust boundaries in the live data flow, recognizing that the prompt assembly pipeline places the primary boundary inside the model context where data and instructions blend. [^2][^3]
+- Evaluate every boundary against prompt injection, tool misuse, excessive agency, and data exfiltration, cross-checked systematically with STRIDE and MITRE ATLAS techniques. [^3][^4][^6]
+- Defend by constraining capability rather than persuading the model: deterministic precondition checks, least-privilege tool identities, default-deny gateway policies, and boundary DLP stop attacks even when model intent is hijacked. [^6]
+- Maintain the security review as a living audit record that logs each threat, control, and named residual-risk acceptance, and re-run it whenever a tool, model, retrieval source, or identity changes. [^1]
+
+</KeyTakeaways>
+
 ## What's next
 
 This lesson gave you the threat model that says what can go wrong and how to audit against it. The controls you bound your agent with will not always hold, an injection will land, a model will be confidently wrong, data will move. Lesson 75 turns to what happens after that. It covers incident response for agent systems: how to detect and contain hallucinations that produce a harmful action, how to trace and limit a data leak once the boundary has been crossed, how to roll an agent or its state back to a known-good point, and how to run a postmortem that turns one failure into a fix across the whole operation. Where this lesson asked what an attacker could make the agent do, the next one asks what you do when it happens anyway, and how you make sure it does not happen the same way twice. Ship your threat model now, so the incident-response playbook has a boundary map to point at.
-
-## Summary
-
-An agent's security review starts differently from a web service's, because the model treats the user prompt, retrieved documents, and tool results as one input stream that decides the next action, and untrusted data and instructions blend by default. [^2] The process is still the classic one, name the assets and the never-boundaries, then the trust boundaries in the data flow, then run a defined threat set against each one and tier by impact. [^1][^2] The four classes an autonomous agent invites are prompt injection including indirect injection through retrieved content, tool misuse, excessive agency, and data exfiltration, and each maps to a control this series already built: injection defense, policy-layer allowlists, least-privilege scoping, and boundary data-loss watching. [^3][^5][^6] STRIDE re-read as though each category threatens the agent's context and action chain, and MITRE ATLAS checks the real techniques an adversary would use. [^1][^4] The controls that stop an attack are the deterministic ones the model cannot override, not the refusal instructions the injection can influence. [^6] The written review records each threat, the boundary it crosses, and the residual risk a named owner accepts, and it re-runs whenever a tool, model, or boundary changes. [^1] A threat model that changed one tool, one quota, or one approval is a working system, and that is the test to hold every review to.
 
 [^1]: cheatsheetseries.owasp.org. [Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html)
 [^2]: Microsoft Security Blog, "Threat modeling AI applications" (February 2026). https://www.microsoft.com/en-us/security/blog/2026/02/26/threat-modeling-ai-applications/

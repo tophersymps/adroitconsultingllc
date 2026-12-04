@@ -10,15 +10,24 @@ readTime: "9 min read"
 tags: [LLMs, AI Agents]
 ---
 
-# Lesson 9: Function-Calling Parity Across OpenAI, Azure, Anthropic, Gemini, and Local Models
-
 Lessons 7 and 8 built one correct tool schema and made it fail well. This lesson answers the question that hits every team the moment they stop pointing an agent at a single provider: *does my tool-calling code still work when I switch from OpenAI to Anthropic, or from Azure to a local model?*
 
 The short answer is no, not by default. Every major provider supports function calling, but each invented its own wire format, and the differences sit exactly where your code touches the API. Function-calling parity means understanding those differences well enough to build one internal contract that survives provider swaps. [^1]
 
 The one idea to take from this lesson: **treat your canonical tool schema as the source of truth, and treat each provider's wire format as a dialect your adapter layer translates to and from.** Schemas are portable. Wire formats are not. [^2]
 
-## Terminology is the first trap
+<TLDR>
+
+- Keep one canonical JSON Schema tool definition as your source of truth and isolate provider wire formats behind per-provider serializers and parsers.
+- Expect wire differences in four spots: request field (`tools` vs `function_declarations`), schema dialect (JSON Schema vs OpenAPI-style), response wrapper, and argument type (JSON string vs native dictionary).
+- Treat local models as a behavioral wildcard: `--jinja` and `parallel_tool_calls: true` buy OpenAI wire parity, not guaranteed valid nested arguments.
+- Validate parsed arguments on every call before execution so silent structural failures cannot pass a fallback router unnoticed.
+
+</TLDR>
+
+## Deep Dive
+
+### Terminology is the first trap
 
 The providers do not even agree on what to call the feature, and that naming difference is a warning sign about how far apart the implementations drifted. [^1]
 
@@ -28,7 +37,7 @@ The providers do not even agree on what to call the feature, and that naming dif
 
 When a teammate says "the model called the function," pin down which provider and which wire shape they mean. The words are loose; the JSON is not.
 
-## The wire-format map
+### The wire-format map
 
 The practical differences show up in four places: how you declare a tool in the request, what schema dialect you use, how the model signals a call in the response, and how the arguments come back. Here is the map. [^1]
 
@@ -45,31 +54,31 @@ The response-arguments row is where most portability bugs hide. OpenAI returns t
 
 ![The function-calling wire format across OpenAI or Azure, Anthropic, and Gemini: same feature, different request fields, schema dialects, response fields, and arguments formats, with the arguments row highlighted as the portability bug hotspot.](</diagrams/function-calling-parity-across-providers/1-wire-format-map.png>)
 
-## The four providers, read one by one
+### The four providers, read one by one
 
-### OpenAI
+#### OpenAI
 
 OpenAI sends tools as an array of objects wrapped in `{"type":"function","function":{...}}`, declares the schema under `parameters`, and returns calls in `response.choices[0].message.tool_calls`. Each call has an `id`, a `function.name`, and `function.arguments` as a JSON string. You append a `{"role":"tool","tool_call_id":...}` message with the result to continue the turn. OpenAI's docs show the full five-step loop: define tools, prompt, execute, return results, prompt again. [^3]
 
 The `tool_choice` parameter gives explicit control: `auto`, `none`, or `required`. `required` forces a tool call even when the query could be answered from training data, which adds latency and invites incorrect calls; reserve it for flows that genuinely require tool execution. [^1]
 
-### Azure OpenAI
+#### Azure OpenAI
 
 Azure is the easy case for parity because it runs the same model family and speaks the same chat-completions wire format as OpenAI. The differences are deployment plumbing, not schema. You point the OpenAI client at `https://YOUR-RESOURCE.openai.azure.com/openai/v1/`, pass a *deployment name* where you would pass a model name, and call `chat.completions.create` with the identical `tools` and `tool_choice` structure. [^4]
 
 Two Azure-specific constraints matter. First, the API is versioned, and some capabilities (parallel function calling, strict structured outputs) require specific API versions; parallel function calling landed in `2023-12-01-preview` and structured outputs require `2024-08-01-preview` or later. Second, Azure currently limits tool or function descriptions to 1,024 characters, so a long description that fits on OpenAI may need trimming. [^4]
 
-### Anthropic
+#### Anthropic
 
 Anthropic declares tools as an array of `{name, description, input_schema}` and uses `input_schema` where OpenAI uses `parameters`. The semantics are the same JSON Schema, but the field name differs. Responses embed a `tool_use` block in the `content` array with `name` and `input`; the arguments arrive as a native dictionary, not a JSON string. [^2] [^5]
 
 Anthropic also has a Tool Search feature for large registries: instead of sending every tool on every request, it searches for the relevant subset, cutting token overhead when you register hundreds of tools at the cost of a little extra latency on the first request. [^1]
 
-### Google Gemini
+#### Google Gemini
 
 Gemini declares functions under `function_declarations` (or `functionDeclarations` in the client SDK) and, critically, uses an OpenAPI-style schema rather than strict JSON Schema. Some schema constructs that are valid JSON Schema are not valid here, so you cannot assume a tool that validated on OpenAI will validate unchanged on Gemini. The model returns a `function_call` part with `name` and `args` as a native object, and you hand results back in a `functionResponse` part. Gemini handles parallel calls well. [^6] [^1]
 
-## Local models are the parity wildcard
+### Local models are the parity wildcard
 
 Local serving is where parity gets interesting, because the wire format can match but the behavior cannot be assumed. llama.cpp's `llama-server` exposes an OpenAI-compatible `/v1/chat/completions` endpoint, so a client written for OpenAI can often point at a local model with little or no change. [^7]
 
@@ -79,7 +88,7 @@ In short, a local model can speak the OpenAI dialect, but whether it actually pr
 
 ![Why local models are the parity wildcard: enabling OpenAI-style calls takes the jinja flag with a tool-aware template plus parallel tool calls enabled, but wire parity never guarantees behavioral parity, as the Fortress Qwen empty-braces failure showed.](</diagrams/function-calling-parity-across-providers/2-local-models-parity.png>)
 
-## The adapter pattern: one schema, many dialects
+### The adapter pattern: one schema, many dialects
 
 The reason this lesson exists is that you should never write five copies of your agent logic. The durable pattern is a thin adapter layer. [^1]
 
@@ -92,7 +101,7 @@ Managed gateways and the Model Context Protocol automate much of this normalizat
 
 ![The adapter pattern: one canonical tool schema is serialized into each provider's wire format and parsed back into a single normalized result, so a provider swap is a config change plus the same adapter, never a rewrite.](</diagrams/function-calling-parity-across-providers/3-adapter-pattern.png>)
 
-## Worked example: the Fortress hybrid stack
+### Worked example: the Fortress hybrid stack
 
 This is not hypothetical at Adroit. The Fortress runs a hybrid inference stack: cloud frontier models for kanban agent workers, and a local llama.cpp server (Qwen 35B-A3B MoE, Q4_K_M, port 8080) for free-text background subsystems such as context compression and triage. [^8]
 
@@ -100,17 +109,79 @@ That split exists precisely because of a parity failure. The local Qwen model be
 
 On the cloud side, the Fortress's Hermes agents define their tools (`web_search`, `write_file`, `patch`, `terminal`) as JSON schemas in a built-in registry organized into toolsets. That registry is the canonical schema layer; when an adapter is added for a new provider, the tool definitions themselves do not change. [^9]
 
-## The pitfall to avoid
+### Building a provider-portable tool layer in five steps
 
-Assuming that because two providers both support function calling, the same code and schema behave the same on both. Parity failures come in three flavors. Wire-format drift: OpenAI's arguments string vs Anthropic's dictionary, which crashes a parser that assumes one shape. Schema-dialect drift: a strict-JSON-Schema tool that Gemini rejects because it uses OpenAPI-style declarations. And behavioral drift: a provider that accepts your tools but returns malformed or incomplete arguments, which a fallback router cannot detect because the call returned successfully. [^1] [^7]
+<Steps>
 
-Treat "it works on OpenAI" as a claim to verify per provider, not a property that transfers. Test each adapter against its own provider, and validate every parsed argument before you execute a tool.
+<Step title="Define one canonical tool registry">
+
+Store each tool's name, description, and JSON Schema parameters once in your codebase so provider swaps never duplicate tool definitions.
+
+</Step>
+
+<Step title="Implement per-provider serializers">
+
+Translate the canonical schema into OpenAI's `parameters`, Anthropic's `input_schema`, or Gemini's OpenAPI-style `function_declarations`, honoring limits like Azure's 1,024-character description cap.
+
+</Step>
+
+<Step title="Normalize every provider response">
+
+Parse OpenAI's JSON arguments string with `json.loads` or `JSON.parse`, unwrap Anthropic's `tool_use` content block, and copy Gemini's native `args` into one internal call object.
+
+</Step>
+
+<Step title="Validate parsed arguments before execution">
+
+Run schema validation on every normalized call before executing the tool so malformed or empty arguments are caught even when the HTTP call succeeded.
+
+</Step>
+
+<Step title="Verify each provider and local tier separately">
+
+Test every adapter against its live target model, keeping structured-output-gated workflows on verified tiers and reserving unverified local setups for free-text subsystems.
+
+</Step>
+
+</Steps>
+
+**Provider parity constraints and runtime trade-offs**
+
+| Target | Primary parity constraint | Operational watch-out |
+|---|---|---|
+| OpenAI | Returns arguments as a JSON string | Forcing `tool_choice: required` adds latency and invites bad calls |
+| Azure OpenAI | Shares OpenAI wire format via deployment name | Requires API version pinning and a 1,024-char description cap |
+| Anthropic | Uses `input_schema` and native dict `tool_use` blocks | Tool Search cuts large-registry tokens at slight first-turn latency |
+| Google Gemini | Requires OpenAPI-style `parameters` schema | Strict JSON Schema constructs may fail validation unchanged |
+| Local `llama-server` | Needs `--jinja`, tool-aware template, and `parallel_tool_calls: true` | Aggressive KV-cache quantization can yield empty or broken nested JSON |
 
 ## Try it
 
 1. **Build a two-provider adapter.** Define one canonical tool (say, `lookup_customer`) and write a serializer that emits both OpenAI's `parameters` shape and Anthropic's `input_schema` shape. Send the same request to both providers and diff the response structures. [^2]
 2. **Parse the arguments safely.** Given a raw response from each provider, normalize it to one internal object. Confirm your OpenAI path runs `json.loads` on the arguments string and your Anthropic path does not, then wire both into a single dispatch function. [^1]
 3. **Point a client at a local model.** Start `llama-server --jinja` with a tool-aware model, then send an OpenAI-style request over `/v1/chat/completions`. Enable `parallel_tool_calls: true` and compare reliability against a cloud provider for the same tool. [^7]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Wire-format drift.** Treating OpenAI's JSON arguments string like Anthropic's native dictionary crashes your parser as soon as traffic moves between providers. [^1]
+- **Schema-dialect drift.** Assuming a strict JSON Schema validated on OpenAI will pass on Gemini ignores Gemini's OpenAPI-style declaration rules and Azure's 1,024-character description limit. [^1] [^4]
+- **Behavioral drift.** Routing structured tool-gated work to a local model solely because `llama-server` speaks OpenAI JSON can silently emit empty `{}` arguments that pass HTTP checks and break downstream gates. [^7] [^8]
+- **Unverified portability.** Treating "it works on OpenAI" as a transferable guarantee instead of testing each adapter and validating every parsed argument before execution leaves parity bugs hidden until failover. [^1] [^7]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Own one canonical JSON Schema tool registry and isolate OpenAI, Azure, Anthropic, and Gemini differences inside thin serializer and parser adapters.
+- Account for the four wire divergences upfront: request wrapper, schema dialect (`JSON Schema` vs OpenAPI-style), response block shape, and string vs native-object arguments.
+- Separate wire-format parity from behavioral parity on local servers (`llama-server --jinja`) and gate structured-output workflows behind verified model tiers and runtime argument validation.
+- Use MCP or managed gateways when you want standardized tool discovery and schema translation without maintaining bespoke adapters per client.
+
+</KeyTakeaways>
 
 ## What's next
 

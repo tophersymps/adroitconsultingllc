@@ -14,7 +14,17 @@ A single store cannot hold everything an agent eventually has to remember. Lesso
 
 That storage layer is the subject of this lesson. You meet three ways to build it: vector memory, knowledge graphs, and hybrids that combine the two. Each is good at a different kind of recall, and the mistake most teams make is committing to one before they know the shape of the questions they are asking. I am going to keep one question running through the whole lesson: what is the agent really being asked to remember and retrieve? Broad and fuzzy, precise and relational, or both?
 
-## Vector memory: the default for a reason
+<TLDR>
+
+- Match the memory backend to the question shape: vector memory handles broad semantic similarity, knowledge graphs handle explicit multi-hop relationships, and hybrid stores combine both.
+- Vector search misses transitive links such as A to B to C and can crowd the context window with related-but-irrelevant chunks, whereas knowledge graphs require schema design, entity extraction, and population before returning answers.
+- Production hybrid architectures like GraphRAG and Mem0 use vectors as the fast entry point and graph traversal for depth, layered incrementally starting from a vector store.
+
+</TLDR>
+
+## Deep Dive
+
+### Vector memory: the default for a reason
 
 Vector memory is the closest thing the field has to a default. The idea is the one you already met in the embedding and RAG lessons. An embedding model maps text to a high-dimensional vector, and nearby vectors mean similar meaning. Store those vectors in a vector database and retrieval becomes a nearest-neighbor search: give me the memories most similar to this query. [^4]
 
@@ -28,7 +38,7 @@ It also has a structural blind spot, and you should know it before you bet the w
 
 The honest summary is that vector memory is the right foundation for most agents, and the wrong only tool for agents whose questions depend on relationships.
 
-## Knowledge graphs: memory as typed relationships
+### Knowledge graphs: memory as typed relationships
 
 A knowledge graph stores facts as entities connected by named relationships. Picture nodes and edges. A node for a customer, a node for a contract, an edge labeled signed between them, another labeled owned-by tying the contract to a team. Neo4j puts the model plainly: facts and entities are nodes with attributes, connected by typed relationships that carry their own attributes. [^3]
 
@@ -40,7 +50,7 @@ The payoff is multi-hop reasoning and explainability. Following an approval chai
 
 Temporal graphs push this further by recording not just a fact but when it was true. The Zep team's Graphiti is a temporally-aware knowledge graph engine that synthesizes unstructured conversational data and structured business data while preserving historical relationships, so the agent can distinguish "this customer is on the enterprise plan" from "this customer was on the enterprise plan last quarter." [^1] In the Deep Memory Retrieval benchmark Zep scored 94.8% to MemGPT's 93.4%, and on the harder LongMemEval it reported accuracy improvements of up to 18.5% while cutting response latency by 90% relative to baselines, with the largest gains on cross-session synthesis and long-term context maintenance. [^1] The design note worth keeping: memory that forgets its own history cannot tell you when a rule stopped applying.
 
-## Hybrid stores: vectors for the entry point, graphs for the depth
+### Hybrid stores: vectors for the entry point, graphs for the depth
 
 Pick one store and you inherit the other's blind spot. The pattern production teams actually converge on is a hybrid: use vectors to find the entry points, then traverse the graph outward from those points to pull the precise relational context. [^4]
 
@@ -52,7 +62,7 @@ The most ambitious version takes the hybrid idea further and stops trying to fit
 
 ![Three memory backends compared: vector memory answers broad and fuzzy recall, knowledge graphs answer precise and relational recall, and hybrid stores pair vectors for the entry point with a graph for the depth](</diagrams/agent-memory-at-scale-vector-kg-hybrid-stores/1-three-stores-comparison.png>)
 
-## A decision pattern, not a religion
+### A decision pattern, not a religion
 
 Reading surveys in this space, the least useful posture is asking which store is best and expecting one answer. The useful posture is matching the store to the question. [^4]
 
@@ -64,7 +74,7 @@ Reading surveys in this space, the least useful posture is asking which store is
 
 The practical recommendation from the MachineLearningMastery survey is layered and honest: start agent memory with a vector store for conversational grounding, then introduce a knowledge graph for high-value entities and core operational relationships as the reasoning demands grow. [^4] It is a growth path, not a rewrite, and that is the reason it survives contact with real roadmaps.
 
-## Worked example: routing a support agent's memory to the right store
+### Worked example: routing a support agent's memory to the right store
 
 Let me make it concrete with a support agent that has handled tickets for three months. The point is to see the three stores each carrying the memory they are good at, not a single store trying to do everything.
 
@@ -82,13 +92,49 @@ Step 5: keep the memory honest at scale. Add a consolidation pass so the small f
 
 That five-step picture is not exotic. It is the memory stack a serious agent eventually needs, and starting with a vector store, then bolting on a graph for the high-value relationships, is the cheapest path to it.
 
-## The other failure mode: a graph with nothing to connect
+### Designing memory at scale in five steps
 
-Vector-at-all-costs is the common failure, but the mirror image bites as well: building a knowledge graph for data that has no meaningful relationships in it. If your agent only ever answers simple recall questions, a graph is overhead. You pay for entity extraction, schema design, and graph maintenance, and you get back precision you did not need. [^4] The tell is whether your questions follow paths. If they do, the graph earns its complexity. If they do not, it is a more expensive way to do what a vector store already did, and the cold-start cost will sting every time someone waits for it to populate. [^4]
+<Steps>
 
-## Summary
+<Step title="Classify the agent's real questions">
 
-Memory at scale is a routing problem as much as a storage problem. Vector memory is the fast, fuzzy default, and it is right for broad semantic recall. Knowledge graphs bring typed relationships and auditable traversal, and they are right when questions run along explicit paths. Hybrid stores are the production standard because most workloads need both: vectors find the entry point, the graph resolves the depth. Start with a vector store, add a graph for the high-value relationships your questions actually traverse, and let a router or a two-step retrieval decide which one answers each turn.
+Separate workload queries into broad, fuzzy recall versus precise, path-following relational questions before choosing a storage backend.[^4]
+
+</Step>
+
+<Step title="Start with vector memory for grounding">
+
+Embed conversations, documentation, and resolved ticket threads in a vector store so the agent gets fast, paraphrase-tolerant recall on most turns with low setup cost.[^4]
+
+</Step>
+
+<Step title="Model high-value entities and edges in a graph">
+
+Extract core entities such as customers, contracts, teams, and approvers into nodes and typed relationships so multi-hop traversals answer ownership and approval chains accurately.[^3][^4]
+
+</Step>
+
+<Step title="Route or combine vectors and graph traversal">
+
+Use a query router to send fuzzy recall to vectors and relational queries to the graph, or seed graph traversal from vector entry points as in GraphRAG and Mem0.[^2][^3][^4]
+
+</Step>
+
+<Step title="Consolidate and timestamp changing facts">
+
+Run consolidation passes that demote superseded facts in temporal graphs and prune stale episodic records so larger memory stores do not preserve outdated state.[^1]
+
+</Step>
+
+</Steps>
+
+**Comparison of memory backends at scale**
+
+| Backend | Best suited question shape | Primary strengths | Key cost or blind spot |
+| --- | --- | --- | --- |
+| Vector memory | Broad semantic recall and fuzzy wording | Fast across billions of vectors, paraphrase-tolerant, low setup cost[^4] | Misses transitive multi-hop links (A to B to C) and can inject related noise[^4] |
+| Knowledge graph | Explicit relational paths, dependencies, and approvals | Auditable node-edge traversal, grounded answers, optional temporal history[^1][^3][^4] | Upfront ontology design, entity-extraction pipeline, and cold-start population cost[^4] |
+| Hybrid store | Mixed fuzzy and multi-hop workloads | Uses vectors as entry points and graph traversal for depth and explainability[^2][^3][^4] | Adds routing or two-step retrieval plus ongoing consolidation across both stores |
 
 ## Try it
 
@@ -97,6 +143,28 @@ Memory at scale is a routing problem as much as a storage problem. Vector memory
 2. Draw the graph before building it. Pick the two most relational questions from step one and sketch the entities and typed edges they need. A customer, a contract, an approver, and the edges signed, approved-by, owned-by are enough to see the shape. If you cannot name the edges, the question may not actually be relational. [^4]
 
 3. Route one query end to end. Take a real question, run a vector search to find candidate entities, then traverse one hop outward from the top match and write down what the graph adds that the vector result alone did not. The answer to "what did the graph add" is your justification for keeping it. [^3]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Building a knowledge graph for data with no meaningful relationships.** When an agent only answers simple recall questions, you pay for entity extraction, schema design, graph maintenance, and cold-start population while getting precision you did not need.[^4]
+- **Betting multi-hop relational workflows on vector similarity alone.** Similarity search misses transitive chains where A connects to B and B connects to C, and pulls related-but-irrelevant chunks that crowd the context window.[^4]
+- **Storing facts without temporal state or consolidation.** Memory that forgets when a rule or plan changed keeps stale facts alive at scale instead of demoting older relationships.[^1]
+- **Treating backend choice as an all-or-nothing rewrite.** Skipping incremental vector grounding in favor of a premature full-domain ontology stalls delivery, whereas starting with vectors and layering a graph for high-value relationships grows cleanly.[^4]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Memory at scale is a routing problem as much as a storage problem: match each query to the backend shaped to answer it rather than forcing one store to do everything.[^4]
+- Vector memory provides fast, paraphrase-tolerant semantic recall with low setup cost, making it the practical starting foundation, even though it misses explicit multi-hop relationships.[^4]
+- Knowledge graphs store typed entities and relationships (and temporal history in engines like Graphiti) for auditable, grounded multi-hop traversal once schema and extraction costs are justified.[^1][^3][^4]
+- Hybrid stores such as GraphRAG and Mem0 combine vectors for entry-point discovery with graph traversal for relational depth, letting teams start with vectors and add graphs incrementally for high-value paths.[^2][^3][^4]
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,11 +10,20 @@ readTime: "10 min read"
 tags: [LLMs, AI Agents, RAG]
 ---
 
-# Lesson 10: RAG Fundamentals: Chunking, Embeddings, and Retrieval
-
 Lesson 9 ended with a promise: the next building block is the augmented LLM, retrieval that gives agents knowledge beyond their training data. This is that lesson. RAG, retrieval-augmented generation, is the single most deployed pattern in enterprise AI, and it is the first one most teams actually ship. You need to understand it before you can build an agent that answers questions from a company's own documents, and this lesson gives you the working parts: chunking, embeddings, retrieval, and the case for why RAG leads with enterprise adoption.
 
-## What RAG is and where it came from
+<TLDR>
+
+- Keep proprietary and fast-changing knowledge in an external index rather than model weights so answers stay current, cited, and cheaper than retraining.
+- Choose chunk sizes and strategies (starting with fixed-size plus 10% to 20% overlap) so every chunk makes sense on its own without surrounding context.
+- Embed documents and queries with the exact same model and matching similarity metric (typically cosine similarity), and scale search with ANN structures like HNSW.
+- Add hybrid search (vector plus keyword), cross-encoder reranking, and retrieval-time access controls before treating a RAG prototype as enterprise-ready.
+
+</TLDR>
+
+## Deep Dive
+
+### What RAG is and where it came from
 
 The term RAG comes from the 2020 paper by Patrick Lewis and colleagues, accepted at NeurIPS 2020. The paper defines the idea precisely: RAG models "combine pre-trained parametric and non-parametric memory for language generation." The parametric memory is the model's weights, the knowledge baked in during training. The non-parametric memory is an external index, in the original paper a dense vector index of Wikipedia accessed by a neural retriever. The authors set state-of-the-art results on three open-domain QA tasks and found the RAG models generated "more specific, diverse and factual language" than a parametric-only baseline. [^1]
 
@@ -22,13 +31,13 @@ That split is the whole trick. Instead of trying to stuff more knowledge into we
 
 McKinsey puts the enterprise value plainly: RAG allows LLMs to access and reference information outside their own training data, such as an organization's specific knowledge base, before generating a response, and crucially with citations included. That capability delivers "some of the benefits of a custom LLM at considerably less expense." [^3]
 
-## Why you need retrieval at all
+### Why you need retrieval at all
 
 An LLM's knowledge freezes at the point of training. It cannot see your contracts, your runbooks, your product catalog, or anything that changed after its cutoff. AWS lists the failure modes this produces: presenting false information when the model does not have the answer, presenting out-of-date information when the user expects a current response, creating responses from non-authoritative sources, and confusion when different sources use the same terminology for different things. [^2]
 
 NVIDIA's framing is the memorable one. A judge knows the law generally, but for a specific case they send a clerk to the law library for precedents they can cite. RAG is the court clerk: it fetches specific, relevant source material so the model can answer authoritatively, cite its sources, and reduce the chance of a plausible but wrong answer. [^4]
 
-## The pipeline: indexing and inference
+### The pipeline: indexing and inference
 
 A RAG system runs in two distinct phases. The offline indexing phase prepares the knowledge base: documents are ingested, chunked, embedded, and stored in a vector or hybrid index. The online inference phase answers queries: a user question triggers retrieval, reranking, and generation in sequence. [^5]
 
@@ -45,7 +54,7 @@ The inference flow, step by step:
 
 The three parts you control are chunking, embeddings, and retrieval. Get those right and the generation step has good material to work with. Get them wrong and no prompt will save you.
 
-## Chunking: split the document without losing the meaning
+### Chunking: split the document without losing the meaning
 
 Chunking is the process of breaking large text into smaller segments before embedding. It exists for two reasons. First, embedding models have context windows: text beyond the limit gets truncated or thrown away before it becomes a vector. Second, chunks must contain information that is useful to search over; a chunk of sentences that need surrounding context to make sense will not surface well for queries. [^6]
 
@@ -63,13 +72,13 @@ The chunking options, from simplest to most elaborate:
 
 Two more details matter in practice. Overlap: a small overlap between chunks (Weaviate suggests 10% to 20% of chunk size) keeps sentences from being cut in half at boundaries. [^7] And chunk expansion on the way out: when a query retrieves a chunk, you can fetch its neighboring chunks as well, so you get low-latency search without starving the LLM of context. [^6]
 
-## Embeddings: text becomes coordinates
+### Embeddings: text becomes coordinates
 
 An embedding is an array of numbers produced by a model, usable as coordinates in a high-dimensional space. Embedding models learn to place text with similar meaning near each other in that space. [^8] When you index a chunk, you embed it and store the vector. When a query arrives, you embed the query with the same model and find the stored vectors closest to it. The catch is that the query must use the same embedding model as the index, or the comparison is meaningless.
 
 The standard similarity metric is cosine similarity: the cosine of the angle between two vectors, ranging from -1 to 1, where 1 means the vectors point in the same direction. It ignores magnitude, so it compares direction, which is what you want for meaning. [^9] Pinecone's practical rule: match the similarity metric to the one used to train your embedding model. The sentence-transformer model all-MiniLM-L6-v2, for example, was trained with cosine similarity, so cosine is the metric that produces the most accurate results for it. [^9]
 
-## Retrieval: kNN, ANN, and the vector database
+### Retrieval: kNN, ANN, and the vector database
 
 The naive way to find the nearest vectors is k-nearest neighbors: compute the distance from the query to every vector in the index and take the top K. That is O(n), and Weaviate's example makes the cost concrete: comparing a 300-dimensional vector against 10 million vectors means 3 billion computations per query. It does not scale. [^8]
 
@@ -81,7 +90,7 @@ Two refinements separate a demo retriever from an enterprise one.
 
 **Reranking.** The first retrieval pass returns the top-K by vector similarity. A cross-encoder reranker scores those chunks again for true relevance to the query and drops or demotes the noisy ones. Reranking is the post-retrieval step that most improves answer quality per unit of effort. [^5]
 
-## Worked example: chunking and cosine similarity from scratch
+### Worked example: chunking and cosine similarity from scratch
 
 To see the mechanics without a paid API, you can build a miniature RAG in pure Python: chunk a document, build a term-frequency vector for each chunk, and rank chunks by cosine similarity. Real embeddings come from a trained model and capture meaning far better than term counts, but the retrieval math is identical.
 
@@ -165,7 +174,7 @@ Running this against the document above produces a real ranking:
 
 The query mentions chunk size, and chunk 2 ranks top because it contains the sentence about chunk size controlling the tradeoff between context and precision. Chunk 1 is a close second at 0.207: it also uses the word chunk heavily while it describes the pipeline, and the term-frequency model cannot tell that chunk 1 talks about the mechanism while chunk 2 talks about the tuning knob. The vectors are crude, but the shape of the system is exactly what a production RAG does: chunk, embed, compare, rank, and hand the top chunks to the model. Swap the term vectors for a real embedding model, swap the linear scan for HNSW, and you have the production pattern.
 
-## Why RAG is the first enterprise pattern
+### Why RAG is the first enterprise pattern
 
 Every pattern in this course so far, the loop, tools, structured output, is a building block. RAG is the first one that solves an enterprise problem end to end, which is why it is the pattern most organizations shipped first. The reasons stack up.
 
@@ -179,19 +188,81 @@ Every pattern in this course so far, the loop, tools, structured output, is a bu
 
 Gartner's definition is the one to keep: RAG is a practical way to overcome the limitations of general LLMs by making enterprise data and information available for LLM processing. [^5]
 
-## The pitfall to avoid
+### Building an enterprise RAG flow in five steps
 
-The naive version of RAG fails in predictable ways, and Atlan catalogs them. Hallucinations with citations: the model fabricates a conclusion even when it retrieved grounding documents, and the citation makes the error look worse. Context rot: policies change, the index does not, and the system confidently surfaces outdated information. Security bypass: flat vector stores with weak access control expose content to people who should not see it. Lost in the middle: stuff too many chunks into a long context and the model loses track of the relevant one. [^5]
+<Steps>
 
-![Naive RAG fails four predictable ways, hallucinations with citations, context rot, security bypass, and lost in the middle, and every one traces back to a weak knowledge source and retrieval step, so the operating rule is to treat the knowledge source, not the model, as the primary investment.](</diagrams/rag-fundamentals-chunking-embeddings-retrieval/3-naive-rag-failures.png>)
+<Step title="Chunk documents so passages stand alone">
 
-The root cause is the same in every case: RAG is only as good as the knowledge source and the retrieval step, not the model. Atlan's operating rule for enterprise deployments: treat the knowledge source, not the model, as the primary investment. [^5]
+Split sources along clean sizes or document structure with 10% to 20% overlap so each stored segment makes sense without neighboring paragraphs.
+
+</Step>
+
+<Step title="Embed index and queries with one model">
+
+Encode chunks offline and user queries online with the exact same embedding model and matching similarity metric (such as cosine similarity).
+
+</Step>
+
+<Step title="Retrieve top-K candidates with ANN and access filters">
+
+Search at sublinear speed using an approximate nearest neighbor index like HNSW, combining hybrid keyword search and enforcing user permissions at retrieval time.
+
+</Step>
+
+<Step title="Rerank and assemble the prompt context">
+
+Score initial top-K candidates with a cross-encoder reranker to drop noisy chunks, then insert only the curated context and query into the prompt.
+
+</Step>
+
+<Step title="Generate grounded answers with source citations">
+
+Condition the LLM on the retrieved passages and return citations pointing back to authoritative source documents for verification.
+
+</Step>
+
+</Steps>
+
+**Chunking strategies: how complexity scales from fixed-size to contextual**
+
+| Strategy | How boundaries are chosen | When to choose |
+| --- | --- | --- |
+| Fixed-size chunking | Splits on a fixed token or character count with overlap | Baseline starting point; simple and fast to iterate from |
+| Recursive character splitting | Splits sequentially on double newline, newline, space, then character | Good middle ground preserving paragraphs before falling back |
+| Document structure-based | Respects Markdown headings, HTML tags, LaTeX sections, or PDF tables | Structured manuals, technical docs, and formatted specs |
+| Semantic chunking | Splits on embedding topic shifts measured between sentence groups | Long or nuanced documents |
+| Contextual chunking | Prepends an LLM-generated context description to each chunk before embedding | Documents whose chunks lose their source context (Anthropic's contextual retrieval) [^6] |
 
 ## Try it
 
 1. **Chunk a real document.** Take a policy PDF or a long Markdown file from your own work and chunk it three ways: fixed-size with overlap, recursive character splitting, and structure-based splitting on headings. Check each chunk set against Pinecone's rule: does each chunk make sense without its neighbors?
 2. **Run the worked example.** Copy the script above, run it, and change the query to "Where are vectors stored?" and "Can I trace an answer back to a source?" Watch which chunks rank first and why. Then swap in a real embedding model via an API or a local server and compare the ranking.
 3. **Inspect retrieval quality, not just the answer.** For a RAG system you have access to, log the retrieved chunks for a handful of queries. Ask whether the top-3 chunks actually answer the question, whether exact terms like product codes would survive, and whether a reranker would change the order. That inspection is the evaluation loop you will build on in later lessons.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Hallucinations with citations.** The model can still fabricate a conclusion even when it retrieved grounding documents, and attaching a source citation makes the wrong answer look more credible. [^5]
+- **Context rot.** Policies and documents change while the index stays frozen, causing the system to confidently surface outdated information. [^5]
+- **Security bypass.** Flat vector stores without retrieval-time access control expose restricted documents to users who are not authorized to see them. [^5]
+- **Lost in the middle.** Stuffing too many chunks into a long context window causes the model to miss the relevant passage; treat the knowledge source and retrieval step, not just the model, as the primary investment. [^5]
+
+</Callout>
+
+![Naive RAG fails four predictable ways, hallucinations with citations, context rot, security bypass, and lost in the middle, and every one traces back to a weak knowledge source and retrieval step, so the operating rule is to treat the knowledge source, not the model, as the primary investment.](</diagrams/rag-fundamentals-chunking-embeddings-retrieval/3-naive-rag-failures.png>)
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Separate mutable enterprise knowledge from static model weights by keeping facts in an external index retrieved at inference time with verifiable source citations.
+- Start with fixed-size or recursive chunking plus 10% to 20% overlap, and advance to structure-based, semantic, or contextual chunking only when isolated chunks lose meaning.
+- Pair matching query/index embedding models and cosine similarity with ANN indexes like HNSW, hybrid keyword matching for exact terms, and cross-encoder reranking.
+- Invest primarily in the knowledge source, freshness, and retrieval-time access controls so naive failure modes (hallucinated citations, stale context, security leaks, lost-in-the-middle) never reach generation.
+
+</KeyTakeaways>
 
 ## What's next
 

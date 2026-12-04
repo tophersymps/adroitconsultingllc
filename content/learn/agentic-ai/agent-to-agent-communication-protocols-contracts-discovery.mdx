@@ -10,8 +10,6 @@ readTime: "16 min read"
 tags: [A2A, Agent Interoperability, Agent Discovery, Protocol Design, Trust]
 ---
 
-# Lesson 77: Agent-to-Agent Communication: Protocols, Contracts, and Discovery
-
 Lesson 76 was about the record an agent leaves behind. This one is about the boundary where two agents meet.
 
 Suppose your triage agent needs a vendor risk verdict from the risk team's agent. Different codebase, different framework, possibly a different company. Neither one can read the other's memory, prompts, or tools. Everything that matters between them crosses a network boundary, which means everything that matters is an agreement.
@@ -20,7 +18,18 @@ Three things have to be true before one agent can usefully delegate work to anot
 
 The Agent2Agent protocol, A2A, is the standard that covers all three. Its latest released specification is version 1.0.0, published at a2a-protocol.org, with 0.3.0 and earlier versions still documented for migration. [^1]
 
-## Two edges, two protocols
+<TLDR>
+
+- MCP sits on the model-to-tool edge for deterministic capabilities, whereas A2A sits on the agent-to-agent edge for opaque peers that plan, loop, and pause for input or auth.
+- Discovery runs through an Agent Card (via well-known URI, curated registry, or direct config) that declares skills, bindings, and security schemes.
+- Clients must code against the full A2A `Task` state machine, including `TASK_STATE_INPUT_REQUIRED` and `TASK_STATE_AUTH_REQUIRED`, send `A2A-Version` explicitly, and verify `messageId` idempotency before retrying.
+- A2A does not write your input/output schemas, cost ceilings, deadlines, or trust boundaries; verify card signatures, treat artifacts as untrusted data, and write the peer contract down.
+
+</TLDR>
+
+## Deep Dive
+
+### Two edges, two protocols
 
 MCP and A2A get compared constantly, usually as rivals. They sit on different edges of the same system.
 
@@ -32,7 +41,7 @@ The test that decides which one you need is not about which is newer. Ask what s
 
 One historical note matters because it explains documentation you will find in the wild. IBM's Agent Communication Protocol, ACP, was a competing REST-based design for agent interoperability. It is now folded into A2A under the Linux Foundation, and the ACP documentation states that outright at the top of its own site. [^5] If a vendor page still advertises ACP support, the question to ask is whether they mean the retired standalone protocol or the A2A successor.
 
-## Discovery: what an agent publishes about itself
+### Discovery: what an agent publishes about itself
 
 A2A handles discovery with a single JSON document called the Agent Card. A server publishes it at a well-known path on its own domain, `https://{agent-server-domain}/.well-known/agent-card.json`, following the RFC 8615 convention for well-known URIs. [^2] That path is the whole point: a client that knows only a domain name can find the card without any out-of-band coordination.
 
@@ -92,7 +101,7 @@ Cards change rarely, so the spec leans on ordinary HTTP caching: servers should 
 
 ![Three discovery shapes compared by what each buys and costs, plus the stale cached card that resurrects a retired skill](</diagrams/agent-to-agent-communication-protocols-contracts-discovery/2-discovery-shapes.png>)
 
-## The contract is the task lifecycle
+### The contract is the task lifecycle
 
 People talk about "the agent contract" as if it were a schema. The schema matters, but the state machine is what a client actually has to code against.
 
@@ -115,7 +124,7 @@ Idempotency deserves a paragraph because it is the part clients get wrong under 
 
 Errors are part of the contract too, and the spec splits them into categories with different handling: authentication, authorization, validation, resource, and system errors, each with expected status semantics. [^1] The A2A-specific errors have fixed codes across bindings, for example `TaskNotFoundError` at JSON-RPC `-32001` and `VersionNotSupportedError` at `-32009`. [^1] Map them explicitly in the client. An integration that treats every error as retryable will hammer a peer that just told it the input was invalid.
 
-## Transport and version negotiation
+### Transport and version negotiation
 
 A2A separates the data model from the wire, which is why one agent can speak JSON-RPC to one peer and gRPC to another. The core bindings are `JSONRPC`, `GRPC`, and `HTTP+JSON`, and each interface in `supportedInterfaces` names its own binding and protocol version. [^1]
 
@@ -125,7 +134,7 @@ Version negotiation is where a small omission causes a large outage. Clients mus
 
 ![Version negotiation compared: an explicit header fails loudly while a missing header is read as 0.3 and returns old behavior silently](</diagrams/agent-to-agent-communication-protocols-contracts-discovery/4-version-negotiation.png>)
 
-## Worked example: delegating a vendor risk review
+### Worked example: delegating a vendor risk review
 
 The triage agent has a vendor onboarding request. It has already extracted the documents. It needs the risk verdict, and it has to stay correct when the peer asks for something.
 
@@ -182,7 +191,7 @@ CANCELED               -> record the cancellation in your own audit trail
 
 Step four is the part no protocol covers: the peer's artifact is untrusted data. Validate it against the schema you agreed on before your own agent reads it as a finding, because the far side is another model, and model output is not a fact until something checks it.
 
-## The contract the protocol does not write for you
+### The contract the protocol does not write for you
 
 A2A gives you discovery, a lifecycle, and error codes. It does not give you the agreement that makes delegation safe, and every mature integration ends up writing that agreement down somewhere. In practice it contains these items, and the work of producing them is a half-day conversation, not a coding task.
 
@@ -197,7 +206,7 @@ A2A gives you discovery, a lifecycle, and error codes. It does not give you the 
 
 The Fortress runs into this in miniature all the time. Handoffs between its agents go through files and kanban state, which is a contract with no protocol at all: every field is convention, and every convention drift shows up as a worker reading a field that changed shape two runs ago. Adding a wire protocol would not fix that by itself. Writing the contract down, and testing it, is the fix. A protocol only removes the ambiguity it defines.
 
-## Trust at the boundary
+### Trust at the boundary
 
 A card is an advertisement written by the party asking for your work. Treat it as data about a stranger, not as instructions from a colleague.
 
@@ -209,17 +218,49 @@ The sharper risk is that a card is text your model reads. Skill names, descripti
 
 Credentials do not belong in cards. The spec recommends out-of-band dynamic credentials rather than static secrets embedded in the Agent Card, and the discovery guidance recommends serving sensitive cards behind mTLS, network restrictions, or OAuth, with registries disclosing different cards to different callers. [^1] [^2] An API key pasted into a public card is a credential leak with a discovery URL.
 
-## Failure modes
+### Setting up an A2A delegation boundary in five steps
 
-**Treating the card as documentation.** Cards get written once and never updated, so clients build against a stale picture. Gate discovery on a runtime capability check and pin the protocol version in the request.
+<Steps>
 
-**Ignoring the interrupted states.** A client with no branch for `INPUT_REQUIRED` or `AUTH_REQUIRED` leaves work stranded and calls it a timeout. Handle both explicitly, and log which one fired.
+<Step title="Verify card discovery, signature, and policy">
 
-**Fire-and-forget delegation.** Sending a request and dropping the task id means no cancellation, no audit trail, and no answer to "what did the peer do with our vendor data" three weeks later. Store the task id with the request.
+Fetch the Agent Card, revalidate with `ETag` and `If-None-Match`, verify any JWS signature, check skill IDs and bindings, and authorize delegation using your own policy rather than raw card text.[^1][^2]
 
-**Trusting the artifact shape.** A peer that changes its output will not usually announce it. Validate artifacts against the agreed schema before any downstream agent reads them.
+</Step>
 
-**Point-to-point sprawl.** Every new peer added by hand doubles the number of one-off integrations. Registries and a shared contract template exist to stop that count from growing.
+<Step title="Pin protocol version and transport binding">
+
+Select the supported `JSONRPC`, `GRPC`, or `HTTP+JSON` interface and always send an explicit `Major.Minor` `A2A-Version` header so missing headers cannot silently fall back to 0.3 semantics.[^1]
+
+</Step>
+
+<Step title="Submit tasks with idempotent message identifiers">
+
+Attach a reusable `messageId` and shared `contextId` on `SendMessage`, and verify in writing that the server deduplicates retries by `messageId` before enabling retry loops.[^1]
+
+</Step>
+
+<Step title="Handle every interrupted and terminal task state">
+
+Implement polling, SSE streaming, or push webhooks for `SUBMITTED` and `WORKING`, resume the same `taskId` on `INPUT_REQUIRED` or `AUTH_REQUIRED`, and avoid blind retries on `FAILED` or `REJECTED`.[^1]
+
+</Step>
+
+<Step title="Validate artifacts against your peer contract">
+
+Treat returned artifacts as untrusted model output and validate them against the eight-item peer contract covering input/output schemas, deadlines, cost ceilings, data retention, and skill versioning.
+
+</Step>
+
+</Steps>
+
+**A2A discovery patterns compared**
+
+| Discovery shape | How the client finds the card | Key advantage and trade-off |
+| --- | --- | --- |
+| Well-known URI | Fetches `/.well-known/agent-card.json` over HTTPS | Standards-based and simple for domain-owned agents; needs auth for sensitive cards and `ETag` caching[^2] |
+| Curated registry | Queries a central registry service by skill or tag | Supports governance, capability search, and selective disclosure per caller; registry APIs are proprietary[^2] |
+| Direct configuration | Loads card URL or JSON directly from config | Works for tightly coupled systems and local dev; breaks dynamic discovery and forces redeploys on change[^2] |
 
 ## Try it
 
@@ -228,6 +269,29 @@ Credentials do not belong in cards. The spec recommends out-of-band dynamic cred
 3. **Drive a task through every state.** Point your client at a test peer and force an `INPUT_REQUIRED` and an `AUTH_REQUIRED` response. Confirm both recover without creating a second task.
 4. **Write the one-page contract.** Fill in the eight items above for that peer. Every line you cannot fill in is a decision you have not made yet.
 5. **Break the contract on purpose.** Change a skill description and bump the agent version, then run your client against it. If nothing in your pipeline notices, your contract test does not exist.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating the card as documentation.** Cards get written once and never updated, so clients build against a stale picture. Gate discovery on a runtime capability check and pin the protocol version in the request.
+- **Ignoring the interrupted states.** A client with no branch for `INPUT_REQUIRED` or `AUTH_REQUIRED` leaves work stranded and calls it a timeout. Handle both explicitly, and log which one fired.
+- **Fire-and-forget delegation.** Sending a request and dropping the task id means no cancellation, no audit trail, and no answer to "what did the peer do with our vendor data" three weeks later. Store the task id with the request.
+- **Trusting the artifact shape.** A peer that changes its output will not usually announce it. Validate artifacts against the agreed schema before any downstream agent reads them.
+- **Point-to-point sprawl.** Every new peer added by hand doubles the number of one-off integrations. Registries and a shared contract template exist to stop that count from growing.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Use MCP on the model-to-tool edge for deterministic capabilities and A2A on the agent-to-agent edge for opaque peers that plan, loop, stream progress, and pause for input or auth.[^1][^3]
+- Discovery runs on the Agent Card via well-known URIs, curated registries, or direct configuration, with HTTP `ETag` revalidation preventing stale retired skills from lingering.[^1][^2]
+- Reliable A2A clients implement the full `Task` state machine (including `INPUT_REQUIRED` and `AUTH_REQUIRED`), pass explicit `A2A-Version` headers, and confirm `messageId` deduplication before retrying.[^1]
+- Protocols alone do not write your operational contract: verify card signatures, never embed secrets or load unverified card text directly as trusted instructions, and validate returned artifacts against explicit schemas.[^1][^2][^4]
+
+</KeyTakeaways>
 
 ## What's next
 

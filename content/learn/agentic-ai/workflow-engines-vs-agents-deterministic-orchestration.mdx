@@ -10,8 +10,6 @@ readTime: "17 min read"
 tags: [Workflow Engines, Durable Execution, Deterministic Orchestration, Temporal, Step Functions, Agents]
 ---
 
-# Lesson 78: Workflow Engines vs Agents: When to Use Deterministic Orchestration
-
 Lesson 77 gave you two agents that can find each other, agree on a task, and finish it. Before you build the third one, answer a question that will save you more money than any model swap: does this work need an agent at all?
 
 The distinction is older than the current tooling, and the two major vendor guides draw it the same way. Anthropic separates workflows, "systems where LLMs and tools are orchestrated through predefined code paths," from agents, "systems where LLMs dynamically direct their own processes and tool usage, maintaining control over how they accomplish tasks." [^1] OpenAI's guide puts the same cut in operational terms: a workflow is a sequence of steps that must be executed to meet the user's goal, and an agent is a system that independently accomplishes tasks on the user's behalf. [^2]
@@ -22,7 +20,17 @@ When code decides, you have a workflow. A model may still do real work inside it
 
 Neither shape is the more advanced one. Anthropic's advice is to find the simplest solution possible and add complexity only when needed. [^1] OpenAI's is the same from the cost side: validate that your use case meets the criteria for an agent, "otherwise, a deterministic solution may suffice." [^2]
 
-## What a workflow engine actually guarantees
+<TLDR>
+
+- Separate workflows from agents with one question: if code decides what happens next, build a workflow; if the model dynamically chooses tools, order, and stopping points, build an agent.
+- Durable workflow engines (Temporal, AWS Step Functions Standard) guarantee replayable state, retries, and visibility because steps are known upfront, whereas agents trade latency, cost variance, debugging ease, and graph auditability for runtime flexibility.
+- Most production systems are a deterministic skeleton with bounded agentic joints (for example, routing an exception queue), governed by typed schemas, idempotency keys, timeouts, token caps, and external validation gates, with LLM calls kept strictly inside Activities rather than deterministic replay code.
+
+</TLDR>
+
+## Deep Dive
+
+### What a workflow engine actually guarantees
 
 The phrase "workflow engine" gets used for everything from a cron job to a drag-and-drop canvas. The mature ones guarantee a specific list of things, and the list is the reason to use one.
 
@@ -38,7 +46,7 @@ Strip the vendor names and the guarantee set is consistent. The engine knows eve
 
 Everything a workflow engine gives you rests on one assumption: somebody could name the steps before the work started.
 
-## What an agent buys, and what it charges
+### What an agent buys, and what it charges
 
 An agent questions that assumption. You hand it a goal and a toolset, and the model picks the tools, the order, and the stopping point.
 
@@ -56,7 +64,7 @@ Auditability. A regulator asking why this claim was approved gets a graph from a
 
 None of that makes agents wrong. It makes them a purchase with a price, and the price is only worth paying when the flexibility converts into output quality you could not get otherwise.
 
-## The five-question test
+### The five-question test
 
 Run this before writing orchestration code. It takes ten minutes and settles most arguments.
 
@@ -72,7 +80,7 @@ OpenAI's three agent-suitability criteria map onto the same test from the other 
 
 The failure mode in both directions is symmetric. A team that builds an agent for an enumerable process gets a system that costs more than the script it replaced and surprises people monthly. A team that builds a rigid workflow for a judgment-heavy process gets a ruleset that grows a new exception every sprint until nobody can safely change it.
 
-## The ladder, with the middle rungs included
+### The ladder, with the middle rungs included
 
 The choice is not binary, and Anthropic's pattern catalog is really a ladder of how much control you hand over. [^1]
 
@@ -88,7 +96,7 @@ The choice is not binary, and Anthropic's pattern catalog is really a ladder of 
 
 Knowing which rung you are on matters more than the label. The orchestrator-workers shape gives you dynamic decomposition while keeping the outer structure testable, and teams routinely jump to rung four when rung three would have shipped.
 
-## Worked example: contract renewal review
+### Worked example: contract renewal review
 
 Take a job with an unstructured input, a fixed policy, and an expensive mistake: a client sends forty supplier contracts for renewal review.
 
@@ -115,7 +123,7 @@ Every one of those is a control you removed, not a model that got worse. The age
 
 The repair is not to abandon the agent. It is to move it to the rung where its judgment actually adds value. Give it the exception queue: the twenty percent of contracts where the rule engine hit a deviation and a human would otherwise spend fifteen minutes reading clauses. There the path genuinely varies per contract, the input is unstructured, and the output goes to a person who can check it. That is an agent-shaped job.
 
-## Hybrid: deterministic skeleton, agentic joints
+### Hybrid: deterministic skeleton, agentic joints
 
 Production systems end up mixed, and the tooling now says so directly. LangGraph describes mixing deterministic, hand-coded steps with LLM-driven agentic steps in the same graph as a core capability, on the grounds that parts of the logic can be fully predictable and auditable while other parts stay flexible and model-driven. [^5]
 
@@ -129,19 +137,50 @@ Both seams need the same contract: a schema for the input, a schema for the outp
 
 One trap deserves its own warning. Do not call a model, and do not touch the network, from inside deterministic workflow code. Temporal is explicit that Workflow code must be deterministic because it is replayed to rebuild state, and that anything touching the outside world belongs in an Activity. [^3] A model call inside the workflow body returns a different answer on replay, and the history no longer matches the code. The failure looks like a mysterious nondeterminism error in production and never reproduces locally.
 
-## Failure modes
+### Building a deterministic-first hybrid system in five steps
 
-**Agent where a workflow belonged.** Cost per task drifts, path count explodes, and nobody can answer "how many steps should this take" because the answer changes weekly. The five-question test would have caught it.
+<Steps>
 
-**Workflow where an agent belonged.** The ruleset grows a branch per exception. The team hires someone to work the exception queue, and that queue becomes the real product.
+<Step title="Run the five-question orchestration test">
 
-**Model call inside durable code.** Replay breaks. Keep the model in an Activity or a step function, never in the deterministic body.
+Check whether steps are enumerable, step counts are bounded, identical inputs must follow identical paths, validators can gate steps, and wrong branches risk money, data, or trust.
 
-**Unbounded loops with no stopping condition.** Anthropic notes that agents commonly include stopping conditions such as a maximum number of iterations specifically to maintain control. [^1] If your loop has no ceiling, the ceiling is your bill.
+</Step>
 
-**Treating at-least-once as exactly-once.** Express workflows and any queue-based retry can run a step twice. Idempotency keys are not optional when the step charges a card or sends an email.
+<Step title="Build the durable deterministic skeleton first">
 
-**Validating the shape but not the content.** A schema check proves the JSON parsed. The quote-span check proves the extraction is grounded. You want both.
+Implement roster loading, retries, timeouts, idempotency keys, and write-backs in deterministic workflow code with a stubbed model before granting any dynamic autonomy.
+
+</Step>
+
+<Step title="Keep LLM and network calls inside Activities">
+
+Place every model call and external side effect inside an Activity or isolated step function so durable replay never encounters nondeterministic responses.
+
+</Step>
+
+<Step title="Define the seven-item seam contract">
+
+Lock down input schema, output schema, boundary validation (including grounding checks such as quote spans), idempotency key, timeout, token/cost cap, and validation-failure escalation.
+
+</Step>
+
+<Step title="Assign agents only to variable exception queues">
+
+Route predictable main paths through code and policy branches, reserving bounded agentic steps for unstructured exceptions where judgment improves outcomes.
+
+</Step>
+
+</Steps>
+
+**Comparing rungs on the workflow-to-agent control ladder**
+
+| Rung | Who controls the path | Guarantees and key trade-offs |
+| --- | --- | --- |
+| Deterministic workflow + model step | Code decides path; model fills a single slot | Cheapest, fully auditable, schema-gated; cannot invent new branches |
+| Routing | Code fixes destinations; classifier picks branch | Bounded destinations with dynamic triage; requires enumerated routes |
+| Orchestrator-workers | Fixed outer orchestration; model chooses subtasks | Dynamic task breakdown inside a testable structure; still classified as a workflow |
+| Autonomous agent | Model selects tools, order, and stop point | Handles open-ended paths and exceptions; introduces cost variance and transcript debugging |
 
 ## Try it
 
@@ -152,9 +191,29 @@ One trap deserves its own warning. Do not call a model, and do not touch the net
 5. **Add one bounded decision.** Pick the single branch where judgment genuinely helps (the exception queue, not the main path), hand it to an agent, and cap it: max iterations, max tool calls, max tokens, and a hard timeout.
 6. **Measure before and after.** Cost per case, wall-clock time, exception rate, and the share of cases a human had to touch. If the agent step does not move at least one of those in the right direction, remove it. That is a successful experiment too.
 
-## Summary
+## Pitfalls to Avoid
 
-A workflow engine gives you replay, retries, durable state, and a named step for every action, and it needs you to name the steps first. An agent gives you a path the model composes at runtime, and charges you in variance, latency, and debuggability. The question that separates them is who decides what happens next, and it gets answered by whether you can enumerate the work, not by which framework is trending. Most production systems are one deterministic skeleton with a bounded agentic step at the seam where judgment actually pays.
+<Callout kind="warning">
+
+- **Agent where a workflow belonged.** Cost per task drifts, path count explodes, and nobody can answer "how many steps should this take" because the answer changes weekly. The five-question test would have caught it.
+- **Workflow where an agent belonged.** The ruleset grows a branch per exception. The team hires someone to work the exception queue, and that queue becomes the real product.
+- **Model call inside durable code.** Replay breaks. Keep the model in an Activity or a step function, never in the deterministic body. [^3]
+- **Unbounded loops with no stopping condition.** Anthropic notes that agents commonly include stopping conditions such as a maximum number of iterations specifically to maintain control. [^1] If your loop has no ceiling, the ceiling is your bill.
+- **Treating at-least-once as exactly-once.** Express workflows and any queue-based retry can run a step twice. Idempotency keys are not optional when the step charges a card or sends an email. [^4]
+- **Validating the shape but not the content.** A schema check proves the JSON parsed. The quote-span check proves the extraction is grounded. You want both.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A workflow engine gives you replay, retries, durable state, and named steps when you can enumerate the work upfront, whereas an agent composes paths at runtime in exchange for cost variance, latency, and transcript-based debugging.
+- Answer who decides what happens next using the five-question test and the control ladder (deterministic step, routing, orchestrator-workers, autonomous agent) rather than reaching for an agent by default.
+- Most production architectures pair a deterministic skeleton with bounded agentic joints on exception queues, enforced by a seven-item seam contract (input/output schemas, boundary validation, idempotency key, timeout, cost cap, and failure escalation).
+- Never invoke an LLM inside deterministic workflow replay code, validate both JSON shape and content grounding (such as quote spans), and require idempotency keys whenever workflows run with at-least-once semantics.
+
+</KeyTakeaways>
 
 ## What's next
 

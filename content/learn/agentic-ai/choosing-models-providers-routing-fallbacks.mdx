@@ -10,15 +10,24 @@ readTime: "8 min read"
 tags: [LLMs, AI Agents]
 ---
 
-# Lesson 6: Choosing Models & Providers: Capability Tiers, Routing, and Fallbacks
-
 Lessons 1–5 built the agent loop, its prompts, and its economics. This lesson answers the question underneath all of them: *which model should run which step?* The default answer ("the best model we can afford, for everything") is how every expensive, fragile agent system starts. LogRocket describes the pattern precisely: teams launch with a single strong model and scale it across every use case, then discover they're "paying supercomputer prices to solve calculator problems." [^1]
 
 The fix is hospital triage: nobody sends every patient to the most specialized surgeon; simple cases go to fast, cheap care and complex cases escalate. **Routing** is the decision logic that directs each request to the model that fits it. [^1]
 
 The instinct to standardize on one flagship model is understandable. One model means one integration, one bill, one set of behaviors to learn, one prompt to tune. It feels simpler. But it optimizes for the wrong thing. The moment your agent system has real traffic, the request mix is wildly uneven: most calls are cheap pattern matching (classify this, extract that), a few are genuinely hard reasoning, and a handful justify frontier-grade inference. Pricing them all the same way is like buying a supercomputer for a school that mostly needs the attendance sheet. The economics lesson from Lesson 5 applies here in structural form: you save real money not by negotiating a better price but by matching each request to a model that is *good enough*, which is exactly what routing does.
 
-## What a model router actually is
+<TLDR>
+
+- Separate the decision layer (the router) from execution destinations (model providers) so swapping models, adjusting prices, or absorbing outages becomes a config change rather than a code deploy.
+- Route to capability tiers (`small`, `medium`, `large`) mapped to agent roles instead of hard-coding flagship model names that rotate quarterly.
+- Combine plain conditional rules, confidence-based escalation, and fallback chains with circuit breakers, enforcing privacy and compliance boundaries before cost or latency gets a vote.
+- Pair cost routing with output validation and quality telemetry, because fallback chains only catch transport errors (5xx, timeouts, rate limits) and cannot detect an HTTP 200 response with wrong or malformed output.
+
+</TLDR>
+
+## Deep Dive
+
+### What a model router actually is
 
 An **LLM router** (or gateway) sits between your application and the provider APIs, choosing where each request lands across models from OpenAI, Anthropic, Google, and others based on rules, scores, or fallback logic. Because it's a layer, swapping a model becomes a config change, not a code change. A distinction matters: routing *platforms* are not routing *destinations*. Groq or Together are destinations a request can land on; the router is the decision-making layer that selects among them. [^2]
 
@@ -38,7 +47,7 @@ Keep the three jobs separate in your head, because they optimize different thing
 
 ![A table of the router's three jobs, resilience, cost, and quality routing, each with what it does and the success measure it is judged by](</diagrams/choosing-models-providers-routing-fallbacks/2-three-jobs.png>)
 
-## Capability tiers: stop naming models, start naming tiers
+### Capability tiers: stop naming models, start naming tiers
 
 The mental model that makes routing tractable is the **capability tier**: instead of routing to flagship names that change every quarter, route to *small / medium / large* and let config resolve each tier to a concrete model and provider. MindStudio's three-tier guidance names them **fast, smart, and power**; most systems benefit from at least three tiers, with fallback chains between them. [^3]
 
@@ -52,7 +61,7 @@ The `role_defaults` idea deserves emphasis because it connects tiers to the agen
 
 ![A diagram mapping planner, implementer, and monitoring roles to large, medium, and small tiers, and showing config resolving each tier to a model and provider pair](</diagrams/choosing-models-providers-routing-fallbacks/3-tier-mapping.png>)
 
-## What actually drives the routing decision
+### What actually drives the routing decision
 
 Four dimensions, roughly in priority order [^1]:
 
@@ -65,7 +74,7 @@ Cost and volume lead the list because they dominate the practical savings, but t
 
 The complexity dimension contains the most counterintuitive guidance: for a lot of "intelligent" work, you do not need an intelligent model. Extracting an email address is a regex problem with a fallback, and sending it to a frontier model is waste. The genuinely hard cases are the middle-complexity ones, where the task is not trivial but not deeply reasoning either. For those, heuristics get you most of the value: input length and trigger keywords ("analyze" vs. "extract") are enough to place most requests correctly. The key insight is that you do not need perfect routing. Being right 80% of the time captures most of the savings, and the 20% you misroute to the expensive model is a rounding error against the 80% you correctly sent cheap.
 
-## The three patterns that matter in production
+### The three patterns that matter in production
 
 Most production routing is conditional logic, not ML [^1]:
 
@@ -89,7 +98,7 @@ This is the sharpest limitation in the whole lesson and it deserves to be stated
 
 ![Two panels contrasting what a fallback chain can see, 5xx errors, timeouts, and rate limits, against what it cannot see, an HTTP 200 response carrying a confident but wrong answer](</diagrams/choosing-models-providers-routing-fallbacks/4-fallback-blind-spot.png>)
 
-## Where the router lives: build vs. buy
+### Where the router lives: build vs. buy
 
 You have three honest options:
 
@@ -103,7 +112,7 @@ The build option is more viable than most teams think. A basic router is a few h
 
 The managed versus self-hosted trade-off comes down to a single question most of the time: data residency. A managed gateway like OpenRouter routes your requests through its infrastructure, which is excellent for speed of setup and provider breadth, but your data leaves your boundary. If your workload has strict data-residency requirements, that is a non-starter, and a self-hosted gateway like LiteLLM, where requests never leave your infrastructure, is the answer. Within each option, the differentiators are provider breadth (how many destinations you can reach), failover mechanics (how well the fallback and circuit-breaker logic is implemented), and whether routing hooks into your evaluation and tracing so you can actually measure whether the routing is working.
 
-## Worked example: the Fortress's two-tier decision
+### Worked example: the Fortress's two-tier decision
 
 This isn't hypothetical at Adroit. Our Fortress runs a hybrid inference stack that is, in effect, a two-tier router: **cloud frontier models for kanban agent workers** (tool-calling and structured completion gates: work that must produce valid JSON), and a **local llama.cpp server** (Qwen 35B-A3B MoE, Q4_K_M, port 8080) for free-text background subsystems: context compression, title generation, triage, monitoring. [^7]
 
@@ -117,11 +126,49 @@ The economics match Lesson 5's routing lever: routing ~70% of calls to smaller m
 
 That figure is the payoff for the whole lesson in one sentence. The savings do not come from one dramatic decision; they come from the unglamorous work of classifying requests, assigning tiers, and routing the majority to models that are good enough. A 70% shift to smaller models, with no measurable quality loss, compresses a large bill by more than half. The mechanism is exactly the "calculator problems on a supercomputer" waste that opened this lesson, inverted: stop paying frontier prices for work that does not need frontier intelligence, and the bill follows.
 
-## The pitfall to avoid
+### Designing a model router in five steps
 
-Routing for cost without a **quality bar**. It's the most common failure: aggressively send traffic to cheap models, watch the bill drop, and discover weeks later that completion rates, retry counts, or structured-output validity quietly degraded. Monitor quality metrics alongside cost; if retries or dissatisfaction rise, you're not saving money, you're shipping debt. [^1]
+<Steps>
 
-The trap is that cost routing looks like pure upside at first. The bill drops immediately, which is satisfying and easy to report. Quality degradation, by contrast, is slow and distributed: completion rates dip a little, retries creep up, a few structured-output calls start failing. Each signal is small enough to dismiss, and none of them appear on a cost dashboard. By the time the degradation is obvious, it has already eroded the product. The fix is structural: track quality metrics in the same dashboard as cost, and treat a rise in retries or a drop in completion rate as a cost in itself. If the cheap tier is generating more retries, you are not saving money, you are deferring it into rework, which is debt.
+<Step title="Enforce privacy and compliance boundaries first">
+
+Read data-classification tags and request metadata before cost or latency gets a vote, restricting regulated payloads such as HIPAA or EU user data to approved providers and regions.
+
+</Step>
+
+<Step title="Map agent roles to abstract capability tiers">
+
+Define `small`, `medium`, and `large` (or fast, smart, and power) tiers in config and assign roles such as planner, implementer, and monitor to tiers rather than hard-coding rotating model names.
+
+</Step>
+
+<Step title="Apply rule-based routing and confidence escalation">
+
+Use five to ten deterministic rules on input length, keywords, endpoint, and user tier, or send requests to a cheap model first and escalate only when confidence falls below threshold.
+
+</Step>
+
+<Step title="Wire fallback chains, circuit breakers, and terminal behavior">
+
+Cascade provider failures through within-tier alternatives with circuit breakers that cool off failing endpoints, and specify whether end-of-chain exhaustion escalates, serves cache, uses a self-hosted fallback, or returns a clear error.
+
+</Step>
+
+<Step title="Pair routing with validation gates and quality telemetry">
+
+Run schema and quality checks on model outputs because fallback chains only detect transport errors, and log model, matched rule, retries, and completion rates alongside cost.
+
+</Step>
+
+</Steps>
+
+**Comparing the three router deployment options**
+
+| Option | Core mechanism | Primary advantage | Key trade-off |
+| --- | --- | --- | --- |
+| Build your own | A few hundred lines of rule, fallback, and breaker logic in your backend | Total control and native integration with feature flags and cost tracking | You own retries, provider edge cases, and routing observability |
+| Managed gateways (such as OpenRouter) | Single hosted API with per-request provider ordering, price sorting, and privacy controls | Fastest setup and broad provider catalog out of the box | Requests traverse external gateway infrastructure outside your boundary |
+| Self-hosted gateways (such as LiteLLM) | Open-source `model_list` aliases with load balancing, cooldowns, and weighted failover | Strict data-residency control because requests never leave your infrastructure | You operate and maintain the gateway deployment yourself |
 
 ## Try it
 
@@ -130,6 +177,27 @@ The trap is that cost routing looks like pure upside at first. The bill drops im
 3. **Add routing observability.** Log every routed request with model, matched rule, and request ID. After a week, check: what fraction hit the cheap tier, and did the answers hold up? [^1]
 
 Each exercise targets a different muscle. The tier map forces you to reason about capability needs per step rather than defaulting to one model. The fallback chain exercise gives you the visceral experience of watching failover work, which builds confidence that it will work when you actually need it. And routing observability is the habit that protects you from the pitfall: you cannot detect quiet quality degradation without logs that tie each request to the model that served it and the rule that routed it. After a week of data, the question "what fraction hit the cheap tier, and did the answers hold up?" is exactly the quality-vs-cost check the whole lesson is trying to institutionalize.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Routing for cost without a quality bar.** Aggressively sending traffic to cheap models lowers the bill immediately while completion rates dip, retries creep up, and structured-output calls silently degrade, turning apparent savings into rework debt; track quality metrics on the same dashboard as cost. [^1]
+- **Expecting fallback chains to catch bad answers.** Fallback logic reacts to transport failures (5xx errors, timeouts, rate limits) and cannot see an HTTP 200 response carrying confident nonsense or empty `{}` tool arguments unless a separate validator or scorer checks the output. [^2]
+- **Leaving the end of the fallback chain undefined.** Building a cascade without deciding in advance whether total exhaustion routes up a tier, serves cached output, falls back to a self-hosted model, or returns a clean error leaves teams improvising during an outage. [^3]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat a router as a decoupled decision layer in front of provider destinations so you can balance resilience routing (uptime), cost routing (spend without quality loss), and quality routing (eval-backed selection) via config rather than code deploys.
+- Route to capability tiers (`small`, `medium`, `large`) assigned by agent role rather than hard-coding model names, enforcing privacy and compliance boundaries before cost, latency, or task complexity gets a vote.
+- Implement production routing with simple conditional rules, confidence-based escalation, circuit-broken fallback chains, and an explicitly tested end-of-chain behavior for total tier failure.
+- Protect workloads that depend on strict structured output with verified tiers and output validation layers, because routers only see transport errors and never notice HTTP 200 responses with broken payloads.
+
+</KeyTakeaways>
 
 ## What's next
 

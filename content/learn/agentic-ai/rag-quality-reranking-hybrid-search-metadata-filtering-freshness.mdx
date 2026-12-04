@@ -10,13 +10,22 @@ readTime: "12 min read"
 tags: [LLMs, AI Agents, RAG]
 ---
 
-# Lesson 13: RAG Quality: Reranking, Hybrid Search, Metadata Filtering, and Freshness
-
 Lesson 12 promised the next two steps that fix what pure vector search misses: hybrid search, which pairs vector similarity with keyword matching, and reranking, which scores the retrieved chunks a second time before the model sees them. This lesson delivers both, plus the two things that keep an enterprise RAG system honest at scale. The four levers here are reranking, hybrid search, metadata filtering, and freshness. Together they are the difference between a RAG pipeline that returns plausible text and one that returns the right chunk, from the right source, at the right time, for the right person.
 
 Here is the framing that ties all four together. Retrieval quality is not one number. It is four separate risks. Your retriever can return the right answer buried at rank 40, which reranking fixes. It can miss exact terms entirely, which hybrid search fixes. It can surface content the user is not allowed to see, which metadata filtering fixes. And it can surface content that used to be true, which freshness fixes. Each lever closes one gap, and a production system usually needs all four.
 
-## Why the first pass is not enough
+<TLDR>
+
+- Enforce metadata filters (tenant, access level, published status, version) before ranking so unauthorized or superseded chunks never reach the reranker or LLM.
+- Pair dense vector search with BM25 lexical search using Reciprocal Rank Fusion (RRF, default k = 60) so exact SKUs, codes, and names survive alongside semantic matches.
+- Run a cross-encoder reranker on a first-stage shortlist of 50 to 100 candidates to lift top-3 to top-5 precision without overloading the context window.
+- Keep chunks current with event-driven re-ingestion and versioned status metadata because stale retrieved passages produce fluent, cited, wrong answers.
+
+</TLDR>
+
+## Deep Dive
+
+### Why the first pass is not enough
 
 A bi-encoder, the kind behind dense vector search, embeds each document into a single fixed-size vector before the query ever arrives. The information is compressed, and that compression loses nuance. [^1] The result is a retriever built for recall: it is designed to get the right answer somewhere in the top 50 to 200, not to put it at rank 1. [^2]
 
@@ -24,7 +33,7 @@ That tradeoff is fine when a human scrolls a results page. It is brutal when an 
 
 The naive fix is to raise top_k and stuff everything into the context window. That backfires. LLM recall degrades as the context window fills, and the "lost in the middle" research shows a model's ability to recall information placed mid-context is worse than if it had never been provided at all. [^1] So you cannot pass 100 chunks to the model. The answer is to retrieve many and keep few: maximize retrieval recall on the first pass, then minimize what reaches the LLM on the second. That second pass is reranking. [^1]
 
-## Reranking: the second pass that buys precision
+### Reranking: the second pass that buys precision
 
 A reranker, also called a cross-encoder, takes a query and a document pair and runs them through a transformer with full attention across both, returning a single relevance score. [^2] Where a bi-encoder must compare two compressed vectors, a cross-encoder lets every token of the query attend to every token of the document, so it captures negations, conditionals, and fine-grained semantic match that single-vector similarity flattens away. [^2] Pinecone's summary: a reranker is more accurate than an embedding model because it receives the raw text instead of a compressed vector, and it runs at query time, so it can judge meaning specific to the query rather than a generic averaged meaning. [^1]
 
@@ -40,7 +49,7 @@ The standard pattern is a two-stage cascade:
 
 This is the architecture lesson 10 sketched and lesson 12 deferred. Total latency stays well under the first stage alone would suggest, because reranking runs on dozens of candidates, not millions. And the quality gain is not marginal. The reference puts a typical production RAG NDCG@10 lift from adding a reranker at 5 to 15 points, and 20 or more on lexically hard datasets, for under 200 ms of added latency on a small model. [^2]
 
-## Hybrid search: exact terms need a lexical path
+### Hybrid search: exact terms need a lexical path
 
 Reranking fixes ordering among what you already found. Hybrid search fixes what you never found at all. Dense embeddings capture meaning but not exact matches. A product code, a part number, a legal citation, an acronym: these are exactly the terms that a general embedding model treats as noise or maps to a wrong general meaning, as lesson 11 covered. Keyword search captures them perfectly.
 
@@ -58,7 +67,7 @@ RRF comes from Cormack, Clarke, and Buettcher's 2009 SIGIR paper, "Reciprocal Ra
 
 RRF has become the default hybrid fusion method in OpenSearch, Elasticsearch, Azure AI Search, MongoDB Atlas, and Weaviate. [^8] That is why the phrase "hybrid search is a setting" is wrong. It is an architecture decision: two independent first-stage retrievers, fused on ranks, then reranked for precision. [^7]
 
-## Metadata filtering: scope and access control before ranking
+### Metadata filtering: scope and access control before ranking
 
 Reranking and hybrid search decide which chunks are relevant. Metadata filtering decides which chunks are eligible. Every vector database worth using lets you attach structured metadata to a vector and filter on it during the query. The fields are usually things like tenant, document type, department, status, access level, version, and created date. [^9]
 
@@ -100,7 +109,7 @@ results = vector_db.query(
 
 The filter runs before the reranker, so the LLM never sees a chunk the user cannot see, and the reranker never wastes a pass on a chunk outside scope.
 
-## Freshness: the answer can be confidently wrong
+### Freshness: the answer can be confidently wrong
 
 The quiet failure in RAG is not hallucination. It is staleness. A system can retrieve a perfect chunk, cite it accurately, and still be wrong, because the chunk describes policy that changed last quarter and the index was never updated.
 
@@ -116,7 +125,7 @@ The fixes fall into two buckets, and you usually need both.
 
 The hard part is knowing when a source changed. That is an integration problem, not a model problem. Your pipeline needs a hook into the source systems, whether a webhook, a file watcher, a change-data-capture feed, or a poller. Enterprise RAG deployed on private data with permission inheritance, evaluation, governance, and observability treats the freshness pipeline as part of the system, not an afterthought. [^13]
 
-## Worked example: hybrid fusion and reranking from scratch
+### Worked example: hybrid fusion and reranking from scratch
 
 To see the mechanics without a paid API, you can build a two-stage retrieval pipeline in pure Python: a lexical retriever (a naive term-frequency stand-in for BM25), a semantic retriever (simulated scores), RRF fusion on the ranks, then a simulated reranker that reorders the fused shortlist. This is the same shape as lesson 10's miniature RAG: crude parts, real architecture.
 
@@ -176,19 +185,80 @@ Run it and watch what happens. The lexical path surfaces A, the exact match on "
 
 The stand-ins are crude. Real BM25 uses term-frequency saturation and length normalization, real embeddings capture meaning, and a real cross-encoder runs a full transformer over the pair. But the architecture is identical, and the lesson is in the shape: two independent retrievers, rank-only fusion, a precision pass on a shortlist.
 
-## The pitfall to avoid
+### The enterprise RAG quality cascade in five steps
 
-Do not reach for these levers in the wrong order, and do not add them blindly. The sequence that works is: confirm your first-stage recall is healthy before you spend on a reranker. A reranker can only reorder what the retriever found. If the right chunk is never in the top 100, no reranker helps, and the answer is hybrid search or better chunking, not a more expensive second pass. [^2] Conversely, if the right chunk is in the top 50 but never at rank 1, the retriever is fine and the reranker is the fix. Measure first: build a labeled set of real queries with judged documents, and measure NDCG@10, Recall@k, and MRR, before and after each change. [^7] The reference advice is blunt: if you cannot move the needle with a fast open-weight reranker on a small labeled set, your eval is broken, or the failure is upstream in chunking or query understanding. [^2]
+<Steps>
 
-The other trap is treating freshness as optional. Stale content is the failure users cannot see until it bites, and it produces the most damaging kind of wrong answer: one that is fluent, cited, and confidently outdated. Schedule the freshness pipeline as seriously as you schedule the retriever.
+<Step title="Filter by metadata eligibility before scoring">
 
-![A decision tree for diagnosing a retrieval miss: is the right chunk in the top 100, is it near the top of the shortlist, and is it in scope and current, with the fix each branch points to](</diagrams/rag-quality-reranking-hybrid-search-metadata-filtering-freshness/4-which-lever-to-pull.png>)
+Apply tenant, access-level, document-type, and published-version metadata filters at query time so ineligible or superseded chunks never enter ranking.
+
+</Step>
+
+<Step title="Run parallel vector and BM25 recall">
+
+Query both the dense embedding index and BM25 lexical search over eligible chunks to capture semantic paraphrases as well as exact codes, IDs, and acronyms.
+
+</Step>
+
+<Step title="Fuse ranked lists with Reciprocal Rank Fusion">
+
+Combine lexical and semantic lists by rank position using RRF (typically k = 60) rather than raw incompatible scores, producing a shortlist of 50 to 100 candidates.
+
+</Step>
+
+<Step title="Rerank the shortlist with a cross-encoder">
+
+Score the 50 to 100 candidates with full query-document attention to catch negations and conditionals, passing only the top 3 to 5 chunks to the LLM.
+
+</Step>
+
+<Step title="Trigger event-driven re-ingestion on source changes">
+
+Hook webhooks, file watchers, or CDC feeds into the corpus so edits re-embed changed documents or mark old versions superseded without waiting for batch rebuilds.
+
+</Step>
+
+</Steps>
+
+**Four RAG quality levers and the failure mode each resolves**
+
+| Quality lever | Failure mode resolved | Pipeline position and key constraint |
+| --- | --- | --- |
+| Metadata filtering | Unauthorized leaks, wrong scope, and superseded drafts | Pre-ranking query filter; access control must stay synchronized with source permissions |
+| Hybrid search (BM25 + vector + RRF) | Lexical gaps on SKUs, error codes, and exact names | First-stage recall; fuse with rank-based RRF because raw BM25 and cosine scales conflict |
+| Cross-encoder reranking | Right chunk buried below top-k, negations, and chunk boundary misses | Second-stage precision on 50 to 100 shortlist; roughly 10x to 100x slower per pair than bi-encoders |
+| Event-driven freshness | Confidently wrong answers from outdated indexed policies | Write-side change hooks plus version status; requires source integration via CDC or webhooks |
 
 ## Try it
 
 1. **Build the fusion script.** Run the worked example above. Change the query terms and the fake vector scores, and watch how RRF moves documents that appear in both lists ahead of documents that rank first in only one. Confirm E drops after the reranking step when the query asks for policy rather than exclusions.
 2. **Add a metadata filter to a real index.** Take a vector store you control. Attach tenant, status, and version metadata to a set of chunks, then run the same query with and without a filter that restricts to published, current versions. Count how the candidate set and the top answers change.
 3. **Evaluate, then add a reranker.** Assemble 30 to 50 real queries with a known-good answer chunk. Measure NDCG@10 without reranking, then with a cross-encoder such as the MS MARCO MiniLM baseline from sentence-transformers. Record whether the lift appears, and if it does not, check whether the right chunks were in the top 50 at all. That diagnosis tells you whether the fix is reranking or hybrid search.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Adding a reranker before verifying first-stage recall.** A reranker can only reorder what the retriever found; if the right chunk is absent from the top 100, the fix is hybrid search, better chunking, or query understanding rather than a more expensive second pass. [^2]
+- **Tuning retrieval without labeled metrics.** Guessing without measuring NDCG@10, Recall@k, and MRR on a labeled set of real queries hides whether changes actually move quality or whether the eval itself is broken. [^2] [^7]
+- **Treating freshness as optional.** Stale content produces fluent, cited, confidently outdated answers that users trust until they fail; schedule and wire the freshness pipeline as seriously as the retriever.
+- **Adding raw BM25 and cosine scores or stuffing top-k into the prompt.** Summing incompatible score scales accidentally weights one retriever, while dumping 100 chunks into context triggers "lost in the middle" degradation. [^1] [^6]
+
+</Callout>
+
+![A decision tree for diagnosing a retrieval miss: is the right chunk in the top 100, is it near the top of the shortlist, and is it in scope and current, with the fix each branch points to](</diagrams/rag-quality-reranking-hybrid-search-metadata-filtering-freshness/4-which-lever-to-pull.png>)
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Retrieve many, keep few: optimize first-stage recall across a 50 to 100 candidate shortlist and use a cross-encoder reranker to select the top 3 to 5 chunks for the LLM.
+- Fuse dense vector similarity and BM25 lexical matching with rank-based Reciprocal Rank Fusion (k = 60) so exact identifiers survive alongside semantic queries.
+- Apply metadata filters for tenant, access permissions, document scope, and published version before ranking so unauthorized or superseded records never enter the context window.
+- Measure Recall@k, MRR, and NDCG@10 before and after tuning, and pair retrieval with event-driven re-ingestion and versioned status metadata so cited answers stay current.
+
+</KeyTakeaways>
 
 ## What's next
 

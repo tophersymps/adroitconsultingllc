@@ -14,7 +14,17 @@ Lesson 71 gave you the lens for reading a platform: a serving plane that hosts t
 
 This lesson walks you through constructing the four concrete pieces. The gateway sits in the traffic path and is the single enforcement point. The policy layer sits next to it and makes the decisions. The control plane reaches across both to govern identity and lifecycle. The data plane carries the work and enforces access where the data actually lives. The gateway is the seam that holds them together, so it is where the lesson spends most of its attention.
 
-## The gateway is the enforcement point
+<TLDR>
+
+- Centralize all model and tool traffic behind one AI gateway that holds live provider credentials, issues virtual keys, enforces token budgets with 429s, and writes one structured log per request.
+- Separate the policy enforcement point (the gateway) from the policy decision point (OPA with Rego or AWS Cedar) so authorization logic updates independently as versioned code in git.
+- Apply default-deny and forbid-wins rules at the policy layer and enforce row- and field-level boundaries in the data plane rather than relying on prompts.
+
+</TLDR>
+
+## Deep Dive
+
+### The gateway is the enforcement point
 
 A policy that lives only in a design document does not stop anything. It has to be enforced somewhere in the path that a request actually travels. For an agent platform, that somewhere is the gateway.
 
@@ -26,7 +36,7 @@ Centralizing this has a concrete payoff beyond neat architecture. It ends secret
 
 Open-source gateways give you the pattern without building it from scratch. LiteLLM Proxy exposes an OpenAI-compatible API and proxies to many model providers, with per-key rate limiting, spend tracking, and model fallback. Envoy AI Gateway formalizes a two-tier shape: tier one handles centralized authentication and routing across external providers, and tier two controls fine-grained access to self-hosted models. [^3] Whatever you pick, the shape is the same. The gateway owns authentication, routing, quotas, and logging once, and every caller benefits without duplicating retry and timeout logic.
 
-## The policy layer: decisions, not customs
+### The policy layer: decisions, not customs
 
 The gateway is where enforcement happens. It is not where the decision is made. Those are two different functions, and keeping them separate is the core of a well-built policy layer.
 
@@ -40,7 +50,7 @@ Amazon built a competing language, Cedar, and open-sourced it as an Apache-2.0 p
 
 The one rule every policy layer needs is default deny. AWS's agent gateway product, AgentCore, makes this part of the engine rather than a convention: Cedar policies there are evaluated for every tool invocation, and the engine enforces default-deny and forbid-wins semantics automatically. [^5] Default deny means an action is forbidden unless a policy explicitly allows it. Forbid-wins means if any policy forbids an action, it is denied even if another policy allows it. Together they make the safe path the default, which is exactly what you want when the actor is an agent you did not fully predict.
 
-## The worked example: a refund agent behind a gateway and a policy engine
+### The worked example: a refund agent behind a gateway and a policy engine
 
 Put the pieces together with a concrete system. A customer support agent can draft refund recommendations, but a refund must not be issued without human approval, and no agent may call the external payment API directly.
 
@@ -72,7 +82,7 @@ Every time the gateway needs a decision, it posts a small JSON input describing 
 
 Two details in this example are worth naming because they are easy to get wrong. First, the token budget check runs in the gateway before the request reaches the provider. Quota enforcement operates in windows, per team, per application, or per namespace, and when a caller hits its limit the gateway returns a 429 before the request is forwarded. [^3] This is what stops a runaway agent loop from generating an unexpected bill. Second, every request produces one structured log record that captures caller identity, model name, prompt tokens, completion tokens, latency, and an estimated cost. [^3] That single record is what makes the system auditable and the cost attributable, and it is only possible because every request crosses the same gateway.
 
-## How to build it, step by step
+### How to build it, step by step
 
 If you are building this from scratch rather than adopting a managed platform, the assembly order matters. Build the gateway first, because it is the seam everything else hangs on.
 
@@ -88,7 +98,7 @@ If you are building this from scratch rather than adopting a managed platform, t
 
 6. Manage policy as code. Put the Rego or Cedar files in git, review them in pull requests, and deploy them through CI/CD. The AWS prescriptive guidance is explicit that OPA does not give you a control plane for managing policies by itself, so you own versioning and rollback. [^2]
 
-## The pattern to take away
+### The pattern to take away
 
 1. The gateway is the enforcement point. It sits in the traffic path, forwards everything, holds the real credentials, and issues virtual keys so no application holds a live provider key. [^3]
 2. Separate the PEP from the PDP. The gateway enforces; the policy engine decides. Keep the enforcement code simple and let the policy change without touching it. [^2]
@@ -98,17 +108,86 @@ If you are building this from scratch rather than adopting a managed platform, t
 
 If you walk away with one skill from this lesson, it is this: policy does not work until it lives at the point where traffic moves, and the gateway is that point.
 
+### The platform assembly sequence in six steps
+
+<Steps>
+
+<Step title="Centralize traffic behind one gateway">
+
+Route every model and tool call through a single gateway that stores live provider credentials and issues scoped virtual keys to applications.
+
+</Step>
+
+<Step title="Deploy a default-deny policy engine">
+
+Run OPA or Cedar as the policy decision point next to the gateway, starting with `default allow := false` and explicitly allowing only required actions.
+
+</Step>
+
+<Step title="Enforce boundaries in the data plane">
+
+Restrict row and field access directly where data lives rather than relying on system prompts to keep sensitive records out of agent reach.
+
+</Step>
+
+<Step title="Configure pre-provider token budgets">
+
+Enforce team, app, and namespace quotas in the gateway so runaway loops receive HTTP 429 responses before reaching external providers.
+
+</Step>
+
+<Step title="Emit one structured log per request">
+
+Capture caller identity, model name, prompt and completion tokens, latency, and estimated cost on every gateway pass for auditability and spend attribution.
+
+</Step>
+
+<Step title="Manage policy artifacts in git">
+
+Store Rego or Cedar bundles in version control, review changes in pull requests, and roll them out or back through CI/CD.
+
+</Step>
+
+</Steps>
+
+**Platform planes and enforcement roles compared**
+
+| Component | Role in architecture | What it owns |
+| --- | --- | --- |
+| AI gateway (PEP) | Single proxy in the traffic path | Authentication, virtual keys, routing, token budgets, 429 enforcement, and request logs |
+| Policy engine (PDP) | Decoupled authorization evaluator (OPA or Cedar) | Evaluating JSON call context against default-deny and forbid-wins rules |
+| Control plane | Governance and lifecycle layer | Versioning, reviewing, and rolling back policy-as-code bundles and identities |
+| Data plane | Storage and tool execution layer | Enforcing row- and field-level permissions where enterprise records reside |
+
 ## Try it
 
 Write a default-deny policy for a tool an agent might try to call. Use the OPA Playground or the Cedar policy evaluator, or just a Rego file and the OPA binary. Start with `default allow := false`. Allow an agent to call a `draft` tool but not a `send` tool, and allow a human to call either. Feed a few JSON inputs through the decision endpoint: one where the actor is an agent calling build, one where an agent calls draft, one where a human calls send. Confirm the decision is true exactly where you intended and false everywhere else. Then add the detail that is easy to forget: a deny path when the input is missing the actor field entirely, because a policy that silently allows an incomplete request is a policy with a hole in it.
 
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Secret sprawl across application pods.** Letting every pod hold real model provider API keys prevents per-caller cost attribution and makes credential rotation fragile; hold real keys in the gateway and issue virtual keys.
+- **Scattering policy logic in application code.** Writing authorization checks as inline if-statements forces code deployments for every rule change; separate PEP enforcement at the gateway from PDP decisions in OPA or Cedar.
+- **Omitting default-deny or missing-field guards.** Policies without `default allow := false` or explicit checks for missing actor fields can silently permit incomplete or unexpected agent requests.
+- **Relying on prompts to protect sensitive data.** Prompt instructions are not access controls; restrict sensitive rows and fields in the data plane where the records actually live.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Put every model and tool call behind a single AI gateway that eliminates secret sprawl with virtual keys, enforces token budgets with 429s before provider calls, and emits one structured cost-and-latency log per request.
+- Decouple the gateway acting as policy enforcement point (PEP) from a policy decision point (PDP) like OPA with Rego or AWS Cedar so policy evolves independently of runtime code.
+- Enforce default-deny (`default allow := false`) and forbid-wins semantics, and store policy bundles in git for pull-request review and CI/CD rollback.
+- Pair gateway enforcement with data-plane row and field restrictions so sensitive records remain protected regardless of prompt or agent behavior.
+
+</KeyTakeaways>
+
 ## What's next
 
 You now know how to assemble the platform's mechanics: the gateway that enforces, the policy engine that decides, and the planes that carry the work. The next lesson turns from building the system to understanding what it costs to run. Lesson 73 covers cost architecture for enterprise AI, including token budgets, infrastructure, and FinOps. Where this lesson treated token budgets as one more gateway control, the next one treats cost as a first-class architecture discipline.
-
-## Summary
-
-Building a platform is different from reading one, and the difference is where policy meets traffic. The gateway is the centralized proxy and control plane that fronts every model and tool call, holds the real provider credentials, issues virtual keys, and enforces rate limits and token budgets. [^3] Policy is enforced at the gateway as a policy enforcement point and decided outside it by a policy decision point, typically Open Policy Agent with Rego or AWS's Cedar, so that the policy is a reviewable artifact in git that changes without touching application code. [^2] Default deny is the load-bearing rule, and Cedar engines apply default-deny and forbid-wins automatically. [^4][^5] Token budgets return a 429 before a runaway agent reaches the provider, and one structured log record per request makes the system auditable and cost attributable. [^3] The pattern to take away is that enforcement belongs at the single point in the traffic path, and the policy that flows through it is code you review and roll back like any other.
 
 [^1]: Open Policy Agent, "HTTP API Authorization" (official docs). https://www.openpolicyagent.org/docs/http-api-authorization
 [^2]: AWS Prescriptive Guidance, "Implementing a PDP by using OPA." https://docs.aws.amazon.com/prescriptive-guidance/latest/saas-multitenant-api-access-authorization/opa.html

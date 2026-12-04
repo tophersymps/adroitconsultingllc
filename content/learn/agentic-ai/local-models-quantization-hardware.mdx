@@ -14,7 +14,18 @@ Running your own model is the most direct way to take control of inference. The 
 
 A local model is one you run on hardware you own or rent, rather than through a hosted API. The model is an open-weight model, meaning the trained numbers are published so anyone can download and run them. Any serious decision to run one starts with the same two questions: what model, and can your hardware hold it while it answers. The answer to the second question almost always involves quantization, so that is where this lesson spends its time.
 
-## The two numbers that decide everything: bytes per parameter and VRAM
+<TLDR>
+
+- Size hardware before picking an engine: budget roughly 0.6 GB per billion parameters at 4-bit quantization plus 1 to 2 GB of headroom for the KV cache and runtime.
+- Match the quantization format and engine to your hardware and concurrency: GGUF with llama.cpp or Ollama for single-user CPU, Apple silicon, or local prototyping; GPTQ or AWQ with vLLM on NVIDIA GPUs for concurrent serving; MLX for Apple silicon.
+- Trade precision for capacity intentionally: a 4-bit 14B model often outperforms an 8-bit 7B model within the same memory ceiling.
+- Keep local serving for privacy, fixed-hardware cost, low network latency, or model stability, and escalate hard reasoning tasks to frontier hosted models.
+
+</TLDR>
+
+## Deep Dive
+
+### The two numbers that decide everything: bytes per parameter and VRAM
 
 A language model is a big pile of numbers called parameters. A 7-billion-parameter model has about 7 billion of them. Each parameter must sit somewhere in fast memory while the model runs, because inference reads the whole weight set on every single token it produces.
 
@@ -30,7 +41,7 @@ Quantization is not free. Compressing weights loses information, and a heavily q
 
 ![A comparison of a 7-billion-parameter model at 16-bit full precision (14 GB) versus 4-bit quantized (about 4 GB), with the 0.6 GB per billion parameter rule of thumb for 7B and 70B models](</diagrams/local-models-quantization-hardware/1-quantization-memory.png>)
 
-## The formats and engines you will actually meet
+### The formats and engines you will actually meet
 
 You rarely download a raw model and run it. The ecosystem has standardized on a few file formats and a few engines, and matching them matters.
 
@@ -44,7 +55,7 @@ For enterprise serving at higher concurrency, vLLM is the engine of choice on NV
 
 ![A table of the file formats (GGUF, GPTQ, AWQ) and inference engines (llama.cpp, Ollama, vLLM, MLX) you will meet when running local models](</diagrams/local-models-quantization-hardware/2-formats-engines.png>)
 
-## Worked example: standing up a 7B model, start to finish
+### Worked example: standing up a 7B model, start to finish
 
 Take a concrete case: you want a private, offline drafting agent that summarizes internal documents, and you have a laptop with 8 GB of unified memory. No way that machine holds a 14 GB fp16 model. With a 4-bit build it is different.
 
@@ -59,19 +70,81 @@ Take a concrete case: you want a private, offline drafting agent that summarizes
 
 If that 8 GB machine were instead serving many concurrent users, the calculus changes. Continuous batching and PagedAttention let one GPU carry the load far better than a laptop can, which is why the same model on a rented GPU with vLLM is the scaled answer.[^6] Local does not always mean tiny. It means you own the hardware and the weights, and you size them to the workload.
 
-## When local serving is the right call, and when it is not
+### When local serving is the right call, and when it is not
 
 Local models earn their place on four axes: privacy, because the tokens never leave the machine; cost, because a GPU you already own stops accruing per-token fees; latency, because a prompt avoids a network round trip; and control, because no provider can change the model or its terms under you. For a regulated client with documents that cannot leave the building, those axes decide the architecture.
 
 They also lose cleanly. The strongest frontier models still outclass anything a single desk GPU can run, so a local model is rarely the best answer for a hard reasoning task. A local model is a decision you make deliberately, not a default. The pattern that matters for building agents is not "local or cloud," it is knowing which requests each should handle, and that is precisely the subject of the next lesson.
 
-## Summary
+### The decision sequence in five steps
 
-An open-weight model is any model whose trained weights are downloadable. Running one locally means loading those weights into fast memory and answering with an inference engine, and the first constraint is always memory. Quantization stores weights in fewer bits, cutting a model's footprint by about four times at 4-bit versus 16-bit, at the cost of some quality. Budget roughly 0.6 GB per billion parameters at 4-bit, plus context headroom, and you can size hardware before you buy it. GGUF, GPTQ, and AWQ are the formats you will meet; llama.cpp, Ollama, and vLLM are the engines that run them. A single-user local build is a simple "pull, run, point an OpenAI-compatible client at it" flow, while multi-user serving needs the batching and memory tricks in vLLM. The deciding question is which model fits your memory, your quality bar, and your concurrency.
+<Steps>
+
+<Step title="Size the weights and memory ceiling">
+
+Estimate 4-bit weight memory at roughly 0.6 GB per billion parameters and add 1 to 2 GB for the KV cache and runtime overhead to verify the build fits your VRAM or unified memory.
+
+</Step>
+
+<Step title="Pick the coarsest quantization that clears your quality bar">
+
+Test whether a 4-bit build still passes your task evaluations; if memory allows, compare a larger 4-bit model (such as 14B Q4) against a smaller higher-precision model (such as 7B 8-bit).
+
+</Step>
+
+<Step title="Match format and engine to hardware and concurrency">
+
+Use GGUF with llama.cpp or Ollama for single-user laptops and workstations, MLX on Apple silicon, or GPTQ/AWQ with vLLM on NVIDIA GPUs when serving multiple concurrent requests.
+
+</Step>
+
+<Step title="Expose an OpenAI-compatible local endpoint">
+
+Start the local inference server and point your agent client's base URL at it so the rest of your orchestration code remains unchanged.
+
+</Step>
+
+<Step title="Measure throughput and route hard tasks appropriately">
+
+Benchmark tokens per second across short and long prompts, and keep hard reasoning requests on frontier cloud models when local capacity or quality falls short.
+
+</Step>
+
+</Steps>
+
+**Local quantization formats and serving engines by hardware and workload**
+
+| Format or engine | Hardware target | Best fit | Key trade-off |
+| --- | --- | --- | --- |
+| GGUF + llama.cpp or Ollama | CPU, Metal, CUDA | Single-user local serving and fast prototyping | Lower throughput at high concurrency compared to dedicated GPU batching engines |
+| GPTQ or AWQ + vLLM | NVIDIA GPUs | Multi-user enterprise serving with PagedAttention and continuous batching | Requires NVIDIA GPU hardware and GPU-native quantized builds |
+| MLX | Apple silicon | Native Metal-tuned inference on Macs and Apple devices | Specific to Apple silicon unified memory architectures |
 
 ## Try it
 
 Pull a small open model that your hardware can hold, run it, and time it. Start with `ollama list` to see what is already there, check the Ollama library for the current tag of an 8B-or-smaller Llama, Mistral, or Qwen build, then `ollama pull` and `ollama run` it. Ask it the same question twice, once with a short prompt and once with a long document pasted in, and note how the tokens-per-second figure changes. Then open the OpenAI compatibility endpoint and send it a request from a small script so you have seen the model send one token stream to real client code.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Sizing only for raw weights and forgetting the KV cache.** A 7B 4-bit model takes roughly 4.2 GB on disk, but the key-value cache and runtime add another 1 to 2 GB and grow with context length and concurrency.
+- **Assuming 16-bit full precision is always better than a larger quantized model.** A 14 GB fp16 7B model overflows an 8 GB GPU, whereas a 4-bit build fits comfortably and a 4-bit 14B model often beats an 8-bit 7B model for the same memory budget.
+- **Using a single-stream local wrapper for multi-user concurrency.** Tools like Ollama excel for single-user prototyping, while concurrent agent traffic needs vLLM's PagedAttention and continuous batching to avoid stalling batches.
+- **Forcing hard reasoning tasks onto local models by default.** Frontier hosted models still outperform single-GPU open-weight builds on complex reasoning, so reserve local serving for workloads driven by privacy, fixed-hardware cost, latency, or control.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Open-weight models run locally by loading weights into fast memory, making memory capacity (roughly 0.6 GB per billion parameters at 4-bit plus context headroom) the primary hardware constraint.
+- 4-bit quantization cuts weight memory roughly fourfold versus 16-bit fp16 (dropping a 7B model from 14 GB to ~4.2 GB), letting you run larger models within fixed VRAM or unified memory.
+- Format and engine choice depends on hardware and concurrency: GGUF with llama.cpp or Ollama for single-user OpenAI-compatible prototyping, MLX on Apple silicon, and GPTQ/AWQ with vLLM for concurrent GPU serving.
+- Choose local serving deliberately along privacy, cost, latency, and control axes, and pair it with routing so hard reasoning workloads still reach frontier models.
+
+</KeyTakeaways>
 
 ## What's next
 

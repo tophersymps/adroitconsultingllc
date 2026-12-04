@@ -10,15 +10,24 @@ readTime: "15 min read"
 tags: [LLMs, AI Agents, RAG, Data Engineering]
 ---
 
-# Lesson 46: Data Pipelines for RAG: ETL, Connectors, CDC, and Incremental Refresh
-
 Lesson 35 taught you to treat embeddings as a materialized view and to keep that view in sync with your sources. This lesson steps one level back and asks where the view comes from. A RAG system is not a vector store with a retriever bolted on. The store is the tail of a pipeline, and the pipeline is ETL: extract from source systems through connectors, transform raw records into clean, retrievable text, and load the result into the index. A notebook RAG works fine on ten documents; production RAG breaks at a hundred thousand documents, where stale indexes drift, permission leaks turn into breach reports, and silent retrieval degradation poisons answers nobody is auditing. [^1]
 
 The framing that makes this lesson click: a RAG pipeline is a data engineering problem wearing an AI costume. [^2] It has the same failure modes as any ETL system, bad parsing, silent data loss, schema drift, no observability between the raw file and the row in the database, and it rewards the same fixes: real connectors, real normalization, real idempotency, and real tests. Once you see it that way, the model and the embedding space stop being the interesting decisions. The pipeline is where production RAG actually lives or dies.
 
+<TLDR>
+
+- Treat a RAG pipeline as ETL: isolate source-specific auth, pagination, and rate limits inside pull or push connectors while keeping downstream stages source-agnostic.
+- Normalize raw JSON and HTML before chunking and embedding so you preserve document structure and stop spending embedding tokens on structural noise.
+- Use log-based CDC (or watermarks on pull connectors) to drive incremental refresh, skipping unchanged content hashes and re-embedding only modified documents.
+- Build idempotent upserts for at-least-once event delivery and pair event delete tombstones with scheduled reconciliation so removed records disappear from the index.
+
+</TLDR>
+
+## Deep Dive
+
 ![A RAG pipeline is ETL wearing an AI costume: extract from source systems through connectors, transform raw records into clean retrievable text, and load the result into the index, where the load step embeds and upserts chunks into the vector store](</diagrams/rag-data-pipelines-etl-connectors-cdc-incremental-refresh/1-etl-pipeline.png>)
 
-## Define the terms
+### Define the terms
 
 **A connector** is the component that reaches into a source system, a database, a wiki, an S3 bucket, a CRM, a ticketing system, and pulls or receives the records that change. Connectors come in two styles. Pull connectors run on a schedule and crawl the source for anything new or modified. Push connectors receive events, webhooks or change data capture, the moment a change happens. [^1]
 
@@ -34,7 +43,7 @@ The framing that makes this lesson click: a RAG pipeline is a data engineering p
 
 **Idempotency** is the property that running a pipeline step twice produces the same result as running it once. Because event delivery is at-least-once in most systems, the same update can arrive twice, and an idempotent pipeline deduplicates instead of doubling vectors. [^1] [^8]
 
-## Connectors: pull versus push
+### Connectors: pull versus push
 
 The first decision in any RAG pipeline is how you get changes out of the source. The connector is the weakest link, because it is where authentication, pagination, rate limits, and schema mapping all live, and every source behaves differently. [^7] Connectors split into two styles, and the choice is a freshness trade you should make explicitly.
 
@@ -46,7 +55,7 @@ The rule of thumb: use pull for sources that only give you a schedule, and push 
 
 ![Connectors split into two styles: pull connectors run on a schedule and crawl the source, with freshness bounded by how often you poll, while push connectors receive events the moment a change happens and give near-real-time updates plus tombstone handling for deletes](</diagrams/rag-data-pipelines-etl-connectors-cdc-incremental-refresh/2-pull-vs-push.png>)
 
-## Transform: normalize before you embed
+### Transform: normalize before you embed
 
 The single most common mistake teams make is dumping raw source payloads straight into the chunker and embedding model. [^3] Raw SaaS JSON is hostile to vector retrieval. It is heavily nested, stuffed with internal system IDs, inconsistent enums, and metadata that carries zero semantic value. Embed it as-is and you get three compounding failures: token waste, because the context window of the embedding model fills with structural syntax, braces, brackets, and keys instead of meaning; attention dilution, because the model assigns weight to recurring system strings like `created_at` and `Status__c` instead of the human-readable text; and low-quality vectors that retrieve poorly and leak provider-specific noise into downstream prompts. [^3]
 
@@ -56,7 +65,7 @@ The fix is a real transform stage, and it belongs to the pipeline, not the promp
 
 The two pressure points that decide the transform are token reality and structure. You do not pay embedding tokens on noise, and you do not lose the boundaries that let your chunker make good splits.
 
-## Change data capture: turning a poller into a live system
+### Change data capture: turning a poller into a live system
 
 Polling the whole dataset is expensive and slow. Change data capture is the pattern that replaces it. CDC identifies and tracks changes in a database so that other systems can react, and instead of periodically scanning everything, it provides a stream of events representing inserts, updates, and deletes. [^4] For a RAG system, CDC is the difference between asking the index to guess what changed and being told exactly what changed, which document was added, which paragraph was modified, which entry was removed. [^5]
 
@@ -68,7 +77,7 @@ For sources that are not a single database, the same shape generalizes. A stream
 
 ![Log-based change data capture turns a poller into a live system: a CDC connector tails the database transaction log and emits a structured change event carrying the operation type and the before and after state, which the consumer turns into an insert, upsert, or delete on the vector store](</diagrams/rag-data-pipelines-etl-connectors-cdc-incremental-refresh/3-cdc-live-system.png>)
 
-## Incremental refresh: embed only what changed
+### Incremental refresh: embed only what changed
 
 Incremental refresh is the discipline that makes a CDC-driven pipeline affordable. Without it, the naive pipeline re-embeds everything whenever anything changes, and at production scale that is a full re-embed to catch the few records that moved. [^4] Incremental vectorization inverts that: detect the change, filter and process only the affected records, and generate new embeddings only for new or updated content, then update or delete the relevant vectors in the store. [^5]
 
@@ -78,7 +87,7 @@ The second habit is that the index must be able to delete, which is the half mos
 
 The freshness you get depends on the channel. A nightly batch pull caps freshness at a day. A push-driven CDC pipeline gets changes into the index within minutes or seconds, and that is the difference between a support agent answering from this morning versus this minute. [^3] The cost is the connective plumbing, but the plumbing is what separates a demo that feels smart from a system that gives current, correct answers.
 
-## Worked example: a change-driven ETL pipeline in pure Python
+### Worked example: a change-driven ETL pipeline in pure Python
 
 To see the mechanics without a vector store or a message bus, build the whole pipeline in a small Python class. A source emits CDC-like change events, create, update, and delete. The pipeline normalizes each raw record into clean text, chunks it, and upserts by document ID with a content hash so a repeated event is a no-op. A watermark records which `(doc_id, version)` pairs were already processed, which is what makes the pipeline idempotent even when events are delivered twice.
 
@@ -160,17 +169,77 @@ Run it and watch the lifecycle. The first create extracts the record, normalizes
 
 This is the skeleton under every production RAG ingestion path. The real system replaces the dict index with a vector store, the content hash with a real embedding model, and the synchronous `apply` loop with a CDC connector and a durable stream. The structure, extract, normalize, chunk, idempotent upsert, delete handling, watermark, is identical.
 
-## The pitfall to avoid
+### The RAG ETL pipeline in five steps
 
-The single mistake that undoes most RAG pipelines is skipping the transform. Teams wire a connector, or even a script that dumps a folder, straight into the embedding model, and then wonder why retrieval is bad. The raw payload was never cleaned, so the model spent its budget on braces and navigation bars, the chunks split at the wrong boundaries because structure was flattened away, and the index filled with noise that retrieves poorly and leaks provider-specific junk into every prompt. [^3] [^9] The model was never the problem. The pipeline that fed it was.
+<Steps>
 
-The habits that prevent it are unglamorous and identical to good data engineering. Normalize before you embed, and preserve structure instead of flattening to a string. [^3] [^2] Make every stage idempotent with a stable identifier and a watermark, so a re-run or a duplicate event cannot double your vectors. [^6] [^8] Design the delete path from day one, with tombstone handling for push sources and reconciliation for pull sources, because an index that can only add starts lying the first time a source record is removed. [^1] And treat the pipeline as a first-class engineering surface with logging and tests, because it has the same failure modes as any ETL system, bad parsing, silent data loss, and schema drift, and those are the bugs that quietly rot your retrieval. [^2]
+<Step title="Extract changes via pull watermarks or push CDC">
+
+Isolate source auth, pagination, and rate limits in connectors, using last-modified watermarks for scheduled pulls or log-based CDC and webhooks for live event streams.
+
+</Step>
+
+<Step title="Normalize raw payloads into structured clean text">
+
+Strip navigation chrome, boilerplate, and internal system IDs while keeping headings, tables, and lists in an intermediate representation before chunking.
+
+</Step>
+
+<Step title="Chunk deterministically and compare content hashes">
+
+Split normalized documents along structural boundaries and compare content hashes or versions against stored state so unchanged records skip re-embedding.
+
+</Step>
+
+<Step title="Load with idempotent upserts and watermarks">
+
+Upsert vectors on stable source identifiers and record processed `(doc_id, version)` watermarks so at-least-once redeliveries become safe no-ops.
+
+</Step>
+
+<Step title="Propagate deletes with tombstones and reconciliation">
+
+Purge removed documents immediately on CDC delete tombstones and run periodic reconciliation sweeps on pull sources to remove drifted orphans.
+
+</Step>
+
+</Steps>
+
+**Connector styles and pipeline trade-offs**
+
+| Intake style | How changes are detected | Freshness and delete handling |
+| --- | --- | --- |
+| Scheduled pull connector | Polls on a timer using a watermark cursor such as `updated_at` | Freshness bounded by polling interval; requires periodic reconciliation to detect deletions |
+| Webhook push connector | Receives source HTTP events on record mutations | Near-real-time updates with delete events, though missed webhooks still need reconciliation |
+| Log-based CDC connector | Tails database transaction logs (WAL, binlog, oplog) via tools like Debezium | Minutes-to-seconds freshness with exact create, update, and delete tombstones at low source overhead |
 
 ## Try it
 
 1. **Run the lifecycle script.** Copy the worked example, run it, and confirm the four behaviors: a repeated event is a no-op, an identical-content update skips re-embedding, a real edit re-embeds only that document, and a delete purges the document from the index. Then add a second document and confirm that updating one leaves the other untouched, which is the whole point of incremental refresh.
 2. **Audit a real ingest path.** Look at code you control that feeds a vector store. Answer three questions. Does it normalize the source before chunking, or does it embed raw JSON or HTML? Does it upsert on a stable identifier with a content hash, or can a re-run double vectors? Does a source delete remove the vectors, or do chunks go stale? Each answer you cannot give is a finding.
 3. **Design the watermark.** For a source you pull from, write the cursor you would track to make the connector incremental, a last-modified timestamp or an event sequence number, and the check that makes extraction idempotent. Note what happens when the source reorders or redelivers records, and how your watermark would cope.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Skipping the transform stage and embedding raw payloads.** Feeding nested SaaS JSON or raw HTML straight to the chunker spends token budget on braces, navigation chrome, and system keys, flattens structural boundaries, and fills the index with noise that leaks provider-specific junk into prompts. [^3] [^9]
+- **Ignoring idempotency and watermarks under at-least-once delivery.** Without stable identifiers, content hashes, and processed-version watermarks, duplicate events or re-runs double vectors and waste embedding budget. [^6] [^8]
+- **Leaving out the delete path from day one.** An index that only appends starts lying the moment a source record is removed; push sources need tombstone handlers and pull sources need scheduled reconciliation. [^1]
+- **Treating the pipeline as a throwaway script instead of ETL.** RAG pipelines suffer bad parsing, silent data loss, and schema drift just like any data warehouse job, so they require logging, tests, and structure-preserving normalization. [^2] [^3]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Architect RAG ingestion as an ETL pipeline where only connectors know source auth, pagination, and rate limits while normalization, chunking, embedding, and upserts stay source-agnostic.
+- Always normalize raw JSON, PDFs, and HTML into clean, structure-preserving intermediate text before chunking so embedding budget buys semantic meaning rather than boilerplate.
+- Prefer log-based CDC for live freshness and exact create, update, and delete tombstones, and use watermark cursors plus reconciliation sweeps when sources only support scheduled pulls.
+- Guarantee idempotency across every stage using stable document IDs, content hashes, and watermarks so at-least-once event redeliveries never duplicate vectors or re-embed unchanged records.
+
+</KeyTakeaways>
 
 ## What's next
 

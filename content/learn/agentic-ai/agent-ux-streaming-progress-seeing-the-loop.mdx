@@ -10,13 +10,21 @@ readTime: "15 min read"
 tags: [LLMs, AI Agents, UX, Streaming, Progress]
 ---
 
-# Lesson 34: Agent UX: streaming output, progress indicators, and when users need to see the loop
-
 Agents are the slowest interactive thing most teams have ever shipped, and most teams discover that the hard way. A chat model answers once and stops. An agent answers by running a loop: it calls the model, inspects the output, runs any tool the model requests, feeds the result back, and calls the model again. A task you could describe in one sentence can take several of those cycles, and each cycle costs the latency of a full model call plus whatever the tools do. Wait long enough on a real task and you are watching a spinner for twenty or thirty seconds. That is not a product defect. It is the shape of the work.
 
 Lesson 33 ended with a ticket resolver that does genuine work: gathers account context, checks a refund policy, and drafts a reply. That resolver answered in one silent chunk. If you shipped it as-is, the person waiting on it would see nothing for twenty seconds and then a wall of text, and they would have no way to tell whether it was thinking, stuck, or crashed. This lesson closes that gap. You will give the resolver a face: streaming output that delivers the reply as it is generated, progress indicators that show which step of the loop it is on, and the design judgment about when the loop needs to be visible to the person at all.
 
-## Define the terms
+<TLDR>
+
+- Human response-time limits (0.1s, 1s, and 10s) dictate UX: sub-second tasks need minimal feedback, while multi-step agent runs past 10 seconds need clear progress and interruption controls.
+- Separate two distinct signals: stream the answer token-by-token (`ResponseTextDeltaEvent` / `text_delta`) for tolerability, and report the work per completed item (`RunItemStreamEvent`) for reassurance.
+- Render an honest, human-readable step list instead of a fake percentage bar, keep raw tool JSON and `thinking_delta` traces out of user-facing progress, and wait until the event stream ends before marking a run complete.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 **Streaming output** is delivering part of a response as soon as it is generated instead of holding everything until the run finishes. On the wire, streaming usually means server-sent events (SSE): the server opens one HTTP connection and pushes chunks down it as they arrive. [^5] The user's cursor or message bubble starts moving within the first few tokens instead of after the final one.
 
@@ -24,7 +32,7 @@ Lesson 33 ended with a ticket resolver that does genuine work: gathers account c
 
 **Seeing the loop** is the agent-specific version of progress: exposing the intermediate state of the run, the tools it is calling, the messages it is producing, so that a long operation reads as deliberate work rather than dead air. A chat app streams the answer. An agent app should do that and also show the machinery when the machinery is what makes the wait bearable.
 
-## The response-time limits decide the problem for you
+### The response-time limits decide the problem for you
 
 You do not have to invent your own latency policy. Two decades of interaction-design guidance give you thresholds to build against, and they are unusually stable because they come from human perception, not from whatever front-end framework is current. [^3]
 
@@ -34,7 +42,7 @@ This matters far more for agents than for plain chat because of the shape of the
 
 ![The response time bands: what the user experiences and the feedback the design must supply, from around 0.1 seconds to past 10 seconds](</diagrams/agent-ux-streaming-progress-seeing-the-loop/1-response-time-bands.png>)
 
-## Two different signals: the answer and the work
+### Two different signals: the answer and the work
 
 The core mental model for this lesson is that an agent UI runs two distinct signals, and conflating them is the most common mistake.
 
@@ -46,7 +54,7 @@ Stream the answer for tolerability. Report the work for reassurance. Do one with
 
 ![The two signals of an agent run: the answer streams token by token as the work fires per completed item](</diagrams/agent-ux-streaming-progress-seeing-the-loop/2-two-signals.png>)
 
-## Streaming output, by example
+### Streaming output, by example
 
 Streaming the answer first. Here is the minimal pattern in the OpenAI Agents SDK: start the run in streamed mode, walk the event stream, and print text deltas as they arrive. [^1]
 
@@ -72,7 +80,7 @@ Anthropic's streaming carries the same idea with SSE event types. `message_start
 
 One framework note worth holding onto. A streaming run is not finished when the last visible token lands. Post-processing, session persistence, approval bookkeeping, and history compaction can all finish after the final token. On the Agents SDK you must keep consuming `result.stream_events()` until the iterator ends, and only then trust `result.is_complete` to reflect the final state. [^1] If your UI marks the run "done" the moment the message bubble fills, you can paint a success state before the run actually completed.
 
-## Progress indicators: when to show them, and what to show
+### Progress indicators: when to show them, and what to show
 
 The response-time thresholds tell you **whether** to show progress. Use the bands as a first pass: under a second, a cursor change. Under ten, a lightweight busy indicator. At or past ten seconds, a real progress indicator that tells the user what to expect and how to interrupt. [^3] Most agent runs land in the top band, which is why this lesson exists.
 
@@ -89,7 +97,7 @@ Resolving order 55219 ...
 
 Two design rules keep that list honest. First, show what the agent is actually doing, not a prettier story. If you label a step "Drafting reply" while the model is still calling tools, the user catches the mismatch and trusts nothing. Second, keep the list human-readable. Do not display raw tool arguments or raw chain-of-thought. The tool-call JSON and the model's private reasoning are debugging surfaces, not progress. Anthropic streams extended reasoning through `thinking_delta` events for a reason, so you can choose to omit or summarize it rather than being forced to show it. [^5] A user waiting on a refund wants to know the agent checked the policy, not that it pondered for 400 tokens about whether the delivery window applies.
 
-## When users need to see the loop, and when they do not
+### When users need to see the loop, and when they do not
 
 Lead with the cases where the loop must be visible, because those are the ones that look like bugs if you get them wrong.
 
@@ -105,7 +113,7 @@ Now the cases where you should hold the loop back. When the task is a single fas
 
 ![When to show the loop versus hold it back: long runs, side effects, pending decisions, and dead air versus fast answers and noise](</diagrams/agent-ux-streaming-progress-seeing-the-loop/3-show-vs-hold.png>)
 
-## Worked example: give the resolver a face
+### Worked example: give the resolver a face
 
 Take the ticket resolver from lesson 33 and make it stream its work. This runner prints each tool call and tool output as it happens, then streams the drafted reply token by token. It does exactly what the two-signal model prescribes: step-level progress from the run item events, answer text from the raw response deltas. [^1]
 
@@ -140,9 +148,54 @@ Run it on the refund case and the terminal shows the whole story: the account lo
 
 If the resolver ever reaches a tool that needs approval, the same loop handles it. Once `stream_events()` ends, check `result.interruptions`; if any are pending, surface them as an approve-or-reject prompt, then resume the run with the approved state. [^1] The UI consequence is worth naming: the status list is the natural place to render that prompt, because the user is already reading the loop as a sequence of steps and an approval is just the step where the agent waits on them.
 
-## The tradeoff to hold onto
+### The tradeoff to hold onto
 
 Streaming and status lists are not free. They add surface area: event loops, connection handling, a render layer, resumption logic, and more states to test. For a low-stakes autocomplete or a sub-second answer, that machinery is waste. For a multi-step agent that a customer is actually waiting on, it is the difference between a product that feels broken and one that feels deliberate. Let the response-time limits make the call. If your run sits under a second, stream and stay quiet. If it crosses ten, show the work. The resolver crosses ten, so it gets a face.
+
+### Designing a streaming and progress UI in five steps
+
+<Steps>
+
+<Step title="Measure run duration against response-time bands">
+
+Compare worst-case task latency against the 0.1-second, 1-second, and 10-second human perception thresholds to decide whether to skip chrome, stream cleanly, or render full step progress.[^3]
+
+</Step>
+
+<Step title="Separate answer deltas from work item events">
+
+Stream token deltas (`ResponseTextDeltaEvent` or `text_delta`) to the reply surface while routing item-level events (`tool_called`, `tool_output`, `message_output_created`) to the status layer.[^1][^5]
+
+</Step>
+
+<Step title="Render a human-readable step list">
+
+Display completed units of work moving from running to done rather than faking percentages, keeping labels truthful and hiding raw tool arguments or private `thinking_delta` reasoning.[^1][^3][^5]
+
+</Step>
+
+<Step title="Surface approvals inside the step list">
+
+Keep draining `result.stream_events()` until the iterator completes, check `result.interruptions` for pending tool approvals, and render approve-or-reject controls inline before resuming.[^1]
+
+</Step>
+
+<Step title="Hold back step UI on fast closed answers">
+
+When a single-turn response streams in under a second with no side effects or pauses, stream the answer text directly without heavy step-list theater.
+
+</Step>
+
+</Steps>
+
+**Response-time bands and agent UX feedback**
+
+| Latency band | User perception | Required UI feedback |
+| --- | --- | --- |
+| Around 0.1 seconds | Feels instantaneous | No progress indicator required; display the result directly[^3] |
+| 0.1 to 1 second | Delay is noticed, flow of thought stays intact | Light feedback such as a changed cursor[^3] |
+| 1 to 10 seconds | Flow of thought breaks | Unambiguous busy indicator and streamed answer tokens as they generate[^2][^3] |
+| Past 10 seconds | Attention leaves for other tasks | Step-list progress indicator, pending approval prompts, side-effect visibility, and an interrupt control[^1][^3] |
 
 ## Try it
 
@@ -150,6 +203,28 @@ Streaming and status lists are not free. They add surface area: event loops, con
 2. **Build a step list.** Extend the worked example to collect tool calls into an ordered list instead of printing them, and render it as a status panel with a running-and-done state per step. [^1]
 3. **Add an approval surface.** Give the resolver a tool marked for approval, run it, and confirm the pending approval appears after the event stream and that resuming with `approve` continues the run. [^1]
 4. **Apply the thresholds.** Write down the worst-case latency for one of your real agent runs, then decide whether it needs a cursor, a busy indicator, or a step list. Justify the choice against the response-time bands. [^3]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Marking a run done on the final visible token.** Post-processing, session persistence, approval bookkeeping, and history compaction can still be executing; keep consuming `result.stream_events()` until the stream ends and verify `result.is_complete`.[^1]
+- **Faking a percent-done bar or mislabeling steps.** Agent loops have unpredictable step counts, and showing a false percentage or displaying "Drafting reply" while calling tools undermines user trust.[^3]
+- **Surfacing raw tool JSON or `thinking_delta` traces as progress.** Tool payloads and private chain-of-thought tokens are debugging surfaces that overwhelm users rather than explaining what happened.[^5]
+- **Hiding pending tool approvals behind a generic spinner.** A user staring at a spinner while the agent waits on `result.interruptions` assumes the process hung and restarts it instead of approving the step.[^1]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Use human response-time limits (0.1s, 1s, and 10s) to decide when to suppress progress UI versus render full step tracking and interruption controls.[^3]
+- Build agent UIs around two separate streams: token-level answer deltas (`ResponseTextDeltaEvent` or `text_delta`) for tolerability, and item-level work events (`RunItemStreamEvent`) for reassurance.[^1][^5]
+- Prefer truthful, human-readable step lists over fake percent-done bars, reveal the loop for long runs, side effects, and approval pauses, and keep raw tool arguments and `thinking_delta` traces out of user progress.[^1][^3][^5]
+- Never treat the last visible answer token as completion; drain `stream_events()` until `is_complete` is confirmed and handle `result.interruptions` before closing the run.[^1]
+
+</KeyTakeaways>
 
 ## What's next
 

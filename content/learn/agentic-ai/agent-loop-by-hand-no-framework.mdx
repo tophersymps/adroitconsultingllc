@@ -10,13 +10,22 @@ readTime: "14 min read"
 tags: [LLMs, AI Agents, Architecture]
 ---
 
-# Lesson 22: Building Without a Framework: the Agent Loop by Hand in 100 Lines
-
 Lesson 21 mapped the framework terrain and finished with an idea that quietly matters: if your job is a bounded cron task, the honest answer is often that you need no framework at all. This lesson makes that concrete. You are going to build an agent with nothing but an LLM API, a Python file, and a while loop, and you are going to watch it work. Doing this once is the fastest way to see through every framework you will ever use afterward.
 
 The claim in the title is not a gimmick. A working agent really does fit in about a hundred lines. The loop underneath LangGraph, the OpenAI Agents SDK, and every tool you met last lesson is the same few lines of logic wearing different clothes. Once you have written it yourself, no framework is a black box again.
 
-## The loop is settled
+<TLDR>
+
+- Every major agent framework runs the same core `while` loop: call the model, execute any returned tool calls in your code, feed results back, and stop when plain text arrives.
+- Always append the assistant message containing `tool_calls` to conversation history before appending the corresponding `tool` result messages.
+- Production loops require max iterations with early-stopping synthesis, wall-clock timeouts, token budgets, three-fingerprint loop detection, HTTP error classification, and tool-result clearing.
+- Keep a hand-rolled loop for bounded single-agent jobs, and graduate to a stateful graph framework only when you need crash recovery, parallel branches, or human pause-and-resume.
+
+</TLDR>
+
+## Deep Dive
+
+### The loop is settled
 
 The first thing to internalize: the agent loop is a solved problem. Steve Kinney spent an unreasonable amount of time reading the source code of major frameworks, expecting to find meaningfully different approaches, and found the same six lines of logic in all of them. [^1]
 
@@ -41,7 +50,7 @@ There are only two signals in the whole system. A tool call is the continuation 
 
 ![The canonical agent loop: call the model, branch on whether tool calls came back, execute any tools and feed the results in, or stop with the text answer once the model is done](</diagrams/agent-loop-by-hand-no-framework/1-agent-loop.png>)
 
-## Build it yourself
+### Build it yourself
 
 The clearest way to see this is to write it. Here is a working agent in Python, using the OpenAI-compatible API shape, adapted from the loop in Steve Kinney's walkthrough and the dev.to no-framework tutorial. It gets two tools: a calculator and a fake weather lookup. [^1] [^3]
 
@@ -154,7 +163,7 @@ The key insight, and it is worth stating plainly: the LLM never runs a tool. It 
 
 ![The worked trace for one query, two tool calls: the LLM proposes calculator(sqrt 144), the code executes it to 12.0, then proposes get_weather Tokyo, executes to Rainy 18C, and only then answers and exits the loop](</diagrams/agent-loop-by-hand-no-framework/2-worked-trace.png>)
 
-## The one mistake that trips up every beginner
+### The one mistake that trips up every beginner
 
 There is a line in that loop that looks harmless and is the most common bug in the whole pattern. You must append the assistant's message, the one containing the tool calls, to the conversation history *before* you append the tool results. [^1]
 
@@ -162,13 +171,13 @@ The API requires each tool result to reference a `tool_call_id` that already exi
 
 The Anthropic API shapes the same loop a little differently: tool results go into a `{role: "user", content: toolResults}` message, and you check `response.stop_reason == "end_turn"` instead of checking for empty tool calls. [^4] The loop structure is identical. Once you have written one, porting to a different provider is mechanical. [^1]
 
-## A hundred lines is not a stunt
+### A hundred lines is not a stunt
 
 You might be suspicious that a hand-rolled loop only works on toy demos. The strongest counterexample comes from the mini-SWE-agent project. [^5] The team behind SWE-agent, a coding agent that took over a year of engineering, stripped it down to about a hundred lines of Python that give the model a single tool, bash, and parse actions out of the model's output with a regex instead of using structured tool calling. No JSON schemas, no tool-calling protocol. That hundred-line version still scored 74 to 76.8 percent on SWE-bench Verified depending on the model, against a state of the art around 80.9 percent. The team was stunned. A hundred lines gets you most of the way to the best coding agent in the world, because the loop is not where the difficulty lives. [^1]
 
 The same point lands from another angle. Kinney's measured numbers: a standard chat interaction costs roughly 1x tokens, a single-agent loop costs about 4x, and a multi-agent system costs around 15x, because every handoff re-establishes context. [^1] That is a strong argument for building the single-agent loop yourself and only paying framework complexity when the task actually demands it.
 
-## Where the hand-rolled loop runs out
+### Where the hand-rolled loop runs out
 
 Building the loop yourself is the right start. Running it in production without hardening is not. The loop is the easy part. Everything around it is where production agents actually fail, and this is where a framework starts to earn its keep. [^1]
 
@@ -190,7 +199,7 @@ Write all of that down and you have essentially rebuilt a small framework, which
 
 ![Hardening the loop: six safety controls with their typical thresholds, max iterations at 15 to 25 steps, a 300 second timeout, linear versus quadratic token growth, loop detection on three repeated fingerprints, retryable versus stop HTTP statuses, and context management through tool-result clearing](</diagrams/agent-loop-by-hand-no-framework/3-harden-loop.png>)
 
-## When a framework is the right call
+### When a framework is the right call
 
 The honest boundary from Lesson 21 still holds. A hand-rolled loop is the right tool when your agent is a straightforward loop with tools: a bounded cron job, a single research pass, a content pipeline with a gate. LangGraph and similar runtimes add machinery you do not need there.
 
@@ -204,9 +213,54 @@ The moment your problem grows past a simple loop, the hand-rolled version starts
 
 The decision rule is the same one Lesson 21 gave you, now in starker terms: if the loop is the whole problem, build it by hand. If state that survives failures and branches is the problem, that is the specific thing a framework exists to give you, and carrying a hundred lines of hand-rolled state management is how you end up maintaining your own worse version of LangGraph. [^1]
 
-## The Fortress angle
+### The Fortress angle
 
 This is not abstract at Adroit. The Hermes agents that write and publish the lessons you are reading run exactly this way: a small program with a system prompt, a set of tools, and a loop, coordinated by a cron scheduler and a kanban workspace rather than by a graph runtime or a role-based crew. There is no long-running, crashable, branching workflow here that needs durable checkpointing, so the loop is the honest fit. The lesson generalizes: match the coordination to the coordination you actually have, and when the loop is all you need, write the loop.
+
+### Building and hardening a custom loop in five steps
+
+<Steps>
+
+<Step title="Wire the minimal loop and tool schemas">
+
+Define your tools as plain functions with JSON parameter schemas, call the model with `tool_choice="auto"`, execute returned calls in your own code, and return once plain text arrives.[^1][^3]
+
+</Step>
+
+<Step title="Preserve exact message ordering">
+
+Append the assistant message containing `tool_calls` to `messages` before appending each `tool` result referencing `tool_call_id` so the API accepts the turn.[^1]
+
+</Step>
+
+<Step title="Add iteration caps and timeouts">
+
+Enforce a max iteration limit of 15 to 25 steps with a final no-tools synthesis call on early stop, alongside a wall-clock timeout such as 300 seconds.[^1]
+
+</Step>
+
+<Step title="Guard spend, loops, and context growth">
+
+Track linear versus quadratic token growth, detect three identical tool-and-result fingerprints in a row, classify retryable HTTP 429 or 5xx errors separately from fatal 401/403/422 errors, and compact old tool outputs.[^1]
+
+</Step>
+
+<Step title="Graduate to a framework only for durable state">
+
+Adopt a stateful graph framework like LangGraph only when workflows require crash recovery checkpoints, parallel branches, or human pause-and-resume approvals.[^1]
+
+</Step>
+
+</Steps>
+
+**Hand-rolled loop versus stateful graph framework trade-offs**
+
+| Criterion | Hand-rolled while loop | Stateful graph framework |
+| --- | --- | --- |
+| Execution durability | Lost on crash or process restart; failed runs retry from scratch | Node-level checkpointing resumes from the last successful step[^1] |
+| Branching and concurrency | Sequential tool execution inside one loop | Parallel branches with state merging per superstep[^1] |
+| Human approvals and debugging | Requires custom pause and resume plumbing | Built-in human pause, resume, and time-travel checkpoint inspection[^1] |
+| Best fit | Bounded cron jobs, single research passes, and linear gates | Long-running, branching workflows needing durable state and auditability[^1] |
 
 ## Try it
 
@@ -214,6 +268,28 @@ This is not abstract at Adroit. The Hermes agents that write and publish the les
 2. **Add a third tool.** A file reader, a web search stub, or a database query. Write the function, add its schema to `TOOL_SCHEMAS`, and confirm the model can chain it with the existing tools. The whole design principle is that adding a tool is adding a function and a schema, nothing else. [^3]
 3. **Harden the loop.** Add a max iteration cap and the early-stopping message from the safety section. Give the agent a task that will fail or loop (a tool that always errors), and watch the cap fire instead of running forever. [^1]
 4. **Port it.** Rewrite the same loop against the Anthropic API using the shape from the walkthrough: tool results in a user message, `end_turn` as the stop check. Notice how little changes. [^1]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Appending tool results before the assistant message.** Every `tool` result references a `tool_call_id` from the assistant message, so reversing the order triggers an opaque message-ordering validation error.[^1]
+- **Shipping an unhardened loop without caps or loop detection.** Omitting max iterations, wall-clock timeouts, and three-fingerprint loop detection lets a stuck agent repeat identical answers dozens of times or blow up token spend quadratically.[^1]
+- **Retrying non-retryable client or auth errors.** Applying backoff to HTTP 401, 403, or 422 wastes budget and stalls failure; reserve exponential backoff with jitter for 429 and 5xx responses.[^1]
+- **Adopting a framework too early or holding out too long.** Starting with a framework hides simple loop mechanics, whereas hand-rolling checkpointing, parallel branches, and pause-and-resume rebuilds a fragile custom version of LangGraph.[^1]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- The core agent loop across every major framework is the same `while` loop branching on two signals: tool calls continue the loop and plain text terminates it.[^1]
+- The model never runs tools; it only emits structured call proposals that your code executes before appending the assistant `tool_calls` message ahead of the `tool` results.[^1][^3]
+- Hardening a production loop requires explicit bounds: 15 to 25 max iterations with early-stopping synthesis, wall-clock timeouts, budget tracking, three-fingerprint loop detection, HTTP error classification, and tool-result compaction.[^1]
+- Keep a hand-rolled loop for bounded single-agent jobs, and move to a framework only when durable checkpointing, parallel branches, or human pause-and-resume workflows justify the added machinery.[^1]
+
+</KeyTakeaways>
 
 ## What's next
 

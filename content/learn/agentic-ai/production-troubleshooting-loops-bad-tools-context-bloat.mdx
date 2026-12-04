@@ -10,15 +10,24 @@ readTime: "17 min read"
 tags: [LLMs, AI Agents, Debugging, Operations]
 ---
 
-# Lesson 39: Production Troubleshooting: Debugging Loops, Bad Tools, and Context Bloat
-
 Lesson 38 built the system that tells you something is wrong. Metrics detect the change, alerts route it to a responder, the dashboard shows the trend, and the SLO decides whether the change is worth paging someone about. Lesson 20 taught you to open a trace and read it end to end. This lesson sits between the two. It is the work you do after the alert fires and before you write the postmortem: opening the right trace, finding the turn where the agent went wrong, and fixing the thing that caused it rather than the thing that surfaced it.
 
 Three failure classes account for most production agent incidents that are not ordinary infrastructure outages. The agent gets stuck in a loop. A tool returns something wrong, empty, or misleading. The context window fills with material the model can no longer use well. They present with similar symptoms, which is why teams waste hours fixing the wrong layer.
 
 The one idea to carry out: **troubleshoot in a fixed order, and let the trace tell you which class you are in before you change any code. Repetition in the trace means a loop, a tool result that does not match its stated success means a bad tool, and token counts climbing turn over turn mean context bloat. Each has a different fix, and each fix is cheap once you know which one you have.**
 
-## A triage order that saves the first hour
+<TLDR>
+
+- Triage one failing trace in a fixed order before editing code: check for repeated tool signatures first, inspect the last tool result second, and check the per-turn input token curve third.
+- Stop loops with canonicalized tool-signature no-progress detection, explicit completion criteria, and honest tool error feedback rather than blindly raising framework turn limits.
+- Make tools report truthful errors with actionable text instead of returning empty 200 objects, silent truncations, or raw stack traces.
+- Counter context bloat with tool result clearing, compaction, on-demand tool loading, structured note-taking, or sub-agents after confirming a climbing token curve.
+
+</TLDR>
+
+## Deep Dive
+
+### A triage order that saves the first hour
 
 Symptoms overlap heavily. A loop produces a timeout, and a timeout looks like a slow model. Context bloat produces bad answers, and bad answers look like a prompt problem. A bad tool produces retries, and retries look like a loop. Sorting by symptom wastes time, so sort by evidence instead.
 
@@ -32,7 +41,7 @@ Ten minutes of reading one trace in that order beats an afternoon of guessing. T
 
 ![The production triage decision tree: ask three questions in order, and the first yes names the failure class. Repetition means a loop, a tool result that does not match its stated success means a bad tool, and climbing input tokens mean context bloat.](</diagrams/production-troubleshooting-loops-bad-tools-context-bloat/1-triage-decision-tree.png>)
 
-## Loops: what actually repeats, and why
+### Loops: what actually repeats, and why
 
 A loop is the same decision made twice without new information arriving between the two. That definition matters, because it excludes a lot of things people call loops. An agent that tries three different search queries is not looping. An agent that calls `get_order_status(order_id=4471)` eight times is.
 
@@ -40,7 +49,7 @@ Agent frameworks ship a step cap, and it is a seatbelt rather than a diagnosis. 
 
 Read the error precisely, because it tells you which of two situations you are in. Either the agent legitimately needed more steps than the cap allows, in which case raising the limit is correct, or the agent was repeating itself and the cap did its job. Raising the cap without checking is the single most common mistake here. It converts a five second failed run into a ninety second failed run that costs nine times as much.
 
-### The diagnostic: repeated tool signatures
+#### The diagnostic: repeated tool signatures
 
 The fastest way to find the loop is to log a signature per tool call: the tool name plus its arguments, canonicalized so that key order and whitespace do not create false negatives. Then count occurrences within a single run. The first signature that appears for the second time marks the exact turn where the agent stopped making progress, and everything after it is waste.
 
@@ -52,13 +61,13 @@ Once you have that turn, the root cause is nearly always one of three things.
 
 **Retries with no error feedback and no backoff.** If the only thing you send back after a failure is the string "error", the next attempt is identical to the last one, and the model has no new information to act on. Anthropic's tool use documentation describes the intended behavior instead: set `is_error` on the tool result, and when a request is invalid because of a missing parameter, Claude will retry two or three times with corrections before apologizing to the user.[^8] The retries work because the error text says what to fix.
 
-### The three fixes that hold
+#### The three fixes that hold
 
 Bound the loop with a no-progress detector of your own, tighter than the framework cap. Track signatures per run and stop after two identical calls, returning a partial result plus a clear reason. Then make the tool honest, so the most common loop cause disappears. Then give the agent an explicit completion criterion in the system prompt, phrased as a condition it can evaluate, such as "if the order lookup returns no rows, stop and tell the user the order was not found instead of retrying."
 
 LangChain's guidance on agent observability frames the same workflow from the tooling side: whether an agent is stuck in an infinite loop or confidently returning wrong answers, the trace holds the sequence of decisions that produced it, and newer tooling lets you query a trace in natural language rather than reading every span by hand.[^10]
 
-## Bad tools: how a tool lies to an agent
+### Bad tools: how a tool lies to an agent
 
 A tool is the contract between your deterministic code and a non-deterministic caller, and the most damaging way to break that contract is not to fail. It is to report success while delivering nothing useful.[^7]
 
@@ -74,7 +83,7 @@ Three shapes of this, all common in production.
 
 We hit the first shape ourselves, in a scheduled job rather than an LLM tool. A nightly script inserted a new entry into an index file. It ran green every night and reported success every night. It had silently stopped doing anything, because the marker it inserted before had been removed in a reorganization, so the code took a branch that updated a timestamp and wrote nothing else. Nothing crashed. No alert fired. We caught it weeks later by comparing what the job claimed against what the file actually contained. The lesson generalizes directly to agent tools: a tool that cannot do its job must say so, loudly and specifically, because the caller is a model that will otherwise assume the empty result is the answer.
 
-### What a good tool result contains
+#### What a good tool result contains
 
 - A truthful status. If the operation did not achieve its purpose, mark it as an error even when the transport layer says 200.[^8]
 - A specific, actionable message. "Missing required parameter: order_id" beats "invalid request". The model can fix the first one and cannot fix the second.
@@ -83,7 +92,7 @@ We hit the first shape ourselves, in a scheduled job rather than an LLM tool. A 
 
 The general rule, which we apply to cron jobs as much as to LLM tools, is to verify the effect rather than the exit code. A zero exit status means the process finished. It does not mean the work happened.
 
-## Context bloat: growth you can measure
+### Context bloat: growth you can measure
 
 Context degrades as it grows. Chroma evaluated 18 language models and found that performance drops as input length increases, in non-uniform ways, even when the task is held constant and only the input length varies.[^4] Anthropic describes the same effect as an attention budget: every token introduced spends some of it, and because the transformer architecture creates pairwise relationships across the context, the model's ability to hold those relationships thin out as the window fills.[^5] The practical consequence is that a bigger context window does not remove the problem. It relocates it, because the model was already working well below its nominal maximum.
 
@@ -99,7 +108,7 @@ Two structural options exist when clearing and compaction are not enough. Struct
 
 Measure before you cut. Track input tokens per turn and cost per session for a normal run, then look at a failing one. If the failing run's token curve is climbing steeply while a healthy run's flattens, the problem is bloat and no amount of prompt editing will fix it. If the curves match, go back and read the tool results again.
 
-## Worked example: the refund agent that stopped finishing
+### Worked example: the refund agent that stopped finishing
 
 A support agent handles refund requests. It looks up the order, checks the refund policy, drafts a response, and either sends it or routes it to a human. It had been averaging four turns per request. Over three days it started averaging fourteen, and the failure rate moved from under one percent to eleven percent. The alert that fired was a p95 latency breach, which is the wrong thing to chase, so the first move is to ignore the alert and open one failing trace.
 
@@ -119,7 +128,51 @@ A support agent handles refund requests. It looks up the order, checks the refun
 
 The whole investigation took about thirty minutes, and twenty of those were step five. That ratio is normal. The diagnostic is quick once you know the order; the durable fix is a sweep of the class.
 
-## The triage table
+### Why these three failure classes are design problems
+
+Production troubleshooting is a reading discipline before it is a coding one. Open one failing trace, check for repetition, then check the last tool result, then check the token curve. Repetition means a loop, and loops come from an unrecognized completion condition, a tool that returns empty success, or retries with nothing to learn from. A tool result that does not match its stated status means a broken contract, and the fix is truthful statuses with actionable error text. A climbing token curve means context bloat, and the levers run from clearing old tool results, through compaction, to note-taking and sub-agents. The framework step caps, 25 steps in LangGraph and 10 turns in the OpenAI Agents SDK by default, are seatbelts that stop the bleeding while you diagnose. They are not the diagnosis.[^1] [^2] [^3]
+
+The part worth internalizing is that these three classes are design problems, not model problems. The MAST study of over a thousand annotated failure traces concluded that its identified failures often stem from system design issues rather than plain model limitations, and that they require structural fixes rather than surface patches.[^9] When your refund agent loops fourteen turns, the model is doing something reasonable with what you gave it. You gave it a tool that reported success while returning nothing.
+
+### The incident triage sequence in five steps
+
+<Steps>
+
+<Step title="Open one failing trace before chasing alerts">
+
+Ignore surface symptoms like p95 latency spikes at first and pull a single failing execution trace to inspect what actually happened turn by turn.
+
+</Step>
+
+<Step title="Check for repeated canonicalized tool signatures">
+
+Scan tool names and canonicalized arguments for repeats without new information; the second occurrence marks the exact turn where progress stopped.
+
+</Step>
+
+<Step title="Inspect the last tool result for silent lies">
+
+Verify that the tool result before the bad output actually contains what its status claims, catching empty HTTP 200 payloads, silent truncations, and opaque tracebacks.
+
+</Step>
+
+<Step title="Compare the input token curve against a healthy run">
+
+Plot input tokens per turn against a normal run to confirm whether context bloat is driving degradation, keeping in mind that a loop can cause climbing tokens as a secondary symptom.
+
+</Step>
+
+<Step title="Fix the root class, sweep siblings, and lock in evals">
+
+Repair the broken tool contract or stop condition, audit all sibling wrappers for the same defect class, and add the failure case to your regression eval suite and SLOs.
+
+</Step>
+
+</Steps>
+
+### The triage table
+
+**Production troubleshooting symptoms, diagnostic artifacts, and first fixes**
 
 | What you see | First artifact to open | Most likely cause | First fix |
 | --- | --- | --- | --- |
@@ -136,11 +189,27 @@ The whole investigation took about thirty minutes, and twenty of those were step
 2. **Audit your tool wrappers for empty successes.** Grep for every place a wrapper catches an exception, checks for a missing field, or handles a not-found case, and confirm each one returns an error status or an explicit "not found" payload rather than an empty object. Fix at least one and note how the agent's behavior changes on the next run.[^7]
 3. **Draw the token curve.** Pull input token counts per turn for one healthy run and one failing run of the same task, and plot both. If the failing run's curve is materially steeper, you have bloat, and your next action is clearing or compaction rather than prompt work. If the curves match, your problem is not context and you should go back to reading tool results.[^4]
 
-## Summary
+## Pitfalls to Avoid
 
-Production troubleshooting is a reading discipline before it is a coding one. Open one failing trace, check for repetition, then check the last tool result, then check the token curve. Repetition means a loop, and loops come from an unrecognized completion condition, a tool that returns empty success, or retries with nothing to learn from. A tool result that does not match its stated status means a broken contract, and the fix is truthful statuses with actionable error text. A climbing token curve means context bloat, and the levers run from clearing old tool results, through compaction, to note-taking and sub-agents. The framework step caps, 25 steps in LangGraph and 10 turns in the OpenAI Agents SDK by default, are seatbelts that stop the bleeding while you diagnose. They are not the diagnosis.[^1] [^2] [^3]
+<Callout kind="warning">
 
-The part worth internalizing is that these three classes are design problems, not model problems. The MAST study of over a thousand annotated failure traces concluded that its identified failures often stem from system design issues rather than plain model limitations, and that they require structural fixes rather than surface patches.[^9] When your refund agent loops fourteen turns, the model is doing something reasonable with what you gave it. You gave it a tool that reported success while returning nothing.
+- **Raising step or turn limits without checking the trace.** Increasing LangGraph `recursion_limit` or OpenAI Agents SDK `max_turns` when the agent is repeating itself turns a five-second failed run into a ninety-second failed run that costs nine times as much.
+- **Returning empty success or raw tracebacks from tool wrappers.** Handing the model `{}` on a soft-deleted or empty lookup, dropping paginated results silently, or dumping a stack trace invites blind retries or confident wrong answers instead of actionable recovery. [^7]
+- **Diagnosing by symptom instead of trace order.** Chasing a timeout as model slowness or rewriting prompts for bad late-turn answers wastes hours when the trace would immediately point to a loop, a dishonest tool, or climbing token counts.
+- **Patching only the single failing tool.** Stopping after fixing one broken wrapper leaves identical exception-swallowing bugs in sibling tools and guarantees recurrence until the class is audited and added to regression evals.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Triage failing runs in a fixed evidence order: repeated tool signatures indicate a loop, mismatched tool payloads indicate a bad tool, and a rising token curve indicates context bloat.
+- Treat framework turn caps (`recursion_limit` and `max_turns`) as seatbelts rather than fixes, pairing them with a tighter no-progress detector and explicit completion conditions.
+- Enforce honest tool contracts by setting `is_error`, returning specific actionable recovery messages, flagging truncation, and sizing outputs for the model's attention budget.
+- Treat loops, bad tools, and context bloat as system design problems rather than model flaws: sweep the entire wrapper class for the bug pattern and lock the case into regression evals.
+
+</KeyTakeaways>
 
 ## What's next
 

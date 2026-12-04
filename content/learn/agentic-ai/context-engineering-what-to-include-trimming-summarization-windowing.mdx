@@ -10,13 +10,22 @@ readTime: "10 min read"
 tags: [LLMs, AI Agents, Prompt Engineering]
 ---
 
-# Lesson 15: Context Engineering: What to Include, Trim, Summarize, and Window
-
 Lesson 4 taught you that context engineering replaced prompt engineering as the real job. Lesson 5 priced the tokens. This lesson is the mechanics: the four operations that keep a long-running loop coherent. **What to include, what to trim, what to summarize, and what to window.**
 
 Anthropic's framing is the north star: good context engineering means finding "the smallest possible set of high-signal tokens that maximize the likelihood of some desired outcome." [^1] The whole discipline is deciding which tokens deserve to be in the window at any given step, and the cost of getting it wrong is silent. Agents don't crash when context degrades. They keep working, less accurately, until you notice.
 
-## Why you can't just buy a bigger window
+<TLDR>
+
+- Curate the smallest set of high-signal tokens rather than relying on huge context windows, because `n^2` pairwise attention stretches thin and causes context rot as tokens accumulate.
+- Optimize inclusion first with heuristic-level instructions, a minimal tool loadout (under 30 tools where possible), curated canonical examples, and a static-first, variable-last prefix layout for caching.
+- Use cheap observation masking and a tuned rolling window as the first line of defense, cutting costs by over 50 percent while matching or beating summarization on benchmarks.
+- Reserve LLM summarization (compaction) for long runs that genuinely threaten the window limit, explicitly preserving original user intent and ruled-out hypotheses.
+
+</TLDR>
+
+## Deep Dive
+
+### Why you can't just buy a bigger window
 
 The temptation is always to throw more memory at it. That instinct is wrong for a structural reason. Anthropic spells it out: every token can attend to every other token, producing n² pairwise relationships, and "as its context length increases, a model's ability to capture these pairwise relationships gets stretched thin." [^1] There is a finite attention budget, and every token you add depletes it.
 
@@ -26,7 +35,7 @@ So the answer to "should I buy a 200K window" is usually "no, learn to curate th
 
 ![Why a bigger context window does not fix context: n squared pairwise relationships, a finite attention budget, and context rot, with a chart showing recall falling as the window fills and the conclusion to curate the 10K tokens you need rather than buy a 200K window](</diagrams/context-engineering-what-to-include-trimming-summarization-windowing/1-context-rot.png>)
 
-## Operation 1: Decide what to include
+### Operation 1: Decide what to include
 
 Before you trim anything, get the inclusion side right, because a well-chosen initial context needs far less maintenance later. Context breaks into three families per LangChain: **instructions** (prompts, memories, few-shot examples, tool descriptions), **knowledge** (facts, memories), and **tools** (feedback from tool calls). [^2] Your inclusion decision is which members of each family earn a slot in the window for this step.
 
@@ -38,7 +47,7 @@ Three rules that hold across all of them:
 
 The inclusion decision is also where the **static-first, variable-last** rule lives: stable prefix (system prompt, tool schemas, examples) at the top, task-specific data at the bottom, so the shared prefix stays identical and caching works.
 
-## Operation 2: Trim what stops earning its keep
+### Operation 2: Trim what stops earning its keep
 
 Trimming, or pruning, is removing content rather than rewriting it. Breunig defines **context pruning** as "the act of removing irrelevant or otherwise unneeded information from the context," and notes it can be as simple as hard-coded heuristics like dropping older messages from a list. [^4] No LLM call involved, no synthesis, just deletion.
 
@@ -46,7 +55,7 @@ The production form of trimming is what JetBrains calls **observation masking**:
 
 More sophisticated trimming exists, like Provence, a trained context pruner that cut a Wikipedia article down by 95% in Breunig's test. [^4] But the lesson from the research is that the simple version works. JetBrains found observation masking "matched or even slightly beat LLM summarization in solving benchmark tasks" while being cheaper. [^3]
 
-## Operation 3: Summarize what still matters
+### Operation 3: Summarize what still matters
 
 Summarization compresses the past into a condensed form instead of deleting it. Anthropic calls the long-horizon version **compaction**: when a conversation nears the window limit, summarize its contents and reinitiate a new context window with the summary, so the agent keeps continuity without the window filling. [^1] Claude Code does this automatically once you pass 95% of the window. [^2]
 
@@ -60,7 +69,7 @@ The design principle is deciding *what the summary must preserve*. Breunig: "Kno
 
 The honest caveat: summarization has real costs. JetBrains found LLM-summarized agents tend to run longer (about 15% more turns on average), because a summary can smooth over the signs that the agent should stop. [^3] Each summary call also fires a costly API request, and because each one processes a unique slice of history there is "very little cache reuse"; those calls sometimes make up more than 7% of total cost per instance. [^3]
 
-## Operation 4: Window what you can drop
+### Operation 4: Window what you can drop
 
 Windowing is the rolling-window version of trimming: keep the most recent N turns, drop everything older than that, and lock the core instructions at the top. [^3] JetBrains' experiments kept a window of the latest 10 turns for observation masking and found that a good balance between performance and efficiency. [^3]
 
@@ -68,7 +77,7 @@ The subtle failure is window sizing. Different agent scaffolds keep history diff
 
 ![Table of the four context operations, Include, Trim, Summarize, and Window, each with what it does, when it fires, its cost, and how it bites back, from observation masking to compaction at 95% of the window](</diagrams/context-engineering-what-to-include-trimming-summarization-windowing/2-four-operations.png>)
 
-## The hybrid pattern that wins
+### The hybrid pattern that wins
 
 JetBrains tested three strategies head to head on SWE-bench Verified with 500 instances each, across models from 32B to 480B: a raw agent with unmanaged memory, observation masking, and LLM summarization. Their findings are unusually clean:
 
@@ -80,7 +89,7 @@ The pattern to copy: **mask early and often, summarize rarely and late.** Let ch
 
 ![Four context strategies compared on SWE-bench Verified over 500 instances each: raw agent, observation masking, LLM summarization, and the hybrid that is 7% cheaper than masking and 11% cheaper than summarization, ending with the rule to mask early and often and summarize rarely and late](</diagrams/context-engineering-what-to-include-trimming-summarization-windowing/3-context-strategy-benchmark.png>)
 
-## Worked example: a diagnostic agent that stays sharp
+### Worked example: a diagnostic agent that stays sharp
 
 Take an agent that investigates a failing production service. It reads logs, runs queries, tests hypotheses. Each step appends reasoning, an action, and an observation. Left unmanaged, after 30 steps the window is a wall of old log output and the model is re-reading stale text.
 
@@ -93,15 +102,77 @@ The engineered version:
 
 The result is a loop that can run for hundreds of turns at roughly half the cost of the naive version, with the same or better solve rate. That is the entire payoff of this lesson.
 
-## The pitfall to avoid
+### Curating a long-running context in five steps
 
-**Treating every context operation as "just summarize it."** Summarization is the most expensive and the most likely to distort. It smooths over stop signals, it costs API calls with poor cache reuse, and it can quietly drop the one fact that mattered. Reach for trimming and windowing first. Use the LLM summary as the last line of defense, and structure the summary prompt so it is forced to preserve what the run can't lose. Breunig's closing question is the right checklist item before any change: "Is everything in this context earning its keep?" [^4]
+<Steps>
+
+<Step title="Lock a static-first prefix and minimal tool loadout">
+
+Place system instructions, canonical examples, and only task-relevant tool schemas at the top of the prompt so the prefix stays cacheable and tools do not overlap.
+
+</Step>
+
+<Step title="Mask stale tool observations early and often">
+
+Replace older verbose tool outputs such as test logs and file reads with short placeholders while keeping the agent's reasoning and decisions intact.
+
+</Step>
+
+<Step title="Apply a tuned rolling turn window">
+
+Keep core instructions pinned at the top and retain only the most recent N turns, tuning N to how your agent scaffold records retries and failures.
+
+</Step>
+
+<Step title="Compact with LLM summarization only near window limits">
+
+Trigger summarization rarely and late (for example near 95 percent capacity or at heavy handoff boundaries) so low-cache summary calls do not inflate turns or cost.
+
+</Step>
+
+<Step title="Force summaries to preserve intent and ruled-out state">
+
+Explicitly specify what the compression prompt must retain, above all the original user intent and hypotheses already disproven, before reinitiating the window.
+
+</Step>
+
+</Steps>
+
+**Comparing the four context engineering operations**
+
+| Operation | Mechanism | Cost and cache impact | Primary risk |
+| --- | --- | --- | --- |
+| Include | Curate instructions, facts, examples, and relevant tools static-first | Keeps baseline small and prefix cacheable | Overloading past 30 to 100 tools confuses selection |
+| Trim (observation mask) | Delete or replace stale tool outputs with placeholders | Zero LLM summary cost; cuts total cost over 50 percent | Dropping a still-needed fact if masked too aggressively |
+| Summarize (compaction) | Compress trajectory, large tool output, or handoff into a recap | Extra API calls with low cache reuse and roughly 15 percent more turns | Smoothing over stop signals or dropping user intent |
+| Window | Keep core instructions pinned plus the latest N turns | Bounded steady-state window size | Fixed N filled entirely by failed retries on some scaffolds |
 
 ## Try it
 
 1. **Audit one of your agents' contexts.** Log a real run's tokens by source: system prompt, tool schemas, reasoning, observations. Which family is the largest? That is your first trimming target. [^2]
 2. **Apply masking by hand.** Take the longest tool observation in the run and replace it with a one-line placeholder that keeps only the decision-relevant facts. Run the task again. Did quality hold? That is the JetBrains experiment, on your own data. [^3]
 3. **Window before you summarize.** Set a rolling window of the latest 10 turns with core instructions locked at the top. Measure cost and solve rate versus the unmanaged baseline. Only after that, add a compaction step for the runs that still threaten the limit, and verify the summary preserves the original goal. [^3]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating every context operation as "just summarize it."** Summarization is the costliest and most lossy choice: it adds uncached API calls, increases average turn count by roughly 15 percent by smoothing over stop signals, and can drop critical facts unless explicitly constrained; reach for trimming and windowing first and check whether every token earns its keep. [^3] [^4]
+- **Buying a larger context window instead of curating high-signal tokens.** Because `n^2` pairwise attention stretches thin as tokens grow, effective context size is far smaller than the advertised window and uncurated agent output turns into noise that degrades recall. [^1] [^3] [^5]
+- **Copying a fixed rolling-window constant blindly.** A 10-turn window works differently on scaffolds that drop failed retries versus scaffolds that retain every failure; an uncalibrated window can fill completely with error observations. [^3]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Curate the smallest set of high-signal tokens rather than relying on raw context length, because `n^2` attention dilution causes context rot well before the advertised window limit. [^1] [^3] [^5]
+- Get inclusion right up front with heuristic-level instructions, a minimal task-scoped toolset, curated canonical examples, and a static-first, variable-last layout that preserves prompt cache reuse. [^1] [^2] [^4]
+- Follow the hybrid rule of thumb, masking observations early and summarizing rarely and late, because simple observation masking cuts costs by more than half while matching or outperforming LLM summarization. [^3]
+- Tune rolling window sizes per agent scaffold and design compaction prompts around non-negotiable preservation rules, starting with the original user intent. [^3] [^4]
+
+</KeyTakeaways>
 
 ## What's next
 

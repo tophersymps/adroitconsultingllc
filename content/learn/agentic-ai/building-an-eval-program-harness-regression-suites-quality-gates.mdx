@@ -3,14 +3,12 @@ title: "Lesson 47: Building an Eval Program: Eval Harnesses, Regression Suites, 
 slug: building-an-eval-program-harness-regression-suites-quality-gates
 series: "agentic-ai"
 lesson: 47
-excerpt: "Lesson 36 taught you the individual tests: unit tests over the deterministic machinery, integration tests across the loop, and regression evals that score real output. Lesson 46 kept the data feeding a RAG pipeline fresh. Both assumed you could run a suite and read a number. This lesson builds the system that makes that number trustworthy and repeatable after the hundredth run. A single eval run is a point in time. An eval program is the process that keeps every run consistent, organizes suites so you know what each score means, and turns a score change into a stop, hold, or go decision at the gate. You build a harness whose consistency makes scores comparable, split suites into capability and regression buckets, and wire cheap code-based graders into every commit while reserving expensive judges for release. A worked example runs a minimal harness with pinned model, judge, and dataset versions, then the gate logic that blocks a drop.\"
+excerpt: "Lesson 36 taught you the individual tests: unit tests over the deterministic machinery, integration tests across the loop, and regression evals that score real output. Lesson 46 kept the data feeding a RAG pipeline fresh. Both assumed you could run a suite and read a number. This lesson builds the system that makes that number trustworthy and repeatable after the hundredth run. A single eval run is a point in time. An eval program is the process that keeps every run consistent, organizes suites so you know what each score means, and turns a score change into a stop, hold, or go decision at the gate. You build a harness whose consistency makes scores comparable, split suites into capability and regression buckets, and wire cheap code-based graders into every commit while reserving expensive judges for release. A worked example runs a minimal harness with pinned model, judge, and dataset versions, then the gate logic that blocks a drop."
 date: "September 21, 2026"
 author: "Adroit Consulting"
 readTime: "15 min read"
 tags: [LLMs, AI Agents, Evaluation, CI/CD]
 ---
-
-# Lesson 47: Building an Eval Program: Eval Harnesses, Regression Suites, and Quality Gates
 
 Lesson 36 taught you the individual tests: unit tests over the deterministic machinery, integration tests across the loop, and regression evals that score real output. Lesson 46 kept the data feeding a RAG pipeline fresh. Both assumed you could run a suite and read a number. This lesson builds the system that keeps that number trustworthy after the hundredth run, when the rookie enthusiasm is gone and a bad model swap can silently break what used to work.
 
@@ -18,9 +16,19 @@ Here is the distinction that separates the two lessons. A single eval run is a p
 
 The one idea to carry out: **an eval program is reproducibility plus a decision. The harness makes runs comparable, the suites tell you what you are measuring, and the gate acts on the delta.** Most teams build some of these and skip the rest. They run evals occasionally but never pin the judge, then wonder why scores drift for no reason. Or they build a beautiful suite and never wire it to stop a merge. All three pieces have to be present, because each one only bites when the other two hold it in place.
 
+<TLDR>
+
+- Pin the judge snapshot, versioned judge prompt, model version, temperature, dataset commit, random seed, and batch settings so score trends reflect real changes rather than harness drift.
+- Separate low-pass-rate capability suites from near-100-percent regression suites, and graduate mastered capability tasks into the regression bucket.
+- Keep a frozen, hand-curated baseline separate from growing production failure suites, and wire deterministic quality gates using cheap CI graders on every commit with expensive LLM judges at preview and release.
+
+</TLDR>
+
+## Deep Dive
+
 ![The eval program as three connected boxes: the harness makes runs comparable, the suites say what a score means, and the gate turns a delta into a stop, hold, or go decision](</diagrams/building-an-eval-program-harness-regression-suites-quality-gates/1-eval-program-three-parts.png>)
 
-## Define the terms
+### Define the terms
 
 **An eval program** is the whole discipline: the harness that runs evaluations, the suites that organize them into measurable questions, and the gates that act on the results in the delivery pipeline. It is the difference between an engineer running a few evals before a release and a system that watches quality continuously and blocks a bad change by default.
 
@@ -36,7 +44,7 @@ The one idea to carry out: **an eval program is reproducibility plus a decision.
 
 The shared vocabulary from lesson 36 still applies, and it matters here because it names the parts the harness orchestrates. A task is a single test with defined inputs and success criteria. A trial is one attempt at a task, run multiple times because model output varies between runs. A grader is the logic that scores part of the agent's performance. A transcript is the complete record of a trial: output, tool calls, reasoning, intermediate results. The outcome is the final state in the environment, not the agent's closing words. [^1]
 
-## The eval harness: consistency is the cargo
+### The eval harness: consistency is the cargo
 
 The entire program rests on one property. The same input must produce the same score across runs, so that a difference between two scores reflects a quality change and not noise in the harness. [^3] If the harness is sloppy, every comparison you make is fiction.
 
@@ -48,7 +56,7 @@ Then pin everything else that could vary. The application model version, and its
 
 The payoff of pinning all of this is that you can diagnose a regression. Log the metadata with every run: dataset commit, judge prompt hash, model version, application commit. Without it you know quality dropped but not what changed. With it you can point at the exact model swap, prompt edit, or dataset change that moved the number. [^3] Galtea calls this out as the difference between "quality dropped" and "I know what changed and when." [^3]
 
-## Capability suites and regression suites: two buckets, one program
+### Capability suites and regression suites: two buckets, one program
 
 The most important organizational decision in an eval program is that you never keep one undifferentiated pile of evals. You keep two buckets with different jobs, and tasks graduate between them over time.
 
@@ -62,7 +70,7 @@ If you skip the separation, you get one of two failure modes. If you only chase 
 
 ![Side by side comparison of capability evals, which ask what the agent can do and start at a low pass rate, and regression evals, which protect shipped behavior at near-100 percent; a mastered eval graduates from capability into the regression suite](</diagrams/building-an-eval-program-harness-regression-suites-quality-gates/3-two-buckets.png>)
 
-## Sourcing the regression suite: from traces to tasks
+### Sourcing the regression suite: from traces to tasks
 
 A regression suite is only as good as the cases in it, so building it is a deliberate act of curation. The sources are close at hand, and the discipline is to keep them separate.
 
@@ -78,7 +86,7 @@ Here is the subtle rule that keeps the golden set honest, carried over from less
 
 Version the datasets alongside the code. Braintrust makes the point directly: test datasets should be versioned in the same commit as the code they validate, so that when the agent changes, the tests validating it change with it. [^4] A score improvement that coincides with a dataset change is not a quality improvement, and you cannot tell the difference unless the dataset is under version control. [^3]
 
-## Quality gates: turning a score into a decision
+### Quality gates: turning a score into a decision
 
 The harness produces trustworthy numbers, and the suites tell you what they mean. None of that matters unless the number does something. A quality gate is where the eval program becomes operational.
 
@@ -94,7 +102,7 @@ The gate should judge trends and per-category signals, not a single aggregate wi
 
 Speed matters as much as correctness. A full CI eval suite that takes 45 minutes kills developer velocity, and teams quietly start skipping it. Keep the full pre-release gate fast enough that running it on every pull request is not a burden; the field target most teams quote is well under fifteen minutes. [^6]
 
-## Worked example: a minimal eval harness with a gate
+### Worked example: a minimal eval harness with a gate
 
 Let me put all three pieces together on a concrete system. You maintain a support agent with a small suite, and you want a harness that produces comparable scores plus a gate that blocks a drop.
 
@@ -142,31 +150,86 @@ def gate(run, baseline, thresholds):
 
 Notice what this assumes. `baseline` is the frozen core from lesson 36, and `run.scores` only means something because the harness pinned the judge, the seed, and the dataset. And the HOLD decision does real work: it pages the oncall and names the failing example IDs, so a human has a place to start instead of a vague "quality dropped." That is the difference between an eval program and a pile of tests. The gate fails a release when the regression suite drops below threshold, exactly the way a unit test failure blocks a merge. [^4]
 
-## The pitfalls that rot an eval program
-
-The first pitfall is an unpinned harness. If the judge model snapshot, the judge prompt, or the dataset version move between runs, your score trends are fiction, and worse, you will chase phantom regressions. Pinning looks like bureaucracy until the day a silent platform update shifts your judge and every category drops two points, and you waste a week hunting a bug in code that never changed. [^3]
-
-The second is refreshing the golden set from production. It feels like progress and it quietly destroys the baseline. A golden set must be frozen and hand-curated, or it becomes a mirror that blesses whatever the current model happens to produce. Keep the frozen core and a separate growing set for new failure modes. [^4]
-
-The third is eval saturation. A regression eval pinned at 100 percent protects the status quo but gives you no signal to improve. Once an eval saturates and adding more cases of the same type stops revealing new failure modes, graduate it and find a harder hill. An eval program that stopped adding harder cases is a program that stopped teaching you anything. [^1] [^2]
-
-The fourth is trusting scores you never read. Anthropic is blunt: do not take eval scores at face value until someone digs into the transcripts and grades. A "failed" task might be a creative valid solution your grader did not anticipate, and an LLM judge rejects valid solutions more often than you would like. Reading transcripts is how you know your graders are fair. [^1] [^2]
-
-The fifth is treating a probabilistic score like a deterministic binary. One run of one suite proves little; run it several times and gate on the rate, with a confidence interval before you declare improvement. [^1] And route borderline failures in aggregate to human review rather than hard-blocking on a single noisy case. [^3]
-
-The sixth is the cost trap: running expensive judges on every commit until the bill forces the whole gate off. The field answer is the same one mature software uses for slow integration tests. Cheap code-based graders run everywhere; expensive judges run at release. [^2]
-
-## The Fortress angle: a gate you are passing right now
+### The Fortress angle: a gate you are passing right now
 
 None of this is theory in this organization. The verify gate this lesson itself runs through is a working quality gate. `verify-lessons.py` hard-fails on em-dashes and clear AI-slop phrases, refuses to publish a lesson that lacks its three-question quiz sidecar, and flags lessons under the depth floor. Before any lesson can commit, that gate has to exit zero. That is a deterministic grader wired into the publish pipeline, and it has stopped real problems from shipping.
 
 And the course you are reading maintains its own regression suite. The `generate-course-tiers.py` script regenerates every lesson's knowledge checks and the final exam from the full sidecar set, so the tiers stay aligned with the lessons as the course grows. That is the graduate-into-the-regression-suite pattern in action: each lesson's quiz starts as a capability check and becomes a permanent part of the exam bank. When you build your eval program, you are copying the discipline this course already runs on.
+
+### The eval program sequence in five steps
+
+<Steps>
+
+<Step title="Pin every harness variable">
+
+Lock the judge snapshot, versioned judge prompt, application model, temperature, dataset commit, random seed, and batch concurrency, and log all metadata on every run.
+
+</Step>
+
+<Step title="Separate capability and regression suites">
+
+Maintain a low-pass-rate capability bucket to guide development and a near-100-percent regression bucket to guard shipped behavior, graduating mastered tasks over time.
+
+</Step>
+
+<Step title="Curate frozen baselines and growing trace sets">
+
+Build seed tasks by reviewing 20 to 50 real traces, keep a frozen hand-curated core baseline under version control, and feed production incidents into a separate growing set.
+
+</Step>
+
+<Step title="Stage cheap CI checks and release judges">
+
+Run fast code-based graders on every commit under a 15-minute budget, and reserve expensive LLM-as-judge evaluations for preview deployments and releases.
+
+</Step>
+
+<Step title="Enforce deterministic per-category gates">
+
+Trigger gates automatically on model, prompt, and RAG configuration changes, evaluating faithfulness, tool selection, and safety separately to emit PROMOTE or HOLD decisions.
+
+</Step>
+
+</Steps>
+
+**Eval suite buckets and staged gate responsibilities**
+
+| Component | Primary question | Expected pass signal | Where it runs |
+| --- | --- | --- | --- |
+| Capability suite | What can the agent do well | Starts low and climbs during development | Offline dev runs and targeted capability loops |
+| Regression suite | Does it still handle shipped behavior | Near 100 percent against a frozen core | CI pull requests and pre-release gates |
+| Code-based CI gate | Did deterministic or cheap checks break | Zero threshold drops within 15 minutes | Every commit, with mandatory runs on model, prompt, or RAG changes |
+| Preview LLM-judge gate | Does live quality hold across categories | Category scores stay within threshold bands | Preview deployment prior to production promotion |
 
 ## Try it
 
 1. Pin your harness. Take the eval you run by hand today, or the minimal harness from this lesson, and write down every setting that must stay fixed for a score to be comparable: judge snapshot, judge prompt, dataset version, seed, application model, temperature. Then act on the one that is currently slipping, usually the unpinned judge. [^3]
 2. Split your suites. Go through your existing evals and label each one capability or regression. Find the one that asks "can it do this" and the one that asks "can it still do this," and write the rule that moves an eval from the first bucket to the second once it hits a high pass rate. [^1] [^2]
 3. Wire a real gate. Pick one change that must be blocked if quality drops: a prompt edit, a model swap, or a retrieval config change. Add a threshold and a HOLD decision to your pipeline for that one change, and let it fire on a unit test, not just in your head, so you have proof the gate works. [^3] [^4]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **An unpinned harness.** If the judge model snapshot, the judge prompt, or the dataset version move between runs, your score trends are fiction, and worse, you will chase phantom regressions. Pinning looks like bureaucracy until the day a silent platform update shifts your judge and every category drops two points, and you waste a week hunting a bug in code that never changed. [^3]
+- **Refreshing the golden set from production.** It feels like progress and it quietly destroys the baseline. A golden set must be frozen and hand-curated, or it becomes a mirror that blesses whatever the current model happens to produce. Keep the frozen core and a separate growing set for new failure modes. [^4]
+- **Eval saturation.** A regression eval pinned at 100 percent protects the status quo but gives you no signal to improve. Once an eval saturates and adding more cases of the same type stops revealing new failure modes, graduate it and find a harder hill. An eval program that stopped adding harder cases is a program that stopped teaching you anything. [^1] [^2]
+- **Trusting scores you never read.** Anthropic is blunt: do not take eval scores at face value until someone digs into the transcripts and grades. A "failed" task might be a creative valid solution your grader did not anticipate, and an LLM judge rejects valid solutions more often than you would like. Reading transcripts is how you know your graders are fair. [^1] [^2]
+- **Treating a probabilistic score like a deterministic binary.** One run of one suite proves little; run it several times and gate on the rate, with a confidence interval before you declare improvement. [^1] And route borderline failures in aggregate to human review rather than hard-blocking on a single noisy case. [^3]
+- **The cost trap.** Running expensive judges on every commit until the bill forces the whole gate off. The field answer is the same one mature software uses for slow integration tests. Cheap code-based graders run everywhere; expensive judges run at release. [^2]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Guarantee score comparability by pinning the judge snapshot, versioned judge prompt, model version, temperature, dataset commit, random seed, and concurrency settings on every harness run.
+- Maintain separate capability and regression suites, graduating mastered tasks into the regression bucket while isolating a frozen hand-curated core from growing production incident cases.
+- Wire deterministic quality gates on model, prompt, and RAG configuration changes, running fast code-based graders on every commit and reserving LLM-as-judge evaluations for preview and release.
+- Inspect transcripts behind score shifts, evaluate multi-trial pass rates with confidence intervals rather than single noisy runs, and block merges deterministically on per-category drops.
+
+</KeyTakeaways>
 
 ## What's next
 
@@ -176,5 +239,4 @@ You can now build the three pieces that make agent quality measurable over time:
 [^2]: langchain.com (LangChain). [Agent Evaluation Readiness Checklist](https://www.langchain.com/blog/agent-evaluation-readiness-checklist)
 [^3]: galtea.ai (Galtea). [Automated LLM evaluation: building a CI/CD quality gate that actually runs](https://galtea.ai/blog/automated-llm-evaluation-building-a-ci-cd-quality-gate-that-actually-runs)
 [^4]: braintrust.dev (Braintrust). [AI agent evaluation: a practical framework for testing multi-step workflows](https://www.braintrust.dev/articles/ai-agent-evaluation-framework)
-[^5]: aishwaryasrinivasan.substack.com (AI with Aish). [Setting up evaluations for LLMs](https://aishwaryasrinivasan.substack.com/p/setting-up-evaluations-for-llms)
 [^6]: medium.com (Srinivas Bommena). [Your CI/CD pipeline is your last line of defence for LLM quality](https://medium.com/@srinib100/your-ci-cd-pipeline-is-your-last-line-of-defence-for-llm-quality-3fef6a86208b)

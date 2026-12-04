@@ -10,13 +10,22 @@ readTime: "15 min read"
 tags: [LLMs, AI Agents, Observability]
 ---
 
-# Lesson 20: Observability, Tracing, Logging, and Replay for Agents
-
 Lesson 19 showed you how to measure an agent before release with golden datasets and an LLM-as-judge. That is the lab. This lesson is the production floor: what you do when the agent is live and the wrong answer arrives at 2 a.m. with no reproduction steps attached. A normal program either runs or it crashes, and when it crashes the stack trace names the file and line. An agent does not crash into a stack trace. It silently takes a wrong path: it retrieves the wrong context, calls a tool with a malformed argument, burns forty turns re-asking itself the same question, and then returns a confident answer that is simply wrong. [^1]
 
 The one idea to carry out of this lesson: **an agent that cannot show you its own steps is undebuggable, and the way you make it show you is a trace, a record of every model call, tool call, and retrieval that happened inside one request, shaped so a human or another model can read it back.** Everything else in observability, the logs, the replay, the dashboards, hangs off that trace. [^2]
 
-## What observability means for an agent
+<TLDR>
+
+- Capture every model call, retrieval step, and tool invocation inside a nested trace tree so you can diagnose "what happened" on any single non-deterministic run.
+- Standardize spans and metrics on OpenTelemetry `gen_ai.*` conventions (with opt-in, PII-redacted content events) while bridging to agent-specific UIs like LangSmith.
+- Pair traces with structured JSON logs keyed by run or trace ID to explain "why" across runs without flooding production with unredacted debug payloads.
+- Close the improvement loop with replay: reproduce failures locally, verify the fix, and promote important traces into durable golden datasets before retention expires.
+
+</TLDR>
+
+## Deep Dive
+
+### What observability means for an agent
 
 Observability is the ability to answer questions about a running system from its outputs, without restarting it or adding new instrumentation on the fly. For a traditional service that means logs, metrics, and traces. For an agent it means the same three, but with a different center of gravity, because the agent's work is not a sequence of HTTP requests. It is a graph of decisions.
 
@@ -28,7 +37,7 @@ Three questions observability has to answer, and they map to different tooling:
 
 A traditional service gets by with metrics and logs because its behavior is deterministic enough that "what" and "why" are close together. An agent is not. The same user message can produce different tool calls on different runs, because the model samples. So you need the full record of each specific run, not aggregates. That is the shift: agent observability is less about averages and more about the ability to open one specific run and read it end to end. [^4]
 
-## The trace: one request, every step
+### The trace: one request, every step
 
 The core unit of agent observability is the trace. A trace is a record of everything that ran in service of one operation, from the input that started it to the final output, with each step captured separately. In LangSmith's model, each unit of work, a model call, a tool invocation, a retrieval, is a run, and the runs for one operation are collected into a trace. If you have used OpenTelemetry, a run is essentially a span. [^2]
 
@@ -40,7 +49,7 @@ In LangSmith the hierarchy has three levels for a multi-turn session. A run is o
 
 The trace is the record you debug against. It is also the raw material for everything else: a golden dataset of failures, a replay session, a training set for evals. Nothing in the rest of this lesson works without it.
 
-## OpenTelemetry: the shared shape for telemetry
+### OpenTelemetry: the shared shape for telemetry
 
 LangSmith is one tool, and it is a good one, but observability only pays off if your telemetry has a shape your whole stack agrees on. This is where OpenTelemetry's GenAI semantic conventions come in. They define a standardized `gen_ai.*` attribute namespace so that a chat span from LangChain, a raw OpenAI SDK call, and a Claude agent all emit the same attribute names, and one dashboard can query all of them. [^6]
 
@@ -58,7 +67,7 @@ The pragmatic split, and it is a real one in the field: LangSmith and tools like
 
 ![The gen_ai conventions split into spans, metrics, and content events, with the six standard span attributes and the two stability tiers underneath](</diagrams/observability-tracing-logging-langsmith-opentelemetry-replay/2-otel-genai-attributes.png>)
 
-## What a good trace actually contains
+### What a good trace actually contains
 
 Not every run is worth keeping, and not every detail belongs in a trace. The value of a trace comes from what it captures, and the discipline is knowing what that is.
 
@@ -68,7 +77,7 @@ The trace should also carry context that lets you group and filter it later: a `
 
 The cost of a trace is real and it is worth being honest about. LangSmith's SaaS retains trace data for 180 days, after which traces are permanently deleted, and a trace is capped at 25,000 runs, after which LangSmith rejects additional runs for that trace. [^2] If you want to keep a failure past the retention window, you move it into a dataset, which persists indefinitely. [^2] The lesson: treat traces as a working record, not an archive, and deliberately promote the runs that taught you something into a durable dataset.
 
-## Structured logging: answering why
+### Structured logging: answering why
 
 Tracing tells you what happened. Logging tells you why, and only if you log the right things in the right shape. The fatal failure mode in agent logging is the unstructured string, a line that reads "tool failed, retrying" with no tool name, no input, no error, no run ID. A thousand of those tell you nothing.
 
@@ -78,7 +87,7 @@ There is a real tension here that the field names explicitly. Logging everything
 
 ![An unstructured log string that cannot be joined to anything beside a structured JSON record whose run ID links it back to its trace](</diagrams/observability-tracing-logging-langsmith-opentelemetry-replay/3-structured-logging.png>)
 
-## Replay: turning a trace into a repeatable bug
+### Replay: turning a trace into a repeatable bug
 
 The trace records a run, but a recording is only the start. Replay is the step that makes the recording useful: taking a captured trace and reproducing the run, or a branch of it, in a controlled environment so you can set breakpoints, inspect intermediate state, patch the logic, and confirm the fix.
 
@@ -86,7 +95,7 @@ The payoff is that a failure stops being a one-off observation and becomes a rep
 
 The loop that this closes is the one that ties observability back to the evaluation lesson. A trace of a production failure becomes a new item in a golden dataset. Replay lets you reproduce it, fix it, and re-run the same input to confirm the fix, which is exactly the regression-gate workflow from Lesson 19 running on a real failure instead of a synthetic example. Observability feeds evaluation. [^3]
 
-## Worked example: tracing a failing retrieval agent
+### Worked example: tracing a failing retrieval agent
 
 Let me put the whole stack together on one concrete system. You are building an agent that answers questions from a company's support knowledge base. It retrieves candidate documents from a vector store, stuffs them into context, and generates an answer. Users start reporting that it occasionally answers confidently with information that is not in the source material.
 
@@ -104,7 +113,7 @@ That is the whole loop. Trace captures the run, structured logging makes the fai
 
 ![Five steps from turning on tracing to replaying and fixing the failure, ending in a golden dataset that guards the regression](</diagrams/observability-tracing-logging-langsmith-opentelemetry-replay/4-replay-loop.png>)
 
-## The Fortress angle: observability already runs here
+### The Fortress angle: observability already runs here
 
 This is not theoretical at Adroit. The Fortress runs the shape of this stack in miniature on its own local inference, and the failures it caught are the textbook cases.
 
@@ -112,19 +121,76 @@ The hybrid stack in the local-infrastructure writeup routes background subsystem
 
 The infrastructure lesson maps directly onto the agent lesson. A wired-memory watchdog restarts the local server when wired memory crosses 35 GB, a metric-level tripwire that catches a slow leak no individual trace would show. [^11] That is the same split you use for agents: traces and logs for the what-and-why of a single run, and a small set of aggregate metrics for the slow drift that no single run reveals. And this very lesson passes through a deterministic gate, `verify-lessons.py`, before it is committed, a regression check with the same logic as a golden dataset gate from Lesson 19. Instrumentation is only as good as the verification loop it feeds. [^11]
 
-## The pitfall to avoid
+### The decision sequence in five steps
 
-The most common mistake is collecting traces and never reading them. Teams wire up LangSmith or OpenTelemetry, watch a dashboard of latency and cost tick up, and treat that as observability done. It is not. A dashboard of averages cannot show you the specific run that made the wrong decision, and that run is the whole point. Trace data is only observability when a human or an automated evaluator reads a trace end to end and learns something from it.
+<Steps>
 
-The mirror-image mistake is capturing everything and redacting nothing. Enabling prompt and completion content capture without a PII plan means you have built a compliance incident waiting to happen, because the content you captured is exactly the sensitive data the conventions are designed to keep out of default attributes. [^6] If you enable content capture, budget for the redaction work in the same sprint.
+<Step title="Instrument every request as a nested trace tree">
 
-And a third failure: treating traces as permanent storage. Traces expire on a retention schedule and hit hard run caps. [^2] If your only record of a failure lives in a trace that gets deleted after 180 days, you lose the lesson. Promote what matters into a dataset or a documented incident note, deliberately, while the trace is still there.
+Wrap entry points, model calls, retrieval calls, and tools so each step emits a span nested under one request trace and multi-turn sessions link via `thread_id`.
+
+</Step>
+
+<Step title="Emit OpenTelemetry gen_ai.* attributes and enrichment tags">
+
+Record operation name, provider, request/response models, input/output token counts, `finish_reasons`, and prompt/app version tags on every span, keeping content capture opt-in and PII-redacted.
+
+</Step>
+
+<Step title="Correlate structured JSON logs with run IDs">
+
+Write structured logs carrying the trace or run ID, tool name, status, and error codes, keeping verbose payload capture behind a per-run toggle with sensitive fields masked or hashed.
+
+</Step>
+
+<Step title="Diagnose failures top-down from trace to log">
+
+Inspect the failing trace tree to see whether the failure came from truncation (`length`), bad retrieved context, or malformed tool arguments, then query structured logs to find every matching occurrence.
+
+</Step>
+
+<Step title="Replay, patch, and promote to a permanent dataset">
+
+Promote important failure traces into a durable dataset before retention expires, replay the failure against your fix, and turn production bugs into automated regression tests.
+
+</Step>
+
+</Steps>
+
+**Agent observability primitives compared**
+
+| Layer | Question answered | Key contents | Primary design rule |
+| --- | --- | --- | --- |
+| Nested trace (spans / runs) | What happened and in what order? | Inputs, outputs, latency, tokens, `finish_reasons`, `thread_id`, version tags | Structure as a tree per turn and promote key failures out before retention limits |
+| Structured logs | Why did a step behave this way? | JSON records with run ID, tool name, status, error code, masked payloads | Always include run ID to join back to the trace and toggle verbose capture per run |
+| Replay + golden dataset | Can we reproduce and prevent recurrence? | Captured inputs, intermediate state, expected behavior checks | Feed real production failure traces back into the pre-release eval suite |
 
 ## Try it
 
 1. **Trace one agent run.** Take an agent you have built, or the mini retrieval agent from this lesson, and wrap the entry point and one tool with a tracing decorator or its equivalent in your framework. [^5] Run it once. Open the trace and write down the tree: which spans ran, what order, what each input and output was. Answer: where is the information that would tell you the model was given bad context?
 2. **Add the OpenTelemetry attributes.** On the LLM span, record the model, input and output token counts, and finish reason. [^6] Run the agent again on an input that should fail. Read the finish reason. If it is `length`, you have caught a truncation that reads as a complete answer. If it is `stop`, the model decided it was done, and the failure is in what it was given, not how it was cut off.
 3. **Capture and replay a failure.** Produce a failing run, save its trace to a persistent dataset, then reproduce it in a controlled environment and make one change that fixes it. [^2] Re-run the same input and confirm the failure is gone. This is the exact loop that turns a production bug into a golden-dataset regression test from Lesson 19. [^3]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Collecting traces and dashboards without reading individual runs.** Aggregate latency and cost charts cannot reveal the specific step where a non-deterministic agent retrieved bad context or miscalled a tool; observability requires inspecting traces end to end.
+- **Enabling content capture without a PII redaction plan.** OpenTelemetry keeps prompt and completion bodies out of default attributes for a reason; turning on content events without redaction creates a compliance incident. [^6]
+- **Treating traces as permanent archival storage.** Hosted trace stores expire on retention windows (such as 180 days) and enforce run caps (such as 25,000 runs per trace), so promote critical failure traces into persistent datasets before they vanish. [^2]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Agent observability centers on per-request nested traces rather than averages alone because non-deterministic model calls and tool choices fail silently without crashing.
+- Standardize spans and histograms on OpenTelemetry `gen_ai.*` conventions (capturing models, token usage, and `finish_reasons`) while keeping prompt/completion content opt-in and redacted for PII.
+- Join structured JSON logs to trace runs via run IDs so you can search failure classes across production without logging unredacted payloads at debug level everywhere.
+- Turn production failures into permanent regression protection by replaying captured runs, verifying fixes, and promoting those traces into durable datasets before retention limits expire.
+
+</KeyTakeaways>
 
 ## What's next
 
