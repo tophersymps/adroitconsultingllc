@@ -5,8 +5,9 @@
  * cookie; guests redirect to /login?next=/settings.
  *
  * Appearance section (WS-2): ThemeToggle persists themePref per-account via
- * PATCH /api/profile. Honest-stub rule still applies to every control with no
- * backend (Email updates, Clear history) — those render static + COMING SOON.
+ * PATCH /api/profile. Email updates persists weekly digest opt-in via
+ * PATCH /api/email/subscription. Honest-stub rule still applies to controls
+ * with no backend (Clear history) — those render static + COMING SOON.
  */
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
@@ -16,7 +17,9 @@ import Footer from "@/components/Footer";
 import StubBadge from "@/components/StubBadge";
 import ThemeToggle from "@/components/Theme/ThemeToggle";
 import SeasonalToggle from "@/components/Seasonal/SeasonalToggle";
+import EmailUpdatesToggle from "@/components/Email/EmailUpdatesToggle";
 import { getSupabaseServerClient } from "@/lib/db/server";
+import { getEmailSubscription } from "@/lib/db/service";
 import { buildMetadata } from "@/lib/seo";
 import type { ThemePref } from "@/shared/contracts-account";
 
@@ -54,6 +57,16 @@ export default async function SettingsPage() {
     }
   } catch {
     // fall back to system
+  }
+
+  let emailDigestEnabled = false;
+  try {
+    const { data: subscription } = await getEmailSubscription(user.id);
+    if (subscription) {
+      emailDigestEnabled = subscription.email_new_posts;
+    }
+  } catch {
+    // fall back to false
   }
 
   return (
@@ -117,7 +130,7 @@ export default async function SettingsPage() {
             </div>
           </section>
 
-          {/* Section — Email updates (needs a subscribe table; no backend today) */}
+          {/* Section — Email updates */}
           <section
             aria-labelledby="sec-email"
             className="bg-[var(--surface-card)] rounded-[20px] border border-[var(--border-default)] shadow-card p-6"
@@ -126,22 +139,10 @@ export default async function SettingsPage() {
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
               Email updates
             </h2>
-            <div className="flex items-center justify-between gap-4 py-3">
-              <div>
-                <div className="text-[14px] font-semibold text-[var(--ink-body)]">Email me new posts</div>
-                <div className="text-xs text-[var(--ink-faint)]">When the Adroit blog publishes.</div>
-              </div>
-              <span className="flex items-center gap-2">
-                <StubBadge />
-                {/* Static non-functional switch — aria-hidden, no interaction */}
-                <span
-                  aria-hidden="true"
-                  className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-[var(--border-strong)]"
-                >
-                  <span className="inline-block h-4 w-4 translate-x-0.5 rounded-full bg-[var(--surface-card)] shadow-sm" />
-                </span>
-              </span>
-            </div>
+            <EmailUpdatesToggle
+              initialEnabled={emailDigestEnabled}
+              email={user.email}
+            />
           </section>
         </div>
       </main>
