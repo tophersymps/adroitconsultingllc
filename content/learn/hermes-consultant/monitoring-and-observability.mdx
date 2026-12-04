@@ -16,7 +16,18 @@ By lesson 20 you had an agent that could do real work and rules that kept it ins
 
 The discipline you need is observability: the ability to know what is happening inside a system from outside it, without being there to watch. It transfers to any agent platform, because it is really about three habits. Separating loud failures from quiet ones. Checking the whole fleet instead of babysitting a single job. And sampling the actual output so a wrong result surfaces early, instead of being discovered by the client. Hermes Agent is the concrete vehicle because it gives you the pieces: session history, execution records, event hooks, a dashboard, and a fleet health check. Your job is to assemble them into a habit, and this lesson teaches you how.
 
-## Define the terms: loud failure, quiet failure, and observability
+<TLDR>
+
+- Separate loud failures from quiet ones: an agent can run on schedule, report green, and still deliver stale or subtly wrong output
+- Build both observability floors: execution (session logs and separate run vs. delivery status) and correctness (human-designed output checks)
+- Schedule a fleet health check and startup hooks so failed runs, missed deliveries, and silent schedules surface without relying on memory
+- Pair lifecycle step-count hooks and dashboard resource warnings with recurring output sampling so silent drift is your discovery, not the client's
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms: loud failure, quiet failure, and observability
 
 Start by naming the distinction that makes this lesson worth reading, because it is the whole point.
 
@@ -26,7 +37,7 @@ A quiet failure is one that produces no error at all. The job runs, the delivery
 
 Observability is the property that lets you catch the quiet ones. Formally, it means you can answer questions about a system's internal state from its external outputs: what ran, when, against what, with what result, and whether the result was actually right. An observable system does not ask you to trust it. It shows you enough evidence that you can check it. For an agent engagement, observability is not a tool you install. It is a property you design for, and it matters most at the boundary where the agent's output becomes the client's decision. That boundary is where a wrong answer stops being a bug and starts being a business problem.
 
-## The observability reflex: know it ran, then know it is right
+### The observability reflex: know it ran, then know it is right
 
 The consultant's mistake is to stop at "it ran." Observability has two floors, and the ground floor is not the important one.
 
@@ -38,7 +49,7 @@ So the observability habit has two parts that are easy to conflate and must be k
 
 ![Two floors of observability: session and execution records prove the work ran, while only a human sampling the output can prove it was right](</diagrams/monitoring-and-observability/1-two-floors.png>)
 
-## The fleet check: watch everything, not just the star job
+### The fleet check: watch everything, not just the star job
 
 An engagement that ships value ships several agents. A weekly report, a nightly anomaly check, an intake assistant, a monitoring job that watches the others. Each can break on its own, and each can quietly drift on its own. The discipline that separates professional operations from a hobby is checking the whole set the way you would check any service you are responsible for, on a schedule of your own, whether anyone asks or not.
 
@@ -50,7 +61,7 @@ There is a neat pattern for this in Hermes. You can define a hook that fires on 
 
 ![The self-watching fleet check: a startup hook runs a one-shot agent against a checklist, silent when healthy and loud only when something failed](</diagrams/monitoring-and-observability/2-fleet-check-loop.png>)
 
-## Make the quiet failures loud
+### Make the quiet failures loud
 
 Here is the honest limit of the fleet check. It catches jobs that fail, delivered wrong, or stopped firing. It does not catch a job that runs and delivers output that is stale or subtly wrong, because that is not a failure the platform can see. So beyond watching execution, you build tripwires that surface wrongness earlier, and you do this in two ways: you watch for suspicious patterns in the run itself, and you sample the substance of the output.
 
@@ -62,7 +73,7 @@ A third, lighter tripwire lives where the client already is. The dashboard gives
 
 ![Three tripwires: a lifecycle hook catches a spinning agent, output sampling catches stale content, and dashboard warnings catch a struggling process](</diagrams/monitoring-and-observability/3-three-tripwires.png>)
 
-## The verification reflex, applied to ongoing work
+### The verification reflex, applied to ongoing work
 
 Lesson 15 drilled a reflex into you: never claim something works because you configured it, prove it in the running system. Observability is that reflex, extended across time. A one-off task is proven the day you run it and check it. An ongoing engagement is proven every day it keeps producing right output, and the proof is not a status green light. It is the evidence that someone actually looked.
 
@@ -70,7 +81,7 @@ So the handover test for an observable engagement is not "the dashboard says eve
 
 This is also where you protect yourself as a consultant. The quiet failure that damages your reputation is not the one where the agent broke loudly and you fixed it. It is the one where the agent was wrong for weeks, nobody was looking, and the client found out. By building the observation habit up front, you make that class of failure your discovery instead of theirs. You find the stale report first, you fix it, and you tell the client you caught and corrected a drift before it reached them. That is the difference between being the consultant who watches the system and the one who gets blamed when it goes unnoticed.
 
-## Worked example: watching the claims-intake agent
+### Worked example: watching the claims-intake agent
 
 Put it together on the engagement you have carried through the series. In lesson 20 you set governance on the claims-intake agent. This lesson asks the next question: how do you know, week after week, that it is still doing the job?
 
@@ -82,17 +93,44 @@ Then you do the part that requires judgment, and this is the part you never skip
 
 ![The claims-intake week in two outcomes: reading a sample finds the stale numbers early, while dashboard-only monitoring lets the client find them](</diagrams/monitoring-and-observability/4-claims-intake-week.png>)
 
-## The pitfalls to avoid
+### The build sequence in four steps
 
-**Stopping at "it ran."** An execution history proves work happened, not that it was right. Separate the two floors, and build a habit for the correctness floor, because no status system will do it for you.
+<Steps>
 
-**Trusting a green dashboard.** A dashboard that says everything is up is a status screen, not observability. It will not tell you the report's numbers are stale. Someone has to read the output.
+<Step title="Verify both execution and delivery records">
 
-**Checking only the star job.** A single healthy job tells you nothing about the four that are quietly drifting. Check the whole fleet on a schedule, whether anyone asks or not.
+Confirm session logs and scheduled execution history track run completion and target delivery separately so dropped deliveries never look green.
 
-**Relying on memory to check.** If your observability habit depends on remembering to look, it will not survive a busy month. Schedule the fleet check so it fires without you, and let it be loud when it finds a problem.
+</Step>
 
-**Discovering quiet failures last.** The report that is wrong for weeks and found by the client is the failure that costs trust. Catch it on a sample review first, so you fix it and tell the client, instead of them telling you.
+<Step title="Automate the fleet health check">
+
+Schedule `hermes cron doctor` and gateway startup hooks so failed runs, failed deliveries, or missed schedules surface loudly while healthy checks stay silent.
+
+</Step>
+
+<Step title="Wire lifecycle and host tripwires">
+
+Add `agent:step` hooks to catch spinning tool loops and inspect dashboard warnings for low memory, low disk, or unexpected restarts.
+
+</Step>
+
+<Step title="Run a scheduled output-sampling cadence">
+
+Read actual delivered reports and sample replies against ground truth on a fixed calendar cadence to catch stale data before the client does.
+
+</Step>
+
+</Steps>
+
+**Observability signals and what each catches**
+
+| Mechanism | Floor covered | What it catches | Blind spot |
+| --- | --- | --- | --- |
+| Session and cron history | Execution | Failed runs, dropped deliveries, token spikes | Stale or subtly wrong content that ran cleanly |
+| `hermes cron doctor` and startup hooks | Execution (fleet) | Broken jobs and schedules that stopped firing | Substantive drift inside green runs |
+| Lifecycle hooks and web dashboard | Execution and health | Spinning loops (`agent:step`), OOM restarts, low disk | Plausible-looking answers built on outdated source data |
+| Scheduled output sampling | Correctness | Missing categories, stale numbers, drifted mappings | Gaps between sampling intervals unless paired with tripwires |
 
 ## Try it
 
@@ -106,6 +144,33 @@ Take the engagement you have been carrying and design its observability on paper
 6. Name the proof. What evidence will you show the client that the system is being watched, and that you caught a drift before it reached them?
 
 If you can answer all six, you have observability, and you can hand the client an engagement that does not just run, but proves it is still running correctly. If you find yourself writing "it ran" as the answer to "how do you know it is right," that is the quiet failure you are about to ship. Close that gap before you hand over.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+**Stopping at "it ran."** An execution history proves work happened, not that it was right. Separate the two floors, and build a habit for the correctness floor, because no status system will do it for you.
+
+**Trusting a green dashboard.** A dashboard that says everything is up is a status screen, not observability. It will not tell you the report's numbers are stale. Someone has to read the output.
+
+**Checking only the star job.** A single healthy job tells you nothing about the four that are quietly drifting. Check the whole fleet on a schedule, whether anyone asks or not.
+
+**Relying on memory to check.** If your observability habit depends on remembering to look, it will not survive a busy month. Schedule the fleet check so it fires without you, and let it be loud when it finds a problem.
+
+**Discovering quiet failures last.** The report that is wrong for weeks and found by the client is the failure that costs trust. Catch it on a sample review first, so you fix it and tell the client, instead of them telling you.
+
+</Callout>
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Separate loud failures from quiet ones: green execution status proves a job ran, never that its output is accurate or current
+- Cover both observability floors by pairing session and delivery tracking with human-designed correctness checks
+- Automate fleet checks and startup hooks so every recurring job is watched on a schedule without relying on memory
+- Combine lifecycle step tripwires, host resource alerts, and scheduled output sampling so silent drift is caught by you before the client sees it
+
+</KeyTakeaways>
 
 ## What's next
 
