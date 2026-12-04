@@ -1,0 +1,9 @@
+### Raise salesforce-sharing-visibility-architect to the house lesson format (house-format-salesforce-sharing-visibility-architect)
+
+**What** - upgraded all 36 lessons in `content/learn/salesforce-sharing-visibility-architect/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, normalized `## Deep Dive` hierarchy across all 36 lessons, added 4-6 step `<Steps>` build/decision sequences and branded GFM comparison tables inside `## Deep Dive`, wrapped `## Exam Traps` in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps before `## What's next` while preserving all existing prose, diagrams, footnotes, walkthrough headings, and Try It sections. Also fixed two pre-existing MDX v3 compilation issues in the series: backticked the `List<SObject>` signature in day 09 and converted 57 `<https://...>` footnote autolinks across 9 lessons (days 14-17 and 32-36) to `[hostname](url)` links.
+
+**Why** - bring the Platform Sharing and Visibility Architect certification course up to the same structured reading standard already shipped on the other Salesforce certification courses and eliminate the pre-existing MDX v3 runtime compilation failures in those 9 lessons.
+
+**Verified** - compiled all 36 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `salesforce-sharing-visibility-architect` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn salesforce-sharing-visibility-architect --force --voice af_heart`).

@@ -14,7 +14,19 @@ Lesson 27 handed you the two declarative mechanisms for shaping a single record'
 
 The reason this earns its own objective under Access to Records is that the three mechanisms solve different problems and you will fail the scenario questions if you reach for them interchangeably. Manual sharing is for the rare, human, one-off grant where an owner decides today that one colleague should see one record. A stamp plus criteria rule is for the repeatable rule where access follows an identifiable value on the record, and it is the declarative workhorse. Apex Managed Sharing is the escalation you reserve for access that depends on runtime computation or data no field can represent, and it carries real upkeep. This lesson defines each, works a scenario through the decision guide, walks the configuration, and drills the exam traps.[^1]
 
-## Define the terms
+<TLDR>
+
+- Classify the requirement first: one-off human decision uses manual sharing, repeatable field rule uses stamp plus criteria rule, and runtime or external computation uses Apex Managed Sharing
+- Never use manual sharing for population-level rules, because manual shares do not scale, do not recalculate, and accumulate without expiry
+- Keep stored stamps in sync via a business process or flow, and pair Apex Managed Sharing with reconciliation using a distinct `RowCause`
+- Add a periodic stale-share cleanup job and never relax OWD to solve a localized override requirement
+
+</TLDR>
+
+
+## Deep Dive
+
+### Define the terms
 
 **Override mechanism.** One of the tools that grants access to a specific record or class of records beyond what org-wide defaults, the role hierarchy, and standard sharing rules already produce. The three this lesson owns are manual sharing, stamping plus a criteria rule, and Apex Managed Sharing. The exam asks you to classify a scenario into exactly one of these. Each is a distinct decision, not a spectrum, which is why the exam can test it cleanly.[^1]
 
@@ -30,7 +42,7 @@ The reason this earns its own objective under Access to Records is that the thre
 
 **Cleanup job (stale-share hygiene).** A periodic process that deletes manual shares, team shares, or rule shares that no longer serve a purpose. Manual shares accumulate without an owner noticing, because nothing expires them on their own. A scheduled job that reclaims stale manual shares keeps the sharing table healthy: it bounds row counts, protects performance, and prevents over-access. The exam rewards an architect who includes cleanup in the design rather than treating sharing rows as write-only.[^8]
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 The scenario questions in requirement r-9b hand you a requirement and three mechanisms. The tempting trap is to solve every requirement with the biggest hammer, or to fall back on manual sharing because it is the most obvious button. Both are wrong for the exam and wrong in production. The reason the objective exists is that the correct mechanism is the smallest one that fully and honestly meets the need, and choosing it is a design decision with real consequences for licensing, data volume, and security.
 
@@ -40,7 +52,7 @@ The exam wants you to make this classification the way you would in front of a c
 
 ![The three override mechanisms side by side: manual sharing for one-off owner-initiated grants, a stamp plus criteria rule for repeatable value-based access, and custom Apex logic for computed access, each with its strengths and upkeep costs](</diagrams/day-28-r-9b-override-scenarios-manual-sharing-vs-stamp-vs-cust/1-three-mechanisms.png>)
 
-## The decision guide, first
+### The decision guide, first
 
 Hold the three-way decision explicitly before you touch any configuration. This is the whole objective in one screen, and the exam's correct answers all fall out of it.
 
@@ -50,7 +62,7 @@ Hold the three-way decision explicitly before you touch any configuration. This 
 
 **Computed or external, a field cannot represent the answer: Apex Managed Sharing.** Access depends on runtime computation, an external system, or logic that no stored field can express. You cannot stamp it because there is no value to stamp. You write Apex that computes access and creates share rows, and you build reconciliation into the same code.
 
-### Why "stamp + criteria rule" beats the alternatives for repeatable access
+#### Why "stamp + criteria rule" beats the alternatives for repeatable access
 
 The exam repeatedly tests a requirement that is clearly a rule ("any record whose Type is VIP is visible to the VIP group") and offers manual sharing per record, an Apex per record, an Account Team, and the stamp plus criteria rule as options. The correct answer is the stamp plus criteria rule, and it is worth being precise about why the others fail, because the exam trap is the reflex.
 
@@ -58,7 +70,7 @@ Manual sharing per record fails because the requirement is not about a single re
 
 The stamp plus criteria rule expresses the exact requirement: the Type value is the stamp, the rule reads Type equals VIP, the grant targets the VIP group, and recalculation keeps it current as records are added and as Type values change. It scales to any record count, it reacts to new records on recalc, and it is explainable. That is why it is the default answer for any repeatable-by-value scenario.[^4]
 
-## Mechanism one: manual sharing
+### Mechanism one: manual sharing
 
 The Share button on a record is the most direct override in Salesforce, and the least appropriate at volume. An owner who needs a colleague to see a single record can open the record, click Share, add the user or group, and choose an access level. The result is a manual share row for that one record. The colleague sees it, the owner has solved the immediate need, and no further configuration exists.
 
@@ -68,13 +80,13 @@ The protectively correct use is the rare, ad-hoc, human decision where the busin
 
 Manual sharing carries two structural costs. It does not scale, because you create a grant per record and there is no rule to recalculate when records change. And it accumulates, because nothing expires a manual share on its own. An owner who shared a record to help a colleague last quarter is not prompted to revoke it. This is why the healthy design pairs manual sharing with a cleanup job that periodically reviews and deletes stale or ownerless manual shares, keeping the sharing table from bloating and from leaking access it no longer justifies.[^8]
 
-### A worked example
+#### A worked example
 
 A sales director needs, for one week, to see a deal ledger that belongs to a colleague so she can sign off on the renewal. The requirement is a single record, a single human decision, and a temporary reason. The correct mechanism is a manual share: the owner opens the Opportunity, clicks Share, grants the director Read Only, and notes the reason on the share. No rule, no code, no OWD change. That is exactly what manual sharing exists for. If the same team needed to see all renewal-flagged opportunities permanently, the mechanism would change to a stamp plus criteria rule, because that is now a population rule, not a one-off.[^2]
 
 ![Manual sharing flow: the record owner, who has the user-can-share permission, clicks Share on a single record to grant a user or group read or edit access, writing a manual share row for that one record](</diagrams/day-28-r-9b-override-scenarios-manual-sharing-vs-stamp-vs-cust/2-manual-sharing.png>)
 
-## Mechanism two: stamp + criteria rule
+### Mechanism two: stamp + criteria rule
 
 The mainstay of declarative read access is the stamp followed by a criteria-based sharing rule. It is the answer whenever access should follow an identifiable value on the record, and the exam tests it constantly for repeatable requirements.
 
@@ -84,7 +96,7 @@ The criteria-based sharing rule selects records where the stamped value matches,
 
 The ongoing duty is sync: something must keep the stamp current. If the value the rule reads goes stale, the rule acts on the wrong data. A record that stops qualifying but keeps its stamp continues to receive access past the reason for it. So the design includes the mechanism that maintains the stamp, a flow, a record type the process sets, or a field update, plus a recalc plan and a test of the negative case.
 
-### A worked example
+#### A worked example
 
 An org has a requirement that any Case whose Type is Priority is visible to the Priority team, regardless of owner, and that the grant react as records are added and priorities change. The architect uses the record type as the stamp: the support process already sets Priority cases to the Priority record type, which drives the page layout and workflow the user sees, so the stamp stays in sync as a byproduct of work, not as a task. A criteria-based sharing rule on Case selects records where Record Type equals Priority and grants the Priority team Read/Write. New Priority cases appear after recalc, reclassified cases drop out after recalc, and no manual grants or code exist. This is the stamp plus criteria rule doing exactly what the requirement asks, declaratively and recalculably.[^4]
 
@@ -92,7 +104,7 @@ When the category is not a record type, the architect adds a dedicated field and
 
 ![Stamp plus criteria rule flow: a flow or record type writes a value onto the record, a criteria-based sharing rule selects records where the stamped value matches and grants the group, and recalculation keeps the grant current](</diagrams/day-28-r-9b-override-scenarios-manual-sharing-vs-stamp-vs-cust/3-stamp-criteria-rule.png>)
 
-## Mechanism three: custom (Apex) logic
+### Mechanism three: custom (Apex) logic
 
 Apex Managed Sharing is the escalation you reserve for access that a field cannot represent. When the decision that determines access is computed at runtime, drawn from an external system, or expressed in logic too complex for a rule, you cannot stamp a value because there is no value to stamp. You write code that computes access and creates explicit share rows through the sharing API, on the object's Share object, using a distinct RowCause.[^6]
 
@@ -102,9 +114,55 @@ It also typically requires Modify All data access, because deleting share rows t
 
 ![Apex Managed Sharing flow: access computed at runtime or from external data that no field can represent drives code that creates explicit share rows with a distinct RowCause, and the same code reconciles by deleting rows that no longer qualify, requiring Modify All and reconciliation](</diagrams/day-28-r-9b-override-scenarios-manual-sharing-vs-stamp-vs-cust/4-apex-managed-sharing.png>)
 
-### A worked example
+#### A worked example
 
 An org computes a "risk-tier" access label for each record from an external risk engine that no field on the record mirrors, because the value is refreshed nightly and does not map to any picklist. The requirement is that the team assigned to each tier can see the records at that tier. Because the access-determining data comes from an external system's runtime computation and cannot be stamped, the correct mechanism is Apex Managed Sharing. A scheduled Apex job reads the external tier, computes which team each record should reach, creates share rows with a distinct custom RowCause, and deletes rows it no longer justifies. The RowCause lets the same job identify and clean its own shares without disturbing manual or rule shares. This is the honest escalation: declarative stamping cannot express it, so code and reconciliation carry it.[^6]
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Classify the need">
+
+Determine whether the override is a one-off human decision on one record, a repeatable rule driven by a record value, or runtime or external logic that no field can represent.
+
+</Step>
+
+<Step title="For manual sharing, set and document the policy">
+
+Confirm the object sharing model permits manual sharing, grant the share permission only to authorized owners, and document cleanup expectations.
+
+</Step>
+
+<Step title="For repeatable access, implement stamp and criteria rule">
+
+Select or create the stamped field, maintain it with a business process, flow, or trigger, and point a criteria-based sharing rule at a target public group.
+
+</Step>
+
+<Step title="For computed access, build Apex Managed Sharing with reconciliation">
+
+Write Apex that inserts share rows with a distinct custom `RowCause`, verifies `Modify All` or share-deletion permissions, and deletes rows when the condition stops holding.
+
+</Step>
+
+<Step title="Schedule stale-share cleanup and test all paths">
+
+Run a periodic cleanup job for stale manual shares, verify programmatic reconciliation, and test positive and negative access for every mechanism.
+
+</Step>
+
+</Steps>
+
+
+**Override mechanisms compared**
+
+| Mechanism | Best fit | Upkeep required | Scale profile |
+| --- | --- | --- | --- |
+| Manual sharing | One-off, owner-initiated per-record grant | Periodic cleanup job for stale shares | Poor at volume; does not recalculate |
+| Stamp + criteria rule | Repeatable access driven by a record value | Keep stamp in sync and recalculate | High; declarative and group-targeted |
+| Apex Managed Sharing | Runtime or external logic a field cannot represent | Reconciliation code with distinct `RowCause` | Controlled if batched and reconciled |
+
 
 ## Numbered configuration walkthrough
 
@@ -120,7 +178,9 @@ Walk the decision and the build in order. The order matters because each step pr
 
 **Step 5: Add a periodic cleanup for stale manual and programmatic shares, and test each mechanism path.** Schedule a job that reviews and removes manual shares past their reason, and run the reconciliation for programmatic shares. Then test each path end to end: someone shares a record manually, a record changes its stamp and the rule reacts on recalc, and a programmatic share is deleted when its condition stops holding. The cleanup and the tests are part of the design, not an afterthought.[^8]
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 **Trap: reaching for manual sharing for population or criteria access.** Manual sharing is per-record and owner-initiated. It does not scale and is not the answer for granting a class of records or for a rule. A requirement like "the VIP group sees all VIP records" answered with "share each one" is wrong, because it has no rule, no recalc, and no way to react to new records. Choose the stamp plus criteria rule for anything the platform can express as a condition.[^2][^4]
 
@@ -129,6 +189,8 @@ Walk the decision and the build in order. The order matters because each step pr
 **Trap: layering manual shares on top of a rule you are trying to restrict.** The sharing model is a union: access granted by any mechanism adds to what a user can see. If a rule restricts a record to one group but an owner manually shared it to a colleague, that manual share re-exposes the record outside the restriction. Auditing the union, not just the rule, is the only way to know who actually has access. The exam rewards recognizing that manual shares can quietly widen an intended restriction and that the cleanup job exists to catch exactly this.[^2][^8]
 
 **Trap: relaxing OWD instead of overriding.** The override mechanisms exist so you can grant precise access without changing the baseline for everyone. If a scenario is answered by making a whole object public or by giving a group a blanket higher level, it over-grants and destroys the default model the override was meant to protect. The correct answer is the smallest mechanism that meets the need, not a relaxation of OWD.[^1]
+
+</Callout>
 
 ## Try it yourself
 
@@ -140,15 +202,27 @@ Keep the decision frame short and load-bearing. If the need is a one-off human d
 
 ![Decision guide for override scenarios: classify the need as one-off human decision (manual sharing), repeatable by a field or process value (stamp plus criteria rule), or computed from runtime or external data (Apex Managed Sharing with reconciliation), and pair every choice with a stale-share cleanup and documented per-object policy](</diagrams/day-28-r-9b-override-scenarios-manual-sharing-vs-stamp-vs-cust/5-decision-guide.png>)
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Manual sharing fits only rare, owner-initiated, per-record human grants and should be paired with periodic stale-share cleanup
+- Stamp plus criteria-based sharing rule is the declarative default for repeatable, value-driven population access
+- Apex Managed Sharing is reserved for runtime or external computation that no stored field can represent, and it requires reconciliation with a distinct `RowCause`
+- Never relax OWD or add broad permissions to avoid designing the right override; choose the smallest mechanism that honestly satisfies the requirement
+
+</KeyTakeaways>
+
+
 ## What's next
 
 Tomorrow is lesson 29, Reports and Dashboards: Folder Sharing, Run-in-Context, Aggregate-Data Exposure, which moves the sharing model off records and onto the artifacts that summarize them. Where today you classified overrides by the nature of the need, lesson 29 turns to how reports and dashboards expose data: folder-level sharing that controls who sees a report or dashboard at all, run-in-context which computes each viewer's access against the underlying records, and the aggregate-data exposure risk that reports create when they summarize records a user could not otherwise open. Bring the same instinct, name the access decision first, because report sharing has its own set of traps around who can see data they could never list record by record.[^1]
 
-[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Salesforce Help, https://help.salesforce.com/s/articleView?id=005298977&language=en_US&type=1
-[^2]: Salesforce, "Manual Sharing," Salesforce Help, https://help.salesforce.com/s/articleView?id=platform.granting_access_to_records.htm&type=5&language=en_US
-[^3]: Salesforce, "Define Sharing Rules," Salesforce Help, https://help.salesforce.com/s/articleView?id=sfdo.V4S_Setup_Define_Sharing_Rules.htm&type=5&language=en_US
-[^4]: Salesforce, "Create Criteria-Based Sharing Rules," Salesforce Help, https://help.salesforce.com/s/articleView?id=platform.security_sharing_rules_criteria.htm&type=5
-[^5]: Salesforce, "Considerations for Making Sharing Updates," Salesforce Help, https://help.salesforce.com/s/articleView?id=platform.security_sharing_update_considerations.htm&type=5
-[^6]: Salesforce, "Apex Managed Sharing," Salesforce Developer Documentation, https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_understanding.htm
-[^7]: Salesforce, "Apex Sharing Recalculation," Salesforce Developer Documentation, https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_recalc.htm
-[^8]: Salesforce, "Sharing Considerations," Salesforce Help, https://help.salesforce.com/s/articleView?id=platform.security_sharing_considerations.htm&type=5&language=en_US
+[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Salesforce Help, [help.salesforce.com](https://help.salesforce.com/s/articleView?id=005298977&language=en_US&type=1)
+[^2]: Salesforce, "Manual Sharing," Salesforce Help, [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.granting_access_to_records.htm&type=5&language=en_US)
+[^3]: Salesforce, "Define Sharing Rules," Salesforce Help, [help.salesforce.com](https://help.salesforce.com/s/articleView?id=sfdo.V4S_Setup_Define_Sharing_Rules.htm&type=5&language=en_US)
+[^4]: Salesforce, "Create Criteria-Based Sharing Rules," Salesforce Help, [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_rules_criteria.htm&type=5)
+[^5]: Salesforce, "Considerations for Making Sharing Updates," Salesforce Help, [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_update_considerations.htm&type=5)
+[^6]: Salesforce, "Apex Managed Sharing," Salesforce Developer Documentation, [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_understanding.htm)
+[^7]: Salesforce, "Apex Sharing Recalculation," Salesforce Developer Documentation, [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_recalc.htm)
+[^8]: Salesforce, "Sharing Considerations," Salesforce Help, [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_considerations.htm&type=5&language=en_US)

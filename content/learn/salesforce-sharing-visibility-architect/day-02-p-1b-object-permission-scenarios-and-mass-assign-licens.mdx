@@ -18,6 +18,16 @@ There is a second dimension the exam layers on top, and it is the one that catch
 
 This lesson covers the composition rules for scale, the assignment mechanics that keep a population current, the license gating that limits the whole design, and the least-privilege judgment that separates View All Records from Modify All Records when the request is only "these users need to see more".
 
+<TLDR>
+
+- Population-scale grants belong in task-based permission sets bundled into a persona permission set group, never in shared profile edits or broadened org-wide defaults.
+- User access policies automate assignments and revocations from user attributes, though existing or blank-attribute users only sync when their user record changes and criteria fields are populated.
+- Check both license gates before promising access: the user license must expose the object (Platform users are not entitled to standard objects such as forecasts, leads, campaigns, and opportunities), and any associated permission set license must be assigned to the user first.
+- Grant `View All Records` instead of `Modify All Records` when a cohort needs cross-division visibility only, and handle standard child objects explicitly.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### The scenario is about a population, and that changes the mechanism
@@ -80,7 +90,7 @@ A related limit that keeps the design honest: View All Records on a parent objec
 
 ![View All Records and Modify All Records compared: View All Records grants viewing every record of the object regardless of sharing and is the entire requirement when a scenario asks for cross-division visibility, while Modify All Records stacks read, edit, delete, transfer, approval, and manual sharing on top; a table marks read as already granted by View All Records and the other four as extra, and a closing note records that View All Records on a parent object covers child records of custom objects but not standard child records.](</diagrams/day-02-p-1b-object-permission-scenarios-and-mass-assign-licens/3-view-all-vs-modify-all.png>)
 
-## Worked Scenario
+### Worked Scenario
 
 An admin must grant 400 sales users Edit access to a custom object called Pipeline Snapshot, while only a small group of executives should see the object at all. The organization already has a standard sales profile that everyone in the company shares, and no one wants to rebuild it.
 
@@ -91,6 +101,57 @@ The clean design is a permission set that carries Read, Create, and Edit on Pipe
 Nothing in that design touches sharing. Pipeline Snapshot's organization-wide default stays where it is, the role hierarchy is unaffected, and the 400 users gain object-level ability to edit records they can already reach through the sharing model. That separation is the point. Object permissions decide what a user may do; the sharing model decides which records they may do it to. [^9]
 
 ![A side by side comparison of the two levers for the same 400-user requirement: editing the shared standard sales profile reaches every user on it including marketing, finance, and support, cannot have its standard object permissions edited so the remediation is clone and reassign which moves the whole population, tracks reassignment rather than the job, and hides non-standard permissions from an audit; the permission set plus permission set group plus user access policy reaches only the population the criteria select, is edited in place with no profile rebuild, shows up in Object Access and Access Granted By, and covers joiners and leavers through the rule itself.](</diagrams/day-02-p-1b-object-permission-scenarios-and-mass-assign-licens/4-profile-vs-group-at-scale.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Confirm the user license and permission set license">
+
+Verify that the population's user license includes the target object and associate any paid or managed-package permission set with its permission set license.
+
+</Step>
+
+<Step title="Build reusable task-based permission sets">
+
+Create one permission set per capability with least-privilege CRUD, using `View All Records` rather than `Modify All Records` when only visibility is required.
+
+</Step>
+
+<Step title="Check master-detail parent dependencies">
+
+Confirm that any detail-side `Read` or `View All Records` grant includes `Read` on the parent object so Metadata API deployments validate cleanly.
+
+</Step>
+
+<Step title="Bundle into a persona group and wait for Updated">
+
+Add the task permission sets to a persona permission set group and wait for asynchronous recalculation to report `Updated` before assigning it.
+
+</Step>
+
+<Step title="Automate with a user access policy and test edge cases">
+
+Attach the group to a user access policy keyed off clean user attributes, set expirations on temporary cohorts, and verify lowest-license and non-matching test users.
+
+</Step>
+
+</Steps>
+
+
+![A detail-side Read or View All Records grant requires Read on the parent object: Setup adds it on save, while a Metadata API deployment carries no repair and can install a child grant that fails validation.](</diagrams/day-02-p-1b-object-permission-scenarios-and-mass-assign-licens/5-parent-read-dependency.png>)
+
+
+**Scaling mechanisms and license gates compared**
+
+| Mechanism | What It Solves | Scale or License Constraint | When to Choose |
+| --- | --- | --- | --- |
+| Profile edit / clone | Org-wide job baseline | Standard profiles forbid standard-object edits without cloning | Only for permissions every holder of that baseline must carry |
+| Task-based permission set | Reusable capability grant | Bound by associated permission set license and user license | Every incremental object or app capability |
+| Permission set group | Single-unit persona packaging | Must reach `Updated` before assignment; muting never hits profile | Grouping multiple task permission sets per persona |
+| User access policy | Attribute-driven mass assign and revoke | Triggered by user record changes; fails if criteria fields are blank | Large or frequently changing cohorts and automated onboarding |
+| Permission set license | Feature entitlement gate | User must hold the PSL before the linked permission set assigns | Paid or managed-package objects and add-on capabilities |
+
 
 ## Configuration Walkthrough
 
@@ -107,6 +168,8 @@ Run this sequence in a sandbox with a custom object and a handful of test users.
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 Trap one: answering a population requirement with a profile change or an org-wide default change. Both touch everyone. A profile change reaches every user on that profile, and an OWD change rewrites the baseline underneath every sharing rule in the org. When the scenario names a cohort, the answer is a permission set, a permission set group, and a rule-based assignment. [^4][^7]
 
 Trap two: treating a permission set as license-independent. A permission set qualified for a permission set license can only be assigned to users who hold that permission set license, and the user license underneath has to support it. [^11][^13] A license error in an exam scenario is almost always this, never a page layout or an existing View All grant.
@@ -119,6 +182,9 @@ Trap five: forgetting that the granted object has to exist for that license. A u
 
 Trap six: bundling everything into one permission set and calling it a group. A permission set group is a bundle of permission sets, and the value comes from the permission sets being reusable across groups. [^5][^7] A single monolithic permission set inside a group is a profile with extra steps, and it forfeits the reuse and muting behavior that made the group worth building.
 
+</Callout>
+
+
 ## Try It
 
 Build the population mechanics and watch them behave differently from manual assignment.
@@ -129,7 +195,19 @@ Then test the license layer where it bites. If your sandbox has a permission set
 
 Finish with the audit view. Open the object in Object Manager, click Object Access, and confirm your grant appears once and only once. [^16] Then open the matching test user and use Access Granted By on the Edit row to see the permission set group listed as the source. [^17] When you can trace a permission from the object to the assignment and back, you can debug any grant question an org throws at you.
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Package reusable task-based permission sets into persona permission set groups rather than cloning profiles or altering org-wide defaults for a cohort.
+- Automate cohort onboarding and offboarding with user access policies, while validating that criteria fields are populated and accounting for record-change propagation.
+- Treat licensing as a hard gate before CRUD design: verify the user license supports the object and assign any required permission set license before assigning the permission set.
+- Preserve least privilege at scale by choosing `View All Records` over `Modify All Records` for read-only cross-division needs and adding expiration dates for temporary access.
+
+</KeyTakeaways>
+
+
+## What's next
 
 You can now take an object-permission requirement apart into its three parts: the task-based permission sets that carry the permissions, the group that bundles them for a persona, and the rule-based assignment that keeps the population current. You have also seen the license layer that sits underneath all of it and decides what can be granted at all. Lesson 3, Field-Level Security Fundamentals: Field Permissions, Standard vs Custom Fields (p-2a), moves from what a user can do to records of an object down to what they can see and change on a single field, including the three field permission states, why Hidden is not the same as Read-Only, and the programmatic paths where field-level security is enforced and the ones where it is not.
 

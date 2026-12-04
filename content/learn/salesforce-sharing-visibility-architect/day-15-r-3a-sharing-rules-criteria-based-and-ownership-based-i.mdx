@@ -19,7 +19,19 @@ Day 13 and 14 drew the boundary of the role hierarchy: it cascades access upward
 
 This lesson is the deep dive on the two rule types, ownership-based and criteria-based. By the end you will be able to read any scenario, decide which rule type selects the right records, name the target group, and pick the access level, without mixing up the two sides of a rule.
 
-## What a sharing rule actually is
+<TLDR>
+
+- Every sharing rule pairs a source (record owner group or field criteria) with a target (public group, role, role and subordinates, or territory) and an access level (`Read` or `Read/Write`).
+- Sharing rules are strictly additive above OWD and never target individual users directly; they cannot hide or remove existing access.
+- Use ownership-based rules when access depends on who owns the record, and criteria-based rules when access depends on field values on the record.
+- Criteria-based rules do not recompute instantaneously on every field edit, so grants can go stale until scheduled or manual recalculation completes.
+
+</TLDR>
+
+
+## Deep Dive
+
+### What a sharing rule actually is
 
 A sharing rule is a declarative, admin-built grant of record access to a named group. It lives in Sharing Settings, and it tells Salesforce two things at once. First, which records to share. Second, who to share them with and at what level. That two-part structure is the mental model for every rule you will ever build, so hold onto it: every sharing rule has a source side and a target side.[^11]
 
@@ -35,11 +47,11 @@ Sharing rules grant to groups, never to individual users. The target of a rule i
 
 The first exam question in this lesson already exercises both properties. An org must share all Accounts where Industry equals Finance with the Finance Analysts group at Read/Write, while keeping Account OWD Private. Relaxing OWD to Public Read/Write is wrong because that affects every user, not just Finance Analysts, and it is additive in the extreme. An ownership-based rule is wrong because the selection is a field value, not an owner group. A permission set grants object-level access, not record access, and does not express "these specific records." The correct build is a criteria-based sharing rule on Industry equals Finance targeting the Finance Analysts group at Read/Write.[^11]
 
-## The two rule types
+### The two rule types
 
 ![Comparison of ownership-based and criteria-based sharing rules: what selects the records, classic phrasing, when to use each, and their recalculation behavior](</diagrams/day-15-r-3a-sharing-rules-criteria-based-and-ownership-based-i/2-ownership-vs-criteria.png>)
 
-### Ownership-based sharing rules
+#### Ownership-based sharing rules
 
 An ownership-based sharing rule selects records by who owns them, using a source group. The classic phrasing is "share every record owned by the Sales Reps group with the Sales Managers group." The source group names the owners, and every record those users own becomes part of the rule's pool, regardless of the record's field values.[^11]
 
@@ -49,7 +61,7 @@ The access level is set on the rule itself, Read or Read/Write, and it applies t
 
 The third exam question turns on this. A user must access records owned by two different groups. Each ownership-based rule selects one source group's records, so the clean design is two ownership-based rules: one per source group, both granting the user's group access. A single criteria rule on Owner equals User does not express the "these two specific groups, and only these groups" requirement nearly as cleanly, and it has to enumerate. Relaxing OWD gives everyone access, which is over-grant. A team is a record-by-record collaboration tool, not a bulk rule mechanism for aggregating two owner groups. Two ownership-based rules is the crisp answer.[^11]
 
-### Criteria-based sharing rules
+#### Criteria-based sharing rules
 
 A criteria-based sharing rule selects records by matching a field-based condition. The classic phrasing is "share all Accounts where Rating equals Hot with the Executives group at Read Only." The rule inspects field values on each record and grants only the records that match.[^11]
 
@@ -59,7 +71,7 @@ The filter builder supports multiple-field conditions with AND and OR logic, so 
 
 The first exam question is a criteria case by definition: the selection is Industry equals Finance. Nothing about ownership describes the Finance set, so ownership-based is structurally the wrong type. Criteria is the fit.[^11]
 
-## When to choose which type
+### When to choose which type
 
 The decision between the two types is one question, and it is the question the exam keeps asking: what selects the records in this requirement? If the requirement defines the set by who owns the records, use ownership-based. If it defines the set by what the records contain, use criteria-based.
 
@@ -71,7 +83,7 @@ A criteria requirement can never be expressed as ownership-based. You cannot sel
 
 There is a real overlap case worth naming. "Managers see every record their reports own" is ownership-based (select by the reports' group) and, as Day 14 showed, the role hierarchy handles it automatically. "Managers see only the records their reports own where Amount is over 100k" is a hybrid: the owner group names the pool and the field narrows it. Sharing rules cannot do this in one rule; a criteria rule does not limit to an owner group, and an ownership rule does not filter. The architect patterns are: a criteria rule scoped by a grouping field (region, territory) that also captures the field condition, or a role that is already narrow enough that the ownership rule combined with other sharing does the job. When a requirement really needs owner-plus-criteria, you either restructure the record model (add the grouping dimension as a field) or you escalate to Apex Managed Sharing, which evaluates both at runtime.[^11]
 
-## The target side: groups, roles, territories, access levels
+### The target side: groups, roles, territories, access levels
 
 The target of a sharing rule names the group that receives access. That can be a role and subordinates, a role alone, a public group, or a territory. Whatever it is, it is a named collection of users, not an individual.[^11]
 
@@ -81,7 +93,7 @@ The access level is Read or Read/Write. Sharing rules grant one of these two; th
 
 There is also the interaction with "users can share." The manual-share minimum, Read, applies. If the object allows users to share and the rule grants Read/Write, the rule's level is the grant level for the target group. Rules respect the manual sharing model rather than overriding it with anything the admin cannot already administer.[^11]
 
-## Related and child record granularity
+### Related and child record granularity
 
 A single rule does not have to stop at the exact record it matches. In the criteria wizard, the granularity can extend beyond the matched record to its related records, in particular the child records of a shared parent. The classic shape is Account to child: share an Account by criteria (or by ownership) and, in the same rule, also share its child Cases or Opportunities to the target group.[^2]
 
@@ -89,7 +101,7 @@ This is how you avoid writing three separate rules for a parent and each child o
 
 The trade-off is the sharing-table reach. Every child record that flows through a parent rule materializes its own share rows. On a large data volume, a parent rule that cascades to thousands of children per Account multiplies rows fast. Related granularity is a convenience and a real feature, but use it deliberately: when the requirement genuinely needs the child set shared, it is the tightest expression; when you only need the parent, keep the rule record-based and let the child access come from its own rules.[^2]
 
-## The additive model and what rules cannot do
+### The additive model and what rules cannot do
 
 Because sharing rules are additive grants above OWD, they exist entirely on the grant side of the model. Three consequences follow, and each is an exam trap.
 
@@ -100,6 +112,57 @@ Second, rules never apply org-wide. A rule grants to the group it names and no o
 Third, rules compose additively with the hierarchy, manual shares, and other rules. A user's final access is the union of everything granted to them: OWD, the hierarchy, sharing rules targeting their groups, manual shares, and Apex. A rule never subtracts from that union, which is why auditing "why can this user see this record" usually means tracing who granted which piece, not finding one culprit rule that over-explains everything.[^11]
 
 ![The additive sharing model: rules layer above OWD and can only grant access, they target groups not individual users, and criteria-based grants can go stale until recalculation](</diagrams/day-15-r-3a-sharing-rules-criteria-based-and-ownership-based-i/4-additive-model-traps.png>)
+
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Open Sharing Settings and select the object">
+
+Navigate to Setup, open Sharing Settings, scroll to the Sharing Rules section for the target object, and click New.
+
+</Step>
+
+<Step title="Choose ownership-based or criteria-based">
+
+Pick Ownership-based when access depends on who owns the record, or Criteria-based when access depends on record field values.
+
+</Step>
+
+<Step title="Configure source logic and record granularity">
+
+Select the owning source group or define the field filter with AND/OR logic, and decide whether the rule extends to related child records.
+
+</Step>
+
+<Step title="Select the target group and access level">
+
+Target a public group, role, role and subordinates, or territory (never an individual user), and grant `Read` or `Read/Write`.
+
+</Step>
+
+<Step title="Save and trigger recalculation if needed">
+
+Save the rule and run Recalculate (or wait for asynchronous evaluation) so existing records receive their materialized share rows.
+
+</Step>
+
+<Step title="Verify positive and negative visibility as a user">
+
+Log in as a member of the target group to confirm qualifying records are accessible at the expected level while non-qualifying records stay hidden.
+
+</Step>
+
+</Steps>
+
+**Sharing rule types and design boundaries**
+
+| Rule Type | Record Selection | Supported Targets | Recalculation Behavior | Best-Fit Scenario |
+| --- | --- | --- | --- | --- |
+| Ownership-Based Rule | Records owned by a role, group, or territory | Public group, role, role and subordinates, territory | Recomputes automatically on ownership or group changes | Share all records owned by Northeast Reps with Managers |
+| Criteria-Based Rule | Field values using AND/OR filter logic | Public group, role, role and subordinates, territory | Evaluates asynchronously; field edits can wait for recalc | Share Accounts where `Industry = Finance` across all owners |
+| Related-Record Granularity | Parent match cascading to child objects | Same target group as parent rule | Materializes share rows on both parent and child records | Share parent Account plus its child Cases or Opportunities |
+| Apex Managed Sharing | Custom runtime evaluation of owner plus criteria | Specific user IDs or groups via `__Share` rows | Requires custom trigger/batch maintenance and cleanup | Hybrid owner-plus-criteria requirements that a single sharing rule cannot express |
 
 ## Config walkthrough
 
@@ -135,7 +198,9 @@ This is the staleness window. A rep changes an Account's Industry from Energy to
 
 This requirement, "Given a scenario, determine how sharing rules can be implemented to share records with specified groups," sits in the Access to Records domain, which is 39% of the exam.[^5] It is a decision-rule objective: the examiners hand you a scenario and check that you pick the rule type the record selection demands, target the right group, set the right level, and never violate the additive, group-only model. Every question in this lesson's quiz tests exactly those decisions: a criteria demand should route to a criteria rule, a true statement should preserve "additive and group-only," and a two-source requirement should resolve to two ownership rules. Master the two-side model, keep the selection type in the front of your mind, and this objective answers itself.
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 A sharing rule's target must be a role, group, or territory, never an individual user. To grant one user via a rule you put them in a group, or fall back to manual or Apex sharing. A "grant to this one analyst" scenario that answers with a rule pointed at the user is wrong.[^11]
 
@@ -143,20 +208,33 @@ Criteria rules are not recomputed instantly for every field edit. Grants can be 
 
 Sharing rules cannot remove access. A rule that seems to "hide" records from a group is impossible. Hiding is OWD or restriction rules. If a scenario asks for removal, it is not a sharing-rule requirement.[^8][^13]
 
+</Callout>
+
 ## Try it yourself
 
 In a scratch org, create two public groups: Northeast Reps and Northeast Managers. Give two users membership in each. Create five Accounts, three owned by a Northeast rep with Industry Energy, two owned by another Northeast rep with Industry Finance. Set Account OWD to Private.
 
 First, add an ownership-based sharing rule sharing Accounts owned by Northeast Reps with Northeast Managers at Read Only. Log in as a manager and confirm they see all five accounts (ownership is the selection). Remove that rule, add a criteria-based sharing rule on Industry equals Finance targeting Northeast Managers at Read Only, and note that now only the two Finance accounts appear. Then change one Energy account's Industry to Finance and, before recalculation, observe whether it appears; run Recalculate and watch the grant land. You have just watched both rule types select records and the recalculation behavior that separates them.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Structure every sharing rule around its two sides: a source (owner group or field criteria) and a target (group, role, role and subordinates, or territory) at `Read` or `Read/Write`.
+- Use ownership-based rules when selection depends on record ownership and criteria-based rules when selection depends on field values; escalate hybrid owner-plus-criteria logic to Apex Managed Sharing when needed.
+- Sharing rules are strictly additive above OWD and never grant access to individual user IDs directly or remove access from anyone.
+- Account for the criteria-rule recalculation staleness window after field edits, and watch sharing-table row growth when extending rules to related child objects.
+
+</KeyTakeaways>
+
 ## What's next
 
 Day 16, lesson 16, closes out this requirement with r-3b: sharing-rule scenarios, guest-user sharing rules, limits, and recalculation. Today gave you the two rule types and the additive, group-only model. Next you will apply that model to full scenarios, look at how sharing rules extend to guest users in Experience sites, hit the real config limits on sharing rules, and dig deeper into when recalc matters. Bring today's two-side mental model, because every scenario next is a decision between the rule types you just mastered.
 
-[^1]: Salesforce, "Sharing Rules," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_about_sharing_rules.htm&type=5>
-[^2]: Salesforce, "Create Criteria-Based Sharing Rules," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_rules_criteria.htm&type=5>
-[^5]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
-[^8]: Salesforce, "Organization-Wide Sharing Defaults," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_owd_about.htm&type=5>
-[^11]: Salesforce, "Overview of Sharing," Salesforce Developer (Security Implementation Guide). <https://developer.salesforce.com/docs/atlas.en-us.securityImplGuide.meta/securityImplGuide/security_sharing_overview.htm>
-[^12]: Salesforce, "Considerations for Making Sharing Updates," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_update_considerations.htm&type=5>
-[^13]: Salesforce, "Restriction Rules," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_restriction_rule.htm&type=5>
+[^1]: Salesforce, "Sharing Rules," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_about_sharing_rules.htm&type=5)
+[^2]: Salesforce, "Create Criteria-Based Sharing Rules," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_rules_criteria.htm&type=5)
+[^5]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)
+[^8]: Salesforce, "Organization-Wide Sharing Defaults," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_owd_about.htm&type=5)
+[^11]: Salesforce, "Overview of Sharing," Salesforce Developer (Security Implementation Guide). [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.securityImplGuide.meta/securityImplGuide/security_sharing_overview.htm)
+[^12]: Salesforce, "Considerations for Making Sharing Updates," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_update_considerations.htm&type=5)
+[^13]: Salesforce, "Restriction Rules," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_restriction_rule.htm&type=5)

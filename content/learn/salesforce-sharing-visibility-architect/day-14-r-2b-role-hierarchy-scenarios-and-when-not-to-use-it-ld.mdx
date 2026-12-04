@@ -19,7 +19,19 @@ Day 13 showed what the role hierarchy *does*: it grants managers access to the r
 
 This lesson is that decision. How do you tell, from a scenario, that the hierarchy is the right mechanism? More often, how do you tell it is the *wrong* one? And how does all of this change when the object in question is Opportunity?
 
-## The two-question test
+<TLDR>
+
+- Use the role hierarchy only when both tests are yes: access follows the upward reporting line and visibility is purely ownership-based.
+- Disqualify the hierarchy for criteria-based subsets (such as high-value cases only), where it over-grants, and for peer visibility or cross-division access, where the hierarchy grants nothing at all.
+- Deep or wide hierarchies materialize one share row per ancestor per record, causing sharing-table bloat and slow queries on large data volumes.
+- Opportunity visibility reflects Account-to-Opportunity sharing and Account or Opportunity Teams alongside the Opportunity role hierarchy.
+
+</TLDR>
+
+
+## Deep Dive
+
+### The two-question test
 
 The role hierarchy is a one-way stone. It takes a record owned by someone low in the tree and hands access to everyone above them, along the reporting line, for the entire record. That behavior is exactly right in exactly one shape of requirement. You can compress that shape into two yes/no questions, and the hierarchy is the correct tool only when *both* answers are yes.
 
@@ -29,19 +41,19 @@ If access follows the reporting line **and** is ownership-based, the hierarchy i
 
 ![Decision tree for the two-question test: access following the reporting line plus ownership-based access both yes makes the role hierarchy the natural fit, and any no routes the requirement to sharing rules, Teams, or Apex sharing](</diagrams/day-14-r-2b-role-hierarchy-scenarios-and-when-not-to-use-it-ld/1-two-question-test.png>)
 
-## When the hierarchy is the wrong tool
+### When the hierarchy is the wrong tool
 
 Three common scenario shapes come up again and again in the exam, and each one is a trap precisely because the hierarchy *feels* close. Let's name them directly.
 
-### Peers must see each other's records
+#### Peers must see each other's records
 
 Two reps in the same role both own accounts. The business wants each rep to see the other's records, or at least read them. The role hierarchy cannot do this. Users in the same role sit at the same level; the hierarchy only moves access upward, never sideways, and it never moves it downward.[^3] Turning on the hierarchy for the object gives both reps nothing, because neither is above the other. You would need a sharing rule that targets both reps' role or a public group containing them.
 
-### Cross-division access
+#### Cross-division access
 
 Sales needs to see the engineering team's cases, or the eastern region needs visibility into the western region's accounts for a joint deal. These relationships cut across the reporting tree rather than running along it. A role hierarchy is a single tree; it has no way to represent "this specific branch may peek into that unrelated branch." You do not bend a tree sideways. You reach for a sharing rule that names the source group and the target group and grants the needed access level.[^11]
 
-### Criteria-based access
+#### Criteria-based access
 
 This is the shape the exam returns to most, and it is the fundamental limit of the hierarchy. The hierarchy shares *every* record owned below. It cannot say "share only the cases worth more than $100,000" or "only the accounts in the energy industry." If the requirement is that managers see only a *subset* of their subordinates' records, the hierarchy is structurally unable to do the job, because the hierarchy does not inspect record content. It shares the whole record or nothing. Granting via the hierarchy gives the manager too much: every subordinate record, including the ones they should not see. That is an over-grant, and over-grants on the hierarchy are invisible until someone audits who can see sensitive data.[^3]
 
@@ -49,13 +61,13 @@ Whenever a requirement is criteria-based, the hierarchy is disqualified. You mov
 
 ![Three scenario shapes where the role hierarchy is the wrong tool: peers must see each other, cross-division access, and criteria-based access each force a sharing rule instead](</diagrams/day-14-r-2b-role-hierarchy-scenarios-and-when-not-to-use-it-ld/2-three-wrong-shapes.png>)
 
-## The Exam Trap behind "wrong choice"
+### The Exam Trap behind "wrong choice"
 
 Here is the trap in its purest form, and it appears on the real exam. A manager must see only the high-value cases of their reps, the ones where Amount is over $100,000, and nothing else. The role hierarchy will hand that manager *every* case the reps own. The correct answer is a criteria-based sharing rule that targets the managers' group (or the managers' role) and matches on the amount field. The hierarchy is the wrong choice not because it fails to grant, but because it grants too much. It cannot restrict a subset; it can only cascade everything upward.
 
 That is the single most important conceptual distinction in this lesson. The hierarchy is an *all-or-nothing upward cascade*. When the requirement is a filtered subset, the hierarchy is wrong even though it technically "works" in the sense that the manager gets access. They get access to the wrong records.
 
-## The LDV cost: every ancestor, one share row
+### The LDV cost: every ancestor, one share row
 
 Now the performance angle, because this is an architect-level exam and the sharing table is where architecture lives and dies.
 
@@ -71,13 +83,13 @@ The rule of thumb you can carry into the exam: if you can satisfy the requiremen
 
 ![A deep role hierarchy materializes one share row per ancestor per record, which multiplies into sharing-table bloat and slow access checks on large data volumes](</diagrams/day-14-r-2b-role-hierarchy-scenarios-and-when-not-to-use-it-ld/3-ldv-share-row-bloat.png>)
 
-## "Turn it off for one group" does not exist
+### "Turn it off for one group" does not exist
 
 A corollary that trips up administrators: the hierarchy is a per-object switch, not a per-user or per-group switch. If the hierarchy over-grants, you cannot turn it off for the one department that is leaking access while leaving it on for everyone else. "Grant Access Using Hierarchies" is an object-level setting; disabling it removes hierarchy-based access for the entire org for that object, all at once.[^6] There is no "just for these roles" variant.
 
 So when you find the hierarchy too permissive for a subset of users, you do not surgically disable it. You weigh a global disable against the sharing rules and teams that remain standing. If you turn the hierarchy off, whatever access those groups actually needed must be re-granted through sharing rules or teams, or it disappears. This is why the decision to enable the hierarchy in the first place deserves care: enabling it is cheap, but the blast radius of disabling it later is org-wide, and the restoration work lands in your lap.
 
-## Opportunity: the object with two masters
+### Opportunity: the object with two masters
 
 Opportunity behaves like other objects in one respect: it has its own "Grant Access Using Hierarchies" setting, on by default, and when enabled it gives users access to opportunities owned by users below them in the hierarchy. That part is familiar.
 
@@ -86,6 +98,58 @@ Where Opportunity stops being like the other objects is its relationship to Acco
 For the exam, read that as a warning against the reflex "Opportunity access is decided by the Opportunity role hierarchy." It is not solely hierarchy-based. To know why a particular user can see a particular Opportunity, you have to consider the Account-to-Opportunity coupling and the team model alongside the hierarchy. If the audit question asks why three reps see a deal's Opportunity, the answer may live in an Account sharing rule or an Account Team, not in the hierarchy at all.
 
 Opportunity Teams are worth a specific mention here, because they are the *scenario* answer to a common requirement: a deal owned by one rep that a small, named group of collaborators should help close. That is not a reporting-line shape. That is a team shape. Add the collaborators to the Opportunity Team with the access they need and the hierarchy never has to be involved.[^2]
+
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Run the two-question hierarchy test">
+
+Confirm whether access follows the upward reporting line and is strictly ownership-based; if either answer is no, leave the hierarchy aside.
+
+</Step>
+
+<Step title="Route disqualified patterns to the right tool">
+
+Send criteria subsets to criteria-based sharing rules, peer or cross-branch access to ownership rules, ad-hoc deal collaboration to teams, and runtime rules to Apex sharing.
+
+</Step>
+
+<Step title="Check LDV share-row multiplication math">
+
+Evaluate hierarchy depth and width against record volume, and prefer targeted group sharing rules over deep hierarchy cascades when only specific teams need access.
+
+</Step>
+
+<Step title="Replace criteria-based manager views with rules">
+
+When managers must see only a filtered subset of subordinate records, build a criteria-based sharing rule targeting the managers' group rather than granting all records via hierarchy.
+
+</Step>
+
+<Step title="Audit Account and team inputs on Opportunity">
+
+Check Account sharing rules, Account-to-Opportunity access levels, Account Teams, and Opportunity Teams alongside the Opportunity hierarchy setting.
+
+</Step>
+
+<Step title="Test filtered subsets and peer isolation">
+
+Verify as a manager that only qualifying records appear and as a peer that no sideways access leaked.
+
+</Step>
+
+</Steps>
+
+**Role hierarchy fit and alternative mechanisms**
+
+| Scenario Shape | Correct Mechanism | Why Role Hierarchy Fails | LDV / Scope Consideration |
+| --- | --- | --- | --- |
+| Managers see all subordinate records | Role Hierarchy | No failure here; this is the fit case, and share rows still accrue per ancestor | Materializes share rows per ancestor; keep tree shallow |
+| Managers see only high-value subordinate cases | Criteria-Based Sharing Rule | Cascades every subordinate record (over-grants) | Shares only matching rows to the target group |
+| Peers or cross-division teams share records | Ownership-Based Sharing Rule | Moves upward only, never sideways | Targets a single group instead of bending roles |
+| Small named group collaborates on one deal | Account or Opportunity Teams | Not a reporting-line pattern | Per-record grant; does not scale org-wide |
+| Dynamic runtime thresholds across objects | Apex Managed Sharing | Static tree cannot evaluate runtime logic | Requires stale-share cleanup and batching |
 
 ## The decision walkthrough
 
@@ -112,7 +176,9 @@ Then add the cross-division requirement the org slipped in at review: the compli
 
 In a scratch or sandbox org, set up three roles, Owner, Manager, Director. Create two reps under Manager and two cases under each rep: one case with Amount (or Priority) over the threshold, one under it. Enable "Grant Access Using Hierarchies" on the case object and log in as the Manager. Confirm the Manager sees all four cases, including the one they should not. Now add a criteria-based sharing rule that shares only the qualifying cases with the Manager's role and note how the view changes. That is the whole lesson in five minutes: the hierarchy gives everything, a criteria-based rule gives exactly the filtered set.
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 Three traps are worth naming as their own bullet so you recognize them under pressure.
 
@@ -122,16 +188,29 @@ A hierarchy-only grant materializes one share row per ancestor per record. On la
 
 Opportunity access is not solely hierarchy-based. Account-to-opportunity sharing and team sharing affect what a user sees just as much as the Opportunity hierarchy does. When a scenario asks why a user can see an Opportunity, weigh all the inputs, not just "Grant Access Using Hierarchies" on Opportunity.
 
+</Callout>
+
 ## Why this matters for the exam
 
 This requirement, "Given a scenario, determine when the role hierarchy is appropriate and when it is not," is a decision-making objective in the Access to Records domain, which is 39% of the exam.[^1] The examiners are not checking whether you know what the role hierarchy does; they assume you do. They are checking whether you know when *not* to use it, and whether you can name the mechanism that handles the mis-fit. Every time a scenario hinges on a filtered subset or a cross-tree relationship, the correct answer routes you away from the hierarchy and into sharing rules, teams, or Apex sharing. Internalize the two-question test and the subset trap, and this entire objective becomes formulaic.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Apply the two-question test before enabling the role hierarchy: it fits only when access follows the upward reporting line and is strictly ownership-based.
+- Disqualify the hierarchy for peer visibility, cross-division access, or criteria-filtered manager subsets; those belong to sharing rules, teams, or Apex Managed Sharing.
+- Guard against LDV sharing-table bloat by keeping hierarchy depth and width bounded and replacing broad cascades with targeted group rules where possible.
+- Evaluate Opportunity access holistically across Account sharing rules, Account/Opportunity Teams, and the Opportunity role hierarchy, since `Grant Access Using Hierarchies` is an org-wide per-object switch.
+
+</KeyTakeaways>
 
 ## What's next
 
 Day 15, lesson 15, starts the next requirement, r-3a: sharing rules, broken down into criteria-based and ownership-based rules in depth. You will build on today's boundary, because sharing rules are the tool you reach for whenever the hierarchy does not fit. That lesson walks through how to construct owner-based and criteria-based rules, what groups they target, and how access levels compose, so you can replace the hierarchy's blanket cascade with precise, targeted access. If today left you clear on why the subset case needs a sharing rule, tomorrow shows you exactly how to build that rule end to end.
 
-[^1]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
-[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5>
-[^3]: Salesforce, "Create a User Role," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.admin_roles.htm&type=5>
-[^6]: Salesforce, "Create a User Role," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.admin_roles.htm&type=5>
-[^11]: Salesforce, "Sharing and Record Access Features," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5>
+[^1]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)
+[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5)
+[^3]: Salesforce, "Create a User Role," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.admin_roles.htm&type=5)
+[^6]: Salesforce, "Create a User Role," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.admin_roles.htm&type=5)
+[^11]: Salesforce, "Sharing and Record Access Features," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5)
