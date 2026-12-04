@@ -16,7 +16,18 @@ This is the reality most large enterprises inherit. A company does not usually p
 
 The exam wants you to be the person who makes a coherent decision out of that mess. Not "consolidate everything," which is a common but often wrong instinct, and not "leave it all alone," which is how the mess grew. The skill is knowing when to merge orgs, when to keep them separate and sync, and how to do either without breaking the data.
 
-## The multi-org reality
+<TLDR>
+
+- Consolidate orgs only when processes can unify and compliance allows data movement; integrate and sync shared entities when residency or process divergence keeps orgs apart.
+- Pick big-bang merge for small low-risk orgs, gradual division-by-division consolidation for large enterprises, and hub and spoke when shared master truth is needed without a full merge.
+- Assign exactly one master org per shared entity and match records on a shared external ID so bidirectional syncs never create update loops.
+- Use Data Pipelines for managed cross-system transformation and Data Connect for zero-copy sharing when you need a unified view without duplicating data.
+
+</TLDR>
+
+## Deep Dive
+
+### The multi-org reality
 
 Enterprises accumulate orgs for reasons that all made sense at the time. A regional office needs its own instance to satisfy data residency. A business unit runs a different sales process and does not want to fight the parent org's release train. An acquisition brings in an org that already has years of history and its own way of working. Each of these is a legitimate reason to have a separate org, and none of them is a failure of planning. The failure is when nobody ever steps back and asks whether the orgs should stay separate.[^2]
 
@@ -24,7 +35,7 @@ The architect's first job is to inventory that reality. Before you can recommend
 
 The core tension is simple. A single org gives you one customer view, shared processes, and one reporting truth. Multiple orgs give you autonomy, residency control, and the ability to run divergent processes. The architect's job is to decide, per entity and per org, which of those you actually need.
 
-## Consolidate or integrate: the decision
+### Consolidate or integrate: the decision
 
 The requirement names two broad strategies, and the exam expects you to know when each fits.
 
@@ -38,7 +49,7 @@ The decision framework the exam rewards: consolidate when processes and sharing 
 
 ![A decision tree: for each entity, if the orgs can genuinely unify their process and compliance allows the data to move, consolidate into one instance; if either is no, integrate and sync shared entities; for shared truth without a full merge, prefer hub-and-spoke or data sharing](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/1-consolidate-vs-integrate.png>)
 
-## The three consolidation options
+### The three consolidation options
 
 When you do consolidate, you have three ways to get there, and they differ in risk and cutover profile.
 
@@ -50,7 +61,19 @@ The third is hub and spoke. A global org holds the master data, and the spoke or
 
 ![A comparison of the three consolidation options: merge into one (big-bang) is fastest but highest risk with the longest downtime, best for small orgs; gradual consolidation moves one division at a time with contained failures, best for large enterprises; hub and spoke keeps a global master org that spokes sync against, best when orgs cannot fully merge](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/2-three-consolidation-options.png>)
 
-## Org-to-org integration
+### Why record IDs change on migration
+
+The exam trap about record IDs is worth its own section, because it is the most common way a consolidation breaks.
+
+A Salesforce record ID is unique within its org. The Account `001A0000001` in org A is a different record from the Account `001A0000001` in org B, even if both represent the same company. When you consolidate, you move records from org B into org A, and the moved records get new IDs in org A. The old org B IDs no longer exist.
+
+Anything that referenced the old ID breaks. Related records that pointed at the org B Account now point at nothing, because their lookup field still holds the old ID. Downstream systems that stored the org B ID to track the customer now have a stale reference. If you do not plan for this, the consolidation succeeds at the data level and silently breaks every link that depended on the old IDs.
+
+The fix is external IDs and cross-references. Before the migration, you capture each record's source external ID. During the migration, you use those external IDs to relink related records to their new homes and to re-key downstream systems so they point at the new IDs. The external ID is the stable bridge between the old world and the new one, because it does not change when the record moves. This is what the exam's Q3 scenario is testing: downstream systems break because record IDs changed, and the prevention is using external IDs and cross-references to relink records and keep downstream links valid. Enabling more duplicate rules, turning off CDC, and increasing API limits do not preserve identity across orgs.
+
+![Before and after a consolidation: the Account is assigned a new record ID in the target org, so the related lookup field and the downstream system still holding the old ID point at nothing until the external ID is used to relink them](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/3-record-id-migration-trap.png>)
+
+### Org-to-org integration
 
 When you cannot merge, you sync. Org-to-org integration moves the shared entities between orgs so each one has the data it needs. The entities that usually need syncing are the ones every org touches: Accounts, Contacts, and Products. A support org needs to see the customer's account even if the sales org owns it.
 
@@ -60,9 +83,9 @@ The mechanism for the sync is middleware, Salesforce-to-Salesforce, or Data Pipe
 
 That shared key is the external ID. A Salesforce record ID is org-specific, so the Account with ID `001A0000001` in the sales org is a different ID in the support org even if it is the same company. To sync, you give the shared entity an external ID field that holds a value both orgs agree on, usually the master org's record ID or a company-wide identifier. The consumer org stores that external ID and uses it to match the incoming record to its local copy. Without the external ID, the sync cannot tell which records correspond, and you end up with duplicates or lost links.[^7]
 
-![A per-entity master sync: the sales org is the master for Accounts and syncs the shared entity on an external ID to the support org, which holds a read-only copy; the external ID is the shared key that lets the consumer match records, and syncing bidirectionally without a master creates update loops](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/3-per-entity-master-external-id.png>)
+![A per-entity master sync: the sales org is the master for Accounts and syncs the shared entity on an external ID to the support org, which holds a read-only copy; the external ID is the shared key that lets the consumer match records, and syncing bidirectionally without a master creates update loops](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/4-per-entity-master-external-id.png>)
 
-## Data Pipelines and Data Connect
+### Data Pipelines and Data Connect
 
 The managed tools in this space are Data Pipelines and Data Connect, and the exam wants you to know what each does and when it fits.
 
@@ -72,7 +95,7 @@ Data Connect provides zero-copy data sharing between Salesforce and external dat
 
 The reason these tools matter for the exam is that they change the consolidate-versus-integrate tradeoff. Historically, sharing data between orgs meant building and maintaining point-to-point ETL, which was expensive and fragile, so consolidation looked more attractive than it was. With Data Pipelines and Data Connect, you can share data between orgs and external stores with managed tooling and zero-copy sharing, which makes integration a much more viable option. When you need shared truth without merging everything, these tools are the answer.
 
-## Worked example: the three-region company
+### Worked example: the three-region company
 
 Let me put this together with a concrete scenario, the kind the exam gives you.
 
@@ -86,7 +109,59 @@ For the global view, you do not copy all the data into one place. You use Data C
 
 This is the design the exam's Q1 scenario is testing. Three regional orgs, EU data must stay in the EU instance, global customer view required. The answer is to integrate and stitch with a shared global customer key and residency-respecting sync, not to consolidate, not to delete the EU org, and not to use Big Objects to merge the orgs. Residency forces a multi-org design, and a shared key plus controlled sync gives the unified view without breaking the law.
 
-![A worked example: the Americas, EMEA, and APAC orgs each keep their own data and process, all carrying the same global customer key on Account; a Data Connect zero-copy share lets a central analytics layer query each org in place, stitched on the key, so the EU data stays in the EMEA org while the global view exists](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/4-three-region-company.png>)
+![A worked example: the Americas, EMEA, and APAC orgs each keep their own data and process, all carrying the same global customer key on Account; a Data Connect zero-copy share lets a central analytics layer query each org in place, stitched on the key, so the EU data stays in the EMEA org while the global view exists](</diagrams/day-23-sm-4a-consolidating-leveraging-multiple-salesforce-insta/5-three-region-company.png>)
+
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Inventory every org">
+
+Record each org's purpose, data overlap, active processes, release cadence, and residency or compliance constraints before picking a direction.
+
+</Step>
+
+<Step title="Decide consolidate versus integrate per entity">
+
+Evaluate each shared entity independently: consolidate only when processes can unify and compliance permits moving the data; otherwise integrate.
+
+</Step>
+
+<Step title="Select the consolidation path">
+
+Pick big-bang merge for small low-risk orgs, division-by-division incremental consolidation for large enterprises, or hub and spoke for shared master truth without full merging.
+
+</Step>
+
+<Step title="Assign per-entity masters and shared keys">
+
+Declare one authoritative master org per shared entity and store a company-wide external ID on every copy so syncs match records without update loops.
+
+</Step>
+
+<Step title="Apply Data Pipelines and Data Connect">
+
+Use Data Pipelines for managed cross-org transformation and Data Connect for zero-copy sharing when you need a unified view without duplicating data.
+
+</Step>
+
+<Step title="Plan migration around external IDs">
+
+Capture source external IDs and cross-references before any org merge so related records and downstream systems re-key cleanly when Salesforce record IDs change.
+
+</Step>
+
+</Steps>
+
+**Multi-org architecture options compared**
+
+| Strategy | Data movement | Risk and downtime | Best fit |
+| --- | --- | --- | --- |
+| Merge into one (big-bang) | All data and users move at once | Highest risk, longest single cutover | Small orgs with aligned processes |
+| Gradual consolidation | One division or unit per wave | Contained failure, hybrid transition | Large enterprises merging over time |
+| Hub and spoke | Shared masters sync with global hub | Moderate, ongoing sync operations | Shared truth with local autonomy |
+| Org-to-org integration | Per-entity sync on external IDs | Low migration risk, ongoing interface ops | Residency limits or divergent processes |
+| Data Connect (zero-copy) | Queried in place without copying | Low, no duplicate storage footprint | Unified analytics and cross-org visibility |
 
 ## Config walkthrough: deciding and building the design
 
@@ -104,17 +179,9 @@ Here is the numbered walkthrough the exam expects you to be able to reason throu
 
 6. For consolidation, build the migration plan around external IDs and cross-references. Because record IDs change on migration, you must capture the source external IDs and use them to relink related records and to re-key downstream systems. Plan for duplicate resolution across the merging orgs, since the same customer may exist in both source orgs under different records.
 
-## Why record IDs change on migration
+## Exam Traps
 
-The exam trap about record IDs is worth its own section, because it is the most common way a consolidation breaks.
-
-A Salesforce record ID is unique within its org. The Account `001A0000001` in org A is a different record from the Account `001A0000001` in org B, even if both represent the same company. When you consolidate, you move records from org B into org A, and the moved records get new IDs in org A. The old org B IDs no longer exist.
-
-Anything that referenced the old ID breaks. Related records that pointed at the org B Account now point at nothing, because their lookup field still holds the old ID. Downstream systems that stored the org B ID to track the customer now have a stale reference. If you do not plan for this, the consolidation succeeds at the data level and silently breaks every link that depended on the old IDs.
-
-The fix is external IDs and cross-references. Before the migration, you capture each record's source external ID. During the migration, you use those external IDs to relink related records to their new homes and to re-key downstream systems so they point at the new IDs. The external ID is the stable bridge between the old world and the new one, because it does not change when the record moves. This is what the exam's Q3 scenario is testing: downstream systems break because record IDs changed, and the prevention is using external IDs and cross-references to relink records and keep downstream links valid. Enabling more duplicate rules, turning off CDC, and increasing API limits do not preserve identity across orgs.
-
-## The three exam traps
+<Callout kind="warning">
 
 Trap one, assuming consolidation is always better. Data residency, process divergence, and release conflicts often favor integration. A company with EU data that must stay in the EU instance cannot consolidate into one org without breaking the law. The exam rewards the architect who recognizes when integration is the correct answer, not the one who reflexively merges everything.
 
@@ -122,13 +189,26 @@ Trap two, ignoring that record IDs change on migration. A consolidation is a dat
 
 Trap three, syncing two orgs bidirectionally without a per-entity master. Two orgs writing the same record will overwrite each other and create update loops and conflicting writes. Every shared entity needs exactly one master org, and every other org must treat its copy as read-only, updated from the master. Define the master per entity before you build any sync.
 
-## Try it for yourself
+</Callout>
+
+## Try It
 
 In a sandbox, create two orgs, or simulate two orgs with two sandboxes. In each, create an Account for the same company, and give both Accounts the same external ID value, a company-wide identifier. Then build a simple sync between them, using Data Pipelines or a middleware tool, that treats one org as the master for Accounts. Confirm that a change to the master Account propagates to the consumer org, and that a change to the consumer Account does not propagate back, because the consumer is read-only for that entity. This reproduces the per-entity master design and shows why it prevents update loops.
 
 Then reproduce the record-ID trap. In the consumer org, note the Account's record ID. Simulate a consolidation by exporting the Account and re-importing it into a fresh org, which assigns a new ID. Try to match the downstream system on the old ID and watch it fail. Then re-import using the external ID as the matching key and confirm the downstream system can relink to the new record. This is the external-ID bridge that keeps a consolidation from breaking downstream links.
 
 Finally, reproduce the residency scenario from Q1. Set up two orgs and mark one as the EU instance. Confirm that consolidating the EU data into the other org would move it out of the EU instance, and that a Data Connect zero-copy share lets a central analytics layer query the EU data in place without copying it, so the global view exists while the data stays where the law requires.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Decide consolidate versus integrate per entity based on process unity and data residency, never by defaulting to merging every org.
+- Match consolidation execution to blast radius: big-bang for small orgs, phased division waves for large enterprises, and hub and spoke when autonomy must stay intact.
+- Prevent update loops and broken downstream references by declaring one authoritative master per shared entity and bridging orgs with external IDs.
+- Leverage Data Pipelines for managed cross-org transformation and Data Connect zero-copy sharing when unified visibility is needed without moving regulated data.
+
+</KeyTakeaways>
 
 ## What's next
 

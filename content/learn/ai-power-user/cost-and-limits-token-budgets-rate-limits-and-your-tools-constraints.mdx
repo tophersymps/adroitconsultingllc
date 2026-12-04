@@ -14,7 +14,18 @@ Lesson 18 gave you the truth about whether a workflow is still good: a small set
 
 You need this lesson now because every workflow you own, no matter how well built, runs inside a set of hard ceilings you did not choose. The model has a fixed amount of attention. The provider has a policy about how much that model will do for you per minute. The plan you pay for has a monthly number. None of these are optional, and none of them care how good your workflow is. Learn them once and you stop being surprised when a workflow that worked last week suddenly will not run.
 
-## Define the terms
+<TLDR>
+
+- Every workflow runs inside three hard ceilings: the context window (what fits), rate limits (how fast you can call), and your spend cap (what you can afford)
+- Feed the summary, not the firehose: larger context windows cost more compute and silently drop or summarize overflow data
+- Pace high-volume bursts such as golden-set re-runs across time so you do not exhaust requests-per-minute limits
+- Set both a spend alert and a hard monthly spend cap before a model upgrade or schedule change multiplies your bill
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 Four terms carry this lesson, and they build on each other.
 
@@ -30,7 +41,7 @@ These four terms are the vocabulary, now the reasons.
 
 ![Four terms build on each other: a token is the unit of text, the context window is how much fits at once, the token budget is how much you can afford, and the rate limit is how fast you can call](</diagrams/cost-and-limits-token-budgets-rate-limits-and-your-tools-constraints/1-four-terms.png>)
 
-## Why these ceilings exist
+### Why these ceilings exist
 
 The constraining part is not that the limits are there. It is that they seem unfair, an annoyance the tool maker added to frustrate you. They are not. Each ceiling exists for a reason you can act on, and knowing the reason tells you how to work around it.
 
@@ -40,7 +51,7 @@ OpenAI explains the rate limit side. Rate limits protect against abuse, they hel
 
 The spend limit is the one you choose yourself. A spend limit is a cap you configure on your own organization or project, and it can either send an alert or stop traffic entirely when your tracked spend reaches the amount you set. [^3] This is the ceiling that is not imposed on you. It is the one you impose on yourself, and it is the cheapest insurance available against the third failure in this lesson: the run that quietly runs up your bill.
 
-## The three ways a workflow stops because of a limit
+### The three ways a workflow stops because of a limit
 
 Here is the practical frame. When a workflow stops working and nothing is wrong with the output, the cause is almost always one of three things, and each one shows up differently.
 
@@ -54,7 +65,7 @@ All three failures have the same shape: the workflow was technically fine and st
 
 ![The three ways a workflow stops because of a limit: it stops fitting when the context window is full, it stops being allowed when you hit a rate limit, and it stops being affordable when spend climbs without a cap](</diagrams/cost-and-limits-token-budgets-rate-limits-and-your-tools-constraints/2-three-failures.png>)
 
-## The worked example: Priya's report stops fitting, then gets throttled, then costs too much
+### The worked example: Priya's report stops fitting, then gets throttled, then costs too much
 
 Priya is back. She is the finance operations person from Lesson 16, and since Lesson 18 she judges her weekly revenue report against an eleven-case golden set. [^16] [^18] The report has been clean for a month. Then, over three weeks, she hits all three ceilings, and each one teaches her something separate.
 
@@ -68,7 +79,7 @@ Three weeks, three ceilings, three habits. She feeds the summary, not the fireho
 
 ![Priya's three weeks: week one the report stops fitting and she learns to feed the summary, week two she hits a rate limit and learns to pace the bursts, week three the bill climbs and she learns to cap the spend](</diagrams/cost-and-limits-token-budgets-rate-limits-and-your-tools-constraints/3-priya-three-weeks.png>)
 
-## Audit your own workflows for the same three
+### Audit your own workflows for the same three
 
 You can run the same audit on any workflow you already own, and you probably do not need to change anything to start. The point is to know where each ceiling is before it bites.
 
@@ -85,6 +96,66 @@ Below is a try-it prompt that turns the audit into words you give the tool, so i
 > You are helping me audit the cost and limits of a workflow. I will describe the workflow, what it does, how often it runs, and roughly how much text it sends and receives each run. Tell me three things. First, where is the biggest risk that the input exceeds the model's context window, and what would I trim first if it did. Second, where is the biggest risk I would hit a rate limit, whether from one burst or from overlapping schedules, and how could I pace it. Third, how should I estimate the monthly cost of this workflow, and what would be the most useful spend alert threshold for it. Do not reassure me. Assume every run is honest, and tell me the real numbers I should watch.
 
 Run that on one workflow you actually use and you will have a map of its three ceilings. You will probably find that at least one of them is closer than you thought, and that is the point, because a limit you can see is a limit you can work around, and a limit that surprises you is a bill or a broken run you did not plan for.
+
+### The workflow in four steps
+
+<Steps>
+
+<Step title="Measure the largest input">
+
+Check whether your biggest run could exceed the model's context window, and decide in advance which details get summarized or trimmed first.
+
+</Step>
+
+<Step title="Spot and pace burst calls">
+
+Find steps that fire many requests together, such as golden-set re-runs or batch checks, and spread them out to stay under requests-per-minute caps.
+
+</Step>
+
+<Step title="Set a spend alert and hard cap">
+
+Check your tool's usage page for last month's cost, then configure an alert threshold and a hard monthly limit to block runaway runs.
+
+</Step>
+
+<Step title="Run the ceiling audit prompt">
+
+Feed your workflow's frequency and approximate input size to the audit prompt to map whichever ceiling is closest to breaking.
+
+</Step>
+
+</Steps>
+
+**The three hard ceilings**
+
+| Ceiling | What it caps | How failure shows up | Practical habit |
+| --- | --- | --- | --- |
+| Context window | Tokens a model considers in one run | Truncates or summarizes input, quietly dropping data | Feed summaries instead of raw firehoses |
+| Rate limit | Requests or tokens per minute or day | Refuses calls with a throttling error during bursts | Space out batches and avoid overlapping schedules |
+| Token budget and spend cap | Total capacity weighed against monthly cost | No error at run time, followed by a surprise bill | Set a spend alert and a hard monthly cap |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Pasting raw data until it silently truncates:** Appending another year of rows without checking input size pushes older context past the window so sections disappear without an error message.
+- **Mistaking a rate limit for a workflow bug:** Firing a full golden-set re-run or batch all at once triggers requests-per-minute throttling; the fix is pacing calls, not rewriting the prompt.
+- **Upgrading models without a spend cap:** Switching to a larger model or doubling context multiplies cost silently across scheduled runs until the monthly bill arrives.
+- **Assuming bigger windows are free accuracy:** Larger context windows demand more compute and higher cost per run, so summarize inputs instead of dumping everything in.
+
+</Callout>
+
+## Key Takeaways
+
+<KeyTakeaways>
+
+- A technically sound workflow still fails when it exceeds the context window, trips a rate limit, or blows past your budget
+- Context overflow often fails silently by truncating or summarizing older data, so summarize inputs before feeding them
+- Rate limits measure speed (requests or tokens per minute or day), not total permission, so pace bursty checks
+- Spend alerts and hard monthly caps turn cost from a month-end surprise into a limit you control in advance
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -16,7 +16,18 @@ That is the world most architects actually inherit. Duplicate Accounts for the s
 
 The core idea is the authoritative record. One customer, one record that everyone treats as the source of truth, and a mechanism that finds the duplicates and folds them into it. This lesson gives you that mechanism: what merging actually does, why you cannot undo it, how to deduplicate at scale, and why prevention beats cleanup.
 
-## What merging actually is
+<TLDR>
+
+- Merging reparents child records to the surviving master and deletes the losers to the Recycle Bin; it is irreversible, so back up and select every surviving field explicitly.
+- Native merge handles controlled low-volume pairs, whereas large duplicate backlogs require dedicated bulk deduplication tooling.
+- Pair every cleanup with active Matching Rules and Duplicate Rules at entry so cleaned records do not immediately fragment again.
+- Use a review band for person-level matching on shared attributes like household emails, and propagate the surviving External ID downstream via CDC after merging.
+
+</TLDR>
+
+## Deep Dive
+
+### What merging actually is
 
 Merging is the operation that consolidates duplicate Accounts, Contacts, or Leads into one surviving record. You pick a master, and Salesforce reparents the related records to it, keeps the surviving record's Id, and deletes the losers.
 
@@ -26,7 +37,7 @@ The reason this matters for the single view is that unmerged duplicates fragment
 
 ![A merge folds duplicate Accounts into one surviving record: pick a master, reparent the related records to it, and delete the losers to the Recycle Bin](</diagrams/day-22-sm-3b-single-customer-view-scenarios-merging-deduplicati/1-merge-operation.png>)
 
-## What a merge does to the records around it
+### What a merge does to the records around it
 
 A merge is never just about the two records in front of you. It cascades. And the way it cascades is a large part of what the exam tests.
 
@@ -36,7 +47,7 @@ For Contacts, the same principle applies to the records tied to that person, the
 
 There is a subtlety the exam expects you to know. Some fields on the losing record are carried into the survivor, but which ones is your decision. The merge interface lets you select field values from each record to keep. You choose the master record, then you choose, per field, which of the two values survives. Any value you do not select does not make it into the survivor. It is not merged intelligently. If the billing address on the loser is correct and you forget to select it, that correct value is lost when the loser is deleted. This is why the deep-dive instruction says to capture the field values before you merge, because the merge only keeps what you explicitly pick.[^2]
 
-## Merge is not reversible
+### Merge is not reversible
 
 Here is the trap that separates the careful architect from the careless one, and it is big enough to be its own exam trap. A merge is not a reversible operation. The losing records are deleted. They are not merged in a way that can be split back apart later.
 
@@ -44,7 +55,7 @@ The only recovery window is the Recycle Bin. When the loser records are deleted 
 
 The implication is that you back up before you merge, and you treat merging high-risk entities as a controlled operation, not a fire-and-forget bulk action. For a customer record with years of opportunity history, a merge gone wrong on a field you forgot to preserve is a real loss. You take a backup of the candidate records, you review the merge selections, and you run it as a deliberate step. Prefer controlled merges over bulk automation for high-value entities, because a bad bulk merge is a bad bulk deletion you cannot unwind.[^2]
 
-## Deduplication at scale: find, then merge
+### Deduplication at scale: find, then merge
 
 Merging one pair of duplicates with the native interface is easy. The hard part is finding the thousands of duplicates that predate your merge policy and folding them all in, and that is bulk deduplication.
 
@@ -58,7 +69,7 @@ This is the exam distinction in Q2 of the lesson quiz: mass merge at high volume
 
 ![Native merge handles a handful of controlled, human-reviewed cases while a bulk deduplication tool folds a large backlog, because native merge is not a high-volume batch feature](</diagrams/day-22-sm-3b-single-customer-view-scenarios-merging-deduplicati/2-native-vs-bulk.png>)
 
-## Prevention beats cleanup
+### Prevention beats cleanup
 
 Deduping a backlog is necessary, but it is an admission that the entry path is broken. The permanent answer is to stop the duplicates from being created in the first place, and that is what duplicate rules and matching rules do.
 
@@ -70,7 +81,7 @@ The reason this is the backbone of the single view is simple: cleanup without pr
 
 The exam frames this as ongoing deduplication. The requirement is not "clean it once"; it is "maintain one authoritative customer record." That is a system you run continuously: prevention rules at the entry point to keep new duplicates out, plus scheduled detection to catch what slips through.
 
-## The hard part: matching distinct people
+### The hard part: matching distinct people
 
 Here is where deduplication gets genuinely risky, and it is the concept behind Q3 of the lesson quiz.
 
@@ -86,7 +97,7 @@ That review band is what Q3 of the lesson quiz tests: a single, hard threshold i
 
 ![Person-level matching uses a review band: values clearly inside the band merge automatically, the gray zone goes to a human steward, and values clearly outside stay separate](</diagrams/day-22-sm-3b-single-customer-view-scenarios-merging-deduplicati/3-review-band.png>)
 
-## Propagate the surviving ID downstream
+### Propagate the surviving ID downstream
 
 The single view does not stop at the org boundary. This is the concept Q1 of the lesson quiz tests, and it is the one that makes a successful merge stay successful.
 
@@ -100,7 +111,7 @@ Without that propagation, the merge is cosmetic. Salesforce is clean, and everyw
 
 ![Change Data Capture carries the surviving external ID to downstream systems so the ERP, billing, and warehouse update their mappings after a merge](</diagrams/day-22-sm-3b-single-customer-view-scenarios-merging-deduplicati/4-propagate-id.png>)
 
-## Governance: who can merge, and who watches
+### Governance: who can merge, and who watches
 
 Because merge is destructive and irreversible, it is a governance problem as much as a data problem. The exam wants you to think about control.
 
@@ -112,7 +123,7 @@ Third, log merges so the single view is auditable. When a merge happens, you rec
 
 These three controls, permission, review, and logging, are what make a destructive operation safe to run at the center of a customer view.
 
-## Worked scenario: the household email
+### Worked scenario: the household email
 
 Put the decision framework together with a concrete case.
 
@@ -130,7 +141,55 @@ Step five, govern. Merge permission is restricted to the data steward role, high
 
 That whole sequence is the ongoing deduplication the requirement names: prevent at entry, find with reports, adjudicate the ambiguous, merge the confident, propagate the survivor, and log the operation.
 
-## Configuration walkthrough, numbered
+![The worked audit funnel for duplicate records: 12,000 Contacts yield 1,300 duplicate pairs, surfaced as a prioritized duplicate report; about 1,100 confident pairs sharing name, email, and company are merged with native merge by a data steward who chooses the field values to keep, while about 200 ambiguous household pairs with a shared family email go to a steward review queue instead of an automated merge](</diagrams/day-22-sm-3b-single-customer-view-scenarios-merging-deduplicati/5-audit-funnel.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Activate Matching Rules and Duplicate Rules">
+
+Configure Matching Rules and Duplicate Rules (Alert or Block) on create and edit so new duplicates are caught at entry before cleaning the backlog.
+
+</Step>
+
+<Step title="Run duplicate jobs and back up candidates">
+
+Generate duplicate reports to surface existing pairs, and export candidate records beforehand because unselected fields on losing records are deleted.
+
+</Step>
+
+<Step title="Adjudicate gray zones and pick the right merge tool">
+
+Route household or shared-attribute ambiguities to a steward review queue, using native merge for controlled pairs and bulk tooling for high-volume backlogs.
+
+</Step>
+
+<Step title="Gate merge permissions and log consolidations">
+
+Restrict merge rights to trained stewards and admins, require second review on high-value accounts, and record every merge for auditability.
+
+</Step>
+
+<Step title="Propagate the surviving External ID downstream">
+
+Emit Change Data Capture events or merge notifications so downstream ERP, billing, and marketing systems re-point to the surviving key.
+
+</Step>
+
+</Steps>
+
+**Merging and ongoing deduplication choices compared**
+
+| Construct | Scope and Best Fit | Key Rule and Watchout |
+| --- | --- | --- |
+| Native Merge UI | Controlled, human-reviewed pairs | Reparents children and deletes losers; not a high-volume batch feature |
+| Bulk Deduplication Tool | Large backlogs (tens of thousands) | Automates matching, survivorship, and high-volume merges beyond UI limits |
+| Matching and Duplicate Rules | Entry-point duplicate prevention | Up to 3 matching rules per duplicate rule, 5 active matching rules per object |
+| Review Band Threshold | Person and household matching | Sends shared-attribute gray zones to stewards instead of over-merging |
+| Downstream ID Propagation | Cross-system single view via CDC | Re-points external systems from deleted loser keys to the surviving External ID |
+
+## Configuration Walkthrough: numbered steps
 
 Here is the setup in the order you would build it.
 
@@ -144,7 +203,9 @@ Here is the setup in the order you would build it.
 
 5. Propagate the surviving record's external ID to downstream systems so they stay aligned. Enable Change Data Capture on the object that holds the surviving external ID, and subscribe the downstream systems to the change event channel, so that when a merge lands, the change event carries the new identity and each consumer updates its mapping.[^8] A merge notification serves the same purpose where CDC is not available.
 
-## The three exam traps, avoided
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, treating merge as reversible. The losing records are deleted. They are not combined in a way that can be split apart, and the only recovery is the Recycle Bin before it is purged. Prevention: back up before you merge, capture the field values you need, and treat merge as a one-way door, not an undoable combine.[^4]
 
@@ -152,13 +213,26 @@ Trap two, doing cleanup without prevention. You dedupe the backlog, and the next
 
 Trap three, merging aggressively on a shared attribute and collapsing distinct people. A household email or a shared address is evidence of a family, not proof of a single person. Over-aggressive matching merges distinct people into one record. Prevention: tune matching with a review band, and let a human steward adjudicate the ambiguous cases instead of trusting a single hard threshold.
 
-## Try it for yourself
+</Callout>
+
+## Try It
 
 In a sandbox, create two identical Contact records for the same person. Open one, click View Duplicates, select it as the master, merge, and then inspect the surviving record. Confirm the related records reparent to the survivor and the losing Contact lands in the Recycle Bin. Then attempt the reverse: restore the losing Contact from the Recycle Bin and see that you now have two records again, which is the only way a merge is ever undone.[^4]
 
 Then reproduce trap three. Create three Contacts that share one email address but have different names, a simulated household. Configure a Contact duplicate rule that matches on email as exact, and watch what an aggressive rule would do. Then reconfigure matching to use a review band and confirm the household is flagged for review rather than auto-merged, and a steward can keep the distinct people separate while still catching the real duplicate.
 
 Finally, reproduce the propagation lesson from Q1. Merge two Accounts, and before you propagate, try to match the downstream system on the losing Account's old Id and see it fail. Then enable Change Data Capture, emit the change event for the surviving external ID, and confirm the downstream mapping updates to the survivor, so the view does not fragment again.[^8]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat merge as an irreversible consolidation that reparents related records and deletes losers, requiring backups, explicit field selection, restricted permissions, and merge logging.
+- Reserve native merge for controlled cases and adopt dedicated deduplication tooling for large backlogs, pairing every cleanup with entry-level Matching and Duplicate Rules.
+- Protect household and shared-attribute contacts from over-merging by tuning a mid-band review queue adjudicated by a human steward.
+- Propagate surviving External IDs downstream through Change Data Capture or merge notifications so external systems stop keying on deleted records.
+
+</KeyTakeaways>
 
 ## What's next
 

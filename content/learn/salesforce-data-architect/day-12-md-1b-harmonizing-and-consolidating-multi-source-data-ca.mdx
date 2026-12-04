@@ -14,7 +14,18 @@ Before you read this lesson, sit with the problem the exam keeps returning to. A
 
 This lesson gives you the full data flow in the order the exam tests it: harmonize, then model canonically, then consolidate. You will learn what each step does, why the order matters, how to model hierarchies when sources disagree on structure, and how to keep the whole thing honest with stewardship and governance.
 
-## Harmonization: making values comparable before you merge
+<TLDR>
+
+- Harmonize code sets, formats, units, and value domains before consolidating, so matching and survivorship compare comparable values.
+- Use a canonical data model to collapse N-times-M point-to-point mappings into N-plus-M hub-and-spoke mappings.
+- Consolidate harmonized records through identity resolution and attribute-level survivorship, with reference data standardized during harmonization.
+- Model one corporate hierarchy with a self-lookup parent field, and use a separate hierarchy or junction object whenever multiple simultaneous hierarchies exist.
+
+</TLDR>
+
+## Deep Dive
+
+### Harmonization: making values comparable before you merge
 
 Harmonization is the process of reconciling different representations of the same concept across sources. [^2] The same customer appears in one system as "John A. Smith, 123 Main St., NY" and in another as "J. Smith, 123 Main Street, New York." [^2] Those are the same person, but the systems treat them as separate entries because the values are not comparable yet. [^2] Harmonization is the act of making them comparable: reconciling different code sets, normalizing date and address formats, converting units, and aligning value domains. [^2]
 
@@ -29,7 +40,7 @@ Concretely, harmonization covers four kinds of reconciliation:
 
 A useful way to separate harmonization from the steps around it: harmonization makes values comparable, consolidation merges comparable values into a master record, and write-back publishes the master back to source systems. [^2] Survivorship, which picks the winning attribute value, belongs to consolidation, not harmonization. [^3] If a quiz question asks which tasks belong to harmonization, look for the ones about reconciling code sets, normalizing formats, and standardizing units and value domains. Those are harmonization. Applying survivorship rules and writing the golden record back to sources are not; they come later in the flow.
 
-## Canonical modeling: the neutral layer that stops the mapping explosion
+### Canonical modeling: the neutral layer that stops the mapping explosion
 
 Once values are comparable, you need a place to put them that no single source owns. That place is the canonical model.
 
@@ -45,7 +56,7 @@ The exam tests this as a direct question. Four source systems must feed two targ
 
 A canonical model is not just a schema. It carries agreed definitions. The entity Customer is defined once, with standardized attributes, agreed formats, and data types. [^4] The attribute CustomerID is always an integer, and Email follows a strict pattern. [^4] Relationships between entities are defined and enforced. [^4] Standardization rules say how values are represented, such as date formats and units of measure. [^4] Validation logic checks incoming data against the canonical definitions. [^4] When you build this model, you are writing the contract between systems, and that contract is what makes consolidation trustworthy.
 
-## Consolidation: merging harmonized records into the master
+### Consolidation: merging harmonized records into the master
 
 Consolidation is the act of merging harmonized records into the master, or golden, representation. [^3] It uses two mechanisms: identity resolution and survivorship.
 
@@ -59,7 +70,7 @@ The full MDM data flow is harmonization, then the canonical model, then consolid
 
 ![Master data flow: harmonize first to make values comparable, then model them canonically in a neutral hub, then consolidate with matching and survivorship into one golden representation](</diagrams/day-12-md-1b-harmonizing-and-consolidating-multi-source-data-ca/1-mdm-data-flow.png>)
 
-## Reference data: standardize it as part of harmonization
+### Reference data: standardize it as part of harmonization
 
 Reference data is the set of code lists and standard values that other data references: countries, states, currencies, industry codes, and product categories. [^2] Reference data should be standardized as part of harmonization, because it is the most common source of the code-set collisions described above. [^2]
 
@@ -67,7 +78,7 @@ The approach is to load a canonical set of codes and map each source's codes to 
 
 External reference sources can enrich and validate values. [^2] A postal or address validation service can confirm that an address is real and complete, and can normalize it to a standard form. [^2] A firmographic data provider can supply industry classification codes. [^2] These external sources do not replace your canonical reference data; they feed it, validating and enriching the values before they enter the canonical model. [^2]
 
-## Hierarchy management: one parent field, one hierarchy
+### Hierarchy management: one parent field, one hierarchy
 
 Sources often represent hierarchies differently. One system stores a flat parent field on each record. Another stores nested levels. A third stores a path string. [^6] The canonical model must define one or more hierarchy types and the rules for maintaining them. [^6]
 
@@ -85,7 +96,7 @@ Salesforce offers a few ways to model hierarchy beyond the standard self-lookup.
 
 Hierarchy management also means handling reparenting. When a subsidiary is acquired or a division is reorganized, the parent changes. [^6] The rules for maintaining the hierarchy must cover reparenting: who is allowed to change a parent, what happens to the children, and how the change propagates. [^6] M&A activity is the most common cause of stale hierarchies, because subsidiaries get acquired or rebranded faster than anyone updates the parent fields manually. [^6]
 
-## Data stewardship and governance: keeping the model honest
+### Data stewardship and governance: keeping the model honest
 
 A canonical model and a consolidation process do not run themselves. Data stewardship is required to keep the canonical model honest. [^2] Stewards own the definitions in the model and resolve conflicts that matching and survivorship cannot decide automatically. [^2] When two records match but the survivorship rules cannot pick a winner, or when a value falls outside every known domain, a steward decides. [^2]
 
@@ -97,7 +108,53 @@ Three considerations shape the design of the whole flow:
 
 Document the canonical model as the contract between systems. [^2] The data dictionary should hold the source-to-canonical mappings and the transformation rules, so that anyone can see how a value in SAP becomes a value in Salesforce. [^2] When the model changes, the change is versioned and communicated, so downstream systems are not surprised. [^4]
 
-## Configuration walkthrough: five steps
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Define the canonical data model">
+
+Specify canonical business entities, attributes, data types, and standardization rules independent of any single source system schema.
+
+</Step>
+
+<Step title="Map each source and target once">
+
+Build source-to-canonical and canonical-to-target mappings, and store the transformation rules in a versioned data dictionary.
+
+</Step>
+
+<Step title="Standardize reference data">
+
+Load canonical code lists for countries, currencies, and industry classifications, map source codes to them, and validate with external reference services.
+
+</Step>
+
+<Step title="Model corporate hierarchies">
+
+Use a single self-lookup parent field when only one hierarchy exists, or a separate hierarchy junction object when multiple hierarchies can diverge.
+
+</Step>
+
+<Step title="Configure consolidation and stewardship">
+
+Define matching and per-attribute survivorship rules over the harmonized values, and route unresolved conflicts to a data steward.
+
+</Step>
+
+</Steps>
+
+**MDM flow stages and hierarchy patterns compared**
+
+| Construct | Primary Purpose | Key Rule or Trade-off |
+| --- | --- | --- |
+| Harmonization | Reconcile codes, formats, units, and value domains | Must run before consolidation so comparisons are valid |
+| Canonical Model | Provide a neutral hub-and-spoke contract | Reduces N-times-M point-to-point mappings to N-plus-M |
+| Consolidation | Match entities and pick winning values per attribute | Applies identity resolution and survivorship after harmonization |
+| Self-Lookup Parent Field | Represent one corporate parent-child tree | Supports only one parent and therefore only one hierarchy |
+| Separate Hierarchy Object | Represent parallel legal and reporting trees | Stores child, parent, and hierarchy type without conflict |
+
+## Configuration Walkthrough: five steps
 
 Here is the concrete sequence for standing up this flow on Salesforce.
 
@@ -107,15 +164,30 @@ Here is the concrete sequence for standing up this flow on Salesforce.
 4. **Model the canonical hierarchy on Salesforce.** Use a self-lookup for a single hierarchy. [^6] Use a separate hierarchy object for multiple hierarchy types, such as a legal hierarchy and a reporting hierarchy. [^6]
 5. **Define matching and survivorship rules as part of consolidation, and assign stewards for unresolved conflicts.** [^3] Decide which source is authoritative for each attribute, and route records that matching cannot resolve to a steward. [^3]
 
-## Exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 - **Consolidating before harmonizing.** Merging values with different formats or codes produces duplicates and wrong winners. [^2] Harmonize first, then consolidate. [^2]
 - **Assuming one parent lookup supports multiple hierarchies.** A single parent field supports only one hierarchy. [^6] Multiple simultaneous hierarchies require a hierarchy or junction object. [^6]
 - **Point-to-point mapping instead of a canonical model.** N sources to M targets explodes into N times M mappings without a neutral layer. [^4] A canonical model reduces it to N plus M and isolates change. [^4]
 
-## Try it
+</Callout>
+
+## Try It
 
 Pick a real entity your organization tracks in at least two systems, such as a customer or a product. List the attributes each system stores for it. Identify at least three collisions: a code set that differs, a format that differs, and a unit or value domain that differs. Write the harmonization rules that would make the values comparable. Then sketch a canonical model with the entity's canonical attributes, and write the source-to-canonical mapping for one source. Finally, decide whether the entity needs one hierarchy or several, and say which Salesforce modeling pattern you would use.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Harmonization always precedes consolidation because matching and survivorship fail on unstandardized codes, formats, units, and value domains.
+- A canonical data model acts as a neutral hub-and-spoke contract that cuts mapping complexity from N-times-M to N-plus-M and isolates source changes.
+- Reference data standardization and external validation belong inside harmonization so every system shares consistent code lists before merging.
+- Use a self-lookup parent field for a single hierarchy, and introduce a separate hierarchy or junction object whenever multiple simultaneous hierarchies must coexist.
+
+</KeyTakeaways>
 
 ## What's next
 

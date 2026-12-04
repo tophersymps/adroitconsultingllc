@@ -16,6 +16,15 @@ Data Modeling and Database Design carries 25 percent of the Platform Data Archit
 
 This lesson covers each building block, then shows you the decision sequence an architect runs in practice: choose the object category, then the relationship type, then the field types, then the UI and integrity features. Get the order wrong and you will find yourself rebuilding a relationship on a live object, which is one of the few things the platform makes genuinely painful.
 
+<TLDR>
+
+- Choose the object category first (standard, custom, Big Object, or External Object), because it fixes which relationships and field types exist.
+- Pick master-detail only when the child must inherit parent ownership, sharing, cascade delete, and native roll-ups.
+- Keep data integrity in validation rules and required fields, because record types control only UI picklist values, page layouts, and business processes, not the database.
+- Model optional or independent children with lookups, and handle many-to-many with a two-master junction object.
+
+</TLDR>
+
 ## Deep Dive
 
 ### Objects are tables, and the object category fixes your feature set before anything else
@@ -100,6 +109,52 @@ For hierarchies, two constructs cover most needs. Self-relationships are lookup 
 
 ![Decision path for a child that relates to two parents: two lookups when both sides are optional, one master-detail plus one lookup when one side is required, a junction object for true many-to-many, and two relationship fields plus a validation rule for a polymorphic need](</diagrams/day-01-dm-1a-data-modeling-fundamentals-objects-fields-relation/5-two-parent-decision.png>)
 
+**Salesforce relationship constructs compared**
+
+| Relationship | Ownership and sharing | Parent delete behavior | Native roll-up summary | Primary use case |
+| --- | --- | --- | --- | --- |
+| Lookup | Child keeps its own Owner and sharing rules | Clears field, blocks delete, or optional cascade | Not supported | Loose or optional parent-child link |
+| Master-detail | Child inherits Owner and sharing from master | Cascade deletes detail and subdetail records | Supported (COUNT, SUM, MIN, MAX) | Tight parent-child ownership and roll-ups |
+| Junction (two master-details) | Inherits from both masters; primary sets UI and owner | Deletes junction if either master is deleted | Supported on both masters | Many-to-many relationships |
+| Self-relationship | Child keeps its own Owner and sharing | Standard lookup delete options | Not supported | Single-parent hierarchies like Account |
+| External lookup | Access governed by external data source permissions; parent is an external object | Managed in the external system | Not supported | Linking a child record to an external object (`__x`) |
+| Indirect lookup | Child external object access uses external object permissions; parent is a standard or custom object with a unique External ID field | Standard lookup delete options on the Salesforce parent (clear the value or block deletion); cascade-delete not available | Not supported | Matching an external child record to a Salesforce parent by external ID |
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Select the object category">
+
+Decide between a standard object, a custom object (`__c`), a Big Object (`__b`), or an External Object (`__x`) before adding fields, because the category determines legal relationship and field types.
+
+</Step>
+
+<Step title="Choose the relationship type">
+
+Pick master-detail when the child must inherit ownership, sharing, and cascade deletion or support native roll-ups; pick a lookup when the child needs independent visibility or is optional.
+
+</Step>
+
+<Step title="Define field types as schema contracts">
+
+Pick exact field types, lengths, and External ID or Unique flags so storage, reporting precision, and deterministic upserts hold up under integration load.
+
+</Step>
+
+<Step title="Add roll-ups and validation rules">
+
+Build native roll-up summary fields on master records where needed, and enforce conditional or cross-field invariants with validation rules that execute on every save.
+
+</Step>
+
+<Step title="Layer record types and page layouts">
+
+Create record types from the master picklist to tailor picklist values, business processes, and page layouts by profile without treating them as database validation.
+
+</Step>
+
+</Steps>
 
 ## Configuration Walkthrough
 
@@ -115,11 +170,15 @@ Then do the integrity layer in the right order: validation rules and required fi
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: assuming a lookup can drive a roll-up summary.** It cannot. Native roll-up summary fields require the detail record to relate to the master through a master-detail relationship, and lookup relationships explicitly do not support them. [^1][^3] If a question offers "lookup relationship plus a Roll-Up Summary field", that option is internally contradictory and can be eliminated on sight. Aggregating across a lookup means a Flow, Apex, or a declarative roll-up tool, and that is a design cost you should name out loud when you recommend it.
 
 **Trap two: treating record types as data-integrity enforcement.** Record types control picklist values, page layouts, and business processes in the UI. [^4] A data load or integration that supplies a value outside the record type's picklist is not stopped by the record type, and validation rules apply to new and updated records whether or not the fields appear on a page layout. [^5] When the requirement is "this must never be true in the database", the answer is a validation rule, a field-level requirement, or automation, never a record type.
 
 **Trap three: assuming a child can hold two master-detail relationships and stay independent.** Two MDs make the child dependent on both parents, and sharing is governed by the parents rather than by the child's own owner, because the detail side has no visible Owner field. [^1][^2] That is sometimes exactly right, as in a junction object where every record genuinely belongs to both sides. It is wrong the moment one side is optional, because the relationship field is required on the detail page layout. [^1] The compromise is one master-detail plus one lookup, or two lookups when both sides are optional and you can live without native roll-ups.
+
+</Callout>
 
 ## Try It
 
@@ -131,7 +190,18 @@ Now build a second custom object with a lookup relationship instead, and look fo
 
 Finally, create a record type on the first object with a restricted picklist, then load a record with a value that is not in that record type's picklist using the Data Import Wizard or the API. The record saves. That is the single best demonstration that record types govern the UI and validation rules govern the data. [^4][^5]
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Object category comes first: standard and custom objects carry full features, Big Objects drop sharing and automation for scale, and External Objects support lookups without native roll-ups.
+- Master-detail binds child ownership, sharing, cascade delete, and native roll-up summary availability to the parent; lookup leaves the child independent.
+- Grandparent roll-up summaries require chaining an intermediate roll-up on the detail object rather than rolling up directly from subdetail records.
+- Record types control UI presentation and picklist options, while validation rules and field-level requirements enforce database integrity across UI and API writes.
+
+</KeyTakeaways>
+
+## What's next
 
 You can now name the building blocks and defend the choice of each one: object category first, then relationship type, then field types, then the UI and integrity features. Lesson 2, Modeling design considerations, takes the next step and puts those blocks under design pressure: normalized versus denormalized models and when each wins, the trade-offs between extending standard objects and building custom ones, and how the common data model that Salesforce ships shapes what you should build on top of it. The decisions you just learned to describe become the decisions you have to make there.
 

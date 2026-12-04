@@ -16,7 +16,19 @@ Read the objective closely, because the shape of it tells you how to study. It n
 
 Three ideas carry the whole lesson, and every section below hangs off one of them. A recurring feed should extract only what changed since the last run, and it must handle deletes explicitly or it quietly rots. An export that precedes deletion is the archive, and it is only finished when you have proven it complete. A large export must be chunked and scoped or it will time out, regardless of how fast you expect it to be. [^1]
 
-## Full export: the whole org, and when that is the right call
+<TLDR>
+
+- Reserve full exports for initial warehouse seeds, one-off snapshots, or objects without change tracking; never schedule full LDV exports when incremental works.
+- Extract recurring feeds incrementally by `SystemModstamp` and close the delete gap with Change Data Capture delete events or periodic ID-set reconciliation.
+- For archival exports before purging, prove completeness with row-count reconciliation and a sample restore before deleting source records.
+- Chunk large-volume exports by date window or PK chunking on indexed filters, schedule off-peak, and apply encryption, access, retention, and erasure controls.
+
+</TLDR>
+
+
+## Deep Dive
+
+### Full export: the whole org, and when that is the right call
 
 A full export extracts the entire dataset. Every record of every selected object, no window, no filter. Salesforce's own Data Export service describes itself exactly this way: your org can generate backup files of your data on a weekly or monthly basis, and you export all your org's data into a set of CSV files. [^2]
 
@@ -32,7 +44,7 @@ The trap is scheduling one. "We'll just export everything every night" sounds si
 
 So the rule is a flat one. Never run a full large-data-volume export on a schedule if an incremental will do. [^1][^3] If the same answer serves both, the architect who schedules the full version is designing the org's next performance incident.
 
-## Incremental export: the default for recurring feeds
+### Incremental export: the default for recurring feeds
 
 Incremental export extracts only the records changed since the last run. The usual key is SystemModstamp, Salesforce's system timestamp for the last modification to a record. A query restricts the extract to records whose SystemModstamp falls after the watermark of the previous successful run, and the feed pulls a fraction of the object instead of the whole thing. [^1][^3]
 
@@ -50,7 +62,7 @@ The result is the objective's default answer: a recurring feed to a warehouse us
 
 ![Full exports are for initial seeds, one-off snapshots, and the gap case where change tracking is unavailable, while incremental exports by SystemModstamp are the default for recurring feeds, and a scheduled full large-data-volume export is the design to avoid because it degrades org-wide performance](</diagrams/day-40-mg-3b-export-scenarios-full-vs-incremental-archive-large/1-full-vs-incremental.png>)
 
-## The delete gap: what last-modified queries cannot see
+### The delete gap: what last-modified queries cannot see
 
 Here is the hole in the incremental pattern, and it is the single most tested point in this lesson.
 
@@ -66,11 +78,11 @@ The exam's split here is clean: CDC for near-real-time feeds that need deletes p
 
 ![A deleted record gets no new SystemModstamp, so a last-modified query never sees it and the external copy keeps a stale record; the two fixes are Change Data Capture delete events for near-real-time feeds and periodic id-set reconciliation for batch cadences, and many feeds run both](</diagrams/day-40-mg-3b-export-scenarios-full-vs-incremental-archive-large/2-delete-gap.png>)
 
-## Does SystemModstamp tell you about undeletes?
+### Does SystemModstamp tell you about undeletes?
 
 One detail rewards a second read of the CDC definition. Change events include undeletion, and the replication API can return undeleted IDs as well. [^6][^8] If a user restores a record from the Recycle Bin, an incremental feed that only queries current records sees it come back, because the restored record has a fresh SystemModstamp. In the CDC world, the undelete event tells you it is back. [^6] The practical point for a feed design is that "changed" includes "came back," and a delete-handling design that only processes delete events should also process undelete events, or the warehouse treats the restored record as new. [^1]
 
-## Archival extraction: export before you purge
+### Archival extraction: export before you purge
 
 The scenario that ties this lesson to the archiving domain: records need to leave Salesforce, and they need to land somewhere they can still be used.
 
@@ -80,7 +92,7 @@ That framing changes what "done" means. A normal export is done when the file is
 
 Two technical choices shape an archival extract. The first is the tool. A one-off archival pull fits Data Loader or a Bulk API query job scoped to the records being retired, followed by moving the files to the archive store. [^1][^4] The second is the format. An archive you expect to query for years should land in a queryable store with its schema intact, not as twenty CSV files in a folder with no index. Extraction is the easy half; making the copy useful for the decade after is the architect's half. [^1]
 
-## Large-volume export planning: chunk, scope, schedule
+### Large-volume export planning: chunk, scope, schedule
 
 The third scenario, and the one where the exam gets concrete about failure modes.
 
@@ -96,7 +108,7 @@ Fourth, schedule and provision for the run. Off-peak scheduling keeps an LDV exp
 
 ![Large-volume export planning has four levers: scope by indexed filters to avoid the two-minute QUERY_TIMEOUT, use Bulk API query jobs for 2,000-plus records up to 15 GB in 15 files of 1 GB each, chunk by date window or ID range with PK chunking at scale, and schedule off-peak with destination storage sized for the full expected volume](</diagrams/day-40-mg-3b-export-scenarios-full-vs-incremental-archive-large/3-large-volume-planning.png>)
 
-## Verification: prove the export before you trust it
+### Verification: prove the export before you trust it
 
 Every export scenario in this objective ends at the same gate: did the extract actually deliver what the source says exists?
 
@@ -108,7 +120,7 @@ Sample restore or read. Read a sample of the exported records back out of the de
 
 An archive you cannot read is not an archive. It is a disk full of data. [^1] That sentence is worth holding for the exam, because it converts the whole verification section into a decision rule: before deletion, completeness must be proven and the copy must be demonstrably usable. [^1]
 
-## Compliance: exported personal data owes its own controls
+### Compliance: exported personal data owes its own controls
 
 The last consideration applies the moment the export contains personal data, which in a data-driven org most archives do.
 
@@ -124,7 +136,7 @@ Retention and erasure. The exported copies carry retention rules, so you define 
 
 The GDPR control work happened earlier in this course, in lesson 25 on the compliant data model. [^1] This lesson's contribution is the movement half: classification, encryption, access, retention, and erasure all apply to the copies you ship out of Salesforce, and the export design has to record what was exported, where it went, who can reach it, and how long it is kept. [^1]
 
-## Choosing the tool by scenario
+### Choosing the tool by scenario
 
 The tool selection question from this objective maps cleanly onto the scenarios, and it is worth writing down as a matching table before the exam. [^1]
 
@@ -137,6 +149,53 @@ ETL and data pipelines for ongoing warehouse feeds with transformation. When the
 The exam pattern: the scenario names the purpose, and you match the family. Scheduled backup points at Data Export. A defined slice points at Data Loader or Bulk API. An ongoing feed with transformation points at a pipeline. [^1]
 
 ![The tool selection maps scenario to family: a scheduled full backup points at the Data Export service, a defined slice or delta points at Bulk API query jobs and Data Loader, and an ongoing warehouse feed with transformation points at an ETL data pipeline that owns the watermark, delete handling, and reconciliation](</diagrams/day-40-mg-3b-export-scenarios-full-vs-incremental-archive-large/5-tool-selection.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Choose full versus incremental extraction">
+
+Use full exports only for initial seeds, one-off snapshots, or unsupported change tracking, and default every recurring feed to incremental extraction by `SystemModstamp` or CDC.
+
+</Step>
+
+<Step title="Design explicit delete and undelete handling">
+
+Pair incremental watermarks with Change Data Capture delete/undelete events for near-real-time feeds or periodic ID-set reconciliation via `getDeleted()` or `queryAll`.
+
+</Step>
+
+<Step title="Scope and chunk large-volume exports">
+
+Filter on indexed fields to beat the two-minute `QUERY_TIMEOUT`, split jobs above 15 GB by date window or PK chunking, run off-peak, and size destination storage upfront.
+
+</Step>
+
+<Step title="Verify completeness before archival purge">
+
+Reconcile exported row counts and key aggregates against Salesforce and execute a sample read or restore from the archive before deleting any source records.
+
+</Step>
+
+<Step title="Enforce downstream compliance and erasure controls">
+
+Classify exported personal data, encrypt in transit and at rest, restrict destination access, and propagate retention and GDPR erasure requests to the archive or warehouse.
+
+</Step>
+
+</Steps>
+
+
+**Export scenario strategies**
+
+| Scenario | Recommended pattern | Required safeguard |
+| --- | --- | --- |
+| Initial warehouse seed or audit snapshot | One-off full export | Do not repeat full LDV pulls on a recurring schedule |
+| Nightly warehouse feed | Incremental Bulk API query on `SystemModstamp` | Reliable watermark plus CDC deletes or `queryAll` reconciliation |
+| Compliance archive before purge | Scoped, chunked Bulk export to queryable store | Count reconciliation and sample read/restore before deletion |
+| Multi-gigabyte LDV extract | Bulk query with indexed filters and date/PK chunking | Stay below 2-minute `QUERY_TIMEOUT` and 15 GB job cap; run off-peak |
+
 
 ## Configuration walkthrough: five decisions in order
 
@@ -172,7 +231,9 @@ Step five: prove the archive still works, on a cadence, not just on day one. A y
 
 Every failure this scenario could suffer is an exam trap, which is exactly why the traps section is next. [^1]
 
-## Exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Three traps cover this objective, and each one is a real wrong choice in the field.
 
@@ -182,13 +243,27 @@ The second is deleting from Salesforce after an unverified archive export. [^1] 
 
 The third is running un-chunked full LDV exports that time out or exhaust limits. [^1] A single unbounded job over a huge object is the query that hits the timeout and fails with QUERY_TIMEOUT, or that drags org performance for everyone else. [^3][^4] Chunk by date or ID range, keep jobs inside the limits, and schedule off-peak. [^1][^4]
 
+</Callout>
+
 ## The export scenario decision, in one line
 
 Full for seeds and snapshots, incremental for every recurring feed with an explicit delete strategy, archive before purge only after verification, and large exports chunked, scoped, and scheduled or they do not finish. [^1]
 
-## Try it for yourself
+## Try It
 
 Take a fresh scenario and write the plan in five bullets. A warehouse needs a nightly feed of the Case object, and cases are frequently deleted by the support team: your tool, your watermark key, and your delete-handling choice, and why CDC versus reconciliation is the right call at that volume. Then a compliance project retires 30 million orders: your extraction design (tool, chunking, schedule, destination storage), your two proof steps before deletion, and the four compliance controls on the exported copy. Finally, reverse the exercise: name the scenario where a scheduled full Data Export is the right answer, and state why the answer to "can a last-modified query see a deleted record" is no, plus the two mechanisms that can. [^1][^3][^6][^8]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Default recurring feeds to incremental extraction by `SystemModstamp` or CDC, and reserve full exports for initial seeds, one-off snapshots, or objects without change tracking.
+- Close the incremental delete gap explicitly with Change Data Capture delete/undelete events or periodic `getDeleted()` / `queryAll` ID-set reconciliation.
+- Never purge Salesforce records after an archival export until count reconciliation and a sample read or restore prove the off-platform copy is complete and queryable.
+- Prevent `QUERY_TIMEOUT` and limit failures on large exports by filtering on indexed fields, chunking by date window or PK chunking, scheduling off-peak, and enforcing encryption and GDPR erasure on copies.
+
+</KeyTakeaways>
+
 
 ## What's next
 

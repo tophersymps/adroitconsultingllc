@@ -16,7 +16,18 @@ The exam frames this as a scenario problem. You are handed a customer whose obje
 
 Hold onto that. The exam's LDV domain is really one idea wearing several coats. If you understand what makes a query selective, why a growing object stops being fast, and which levers a data architect pulls to keep queries selective, you can reason through most of the scenario questions without memorizing a single list.
 
-## What large data volume actually means
+<TLDR>
+
+- Keep queries selective by filtering on indexed fields below the selectivity threshold: under 30% of the first million records and 15% beyond for standard indexes, and under 10% and 5% for custom indexes.
+- Know the natively indexed fields (Id, Name, OwnerId, relationship foreign keys, CreatedDate, SystemModstamp, RecordTypeId, Division, Email) plus automatic indexes on External ID and Unique fields.
+- Request custom indexes and read-only skinny tables through Salesforce Support when heavy reports or queries filter on unindexed fields, and update skinny tables via Support whenever reported fields change.
+- Avoid record type and picklist proliferation, keep multi-select picklists out of LDV filters because they cannot be efficiently indexed, and keep objects narrow without skew.
+
+</TLDR>
+
+## Deep Dive
+
+### What large data volume actually means
 
 Large data volume, LDV for short, is not a hard number that Salesforce publishes as a switch. It is a description of what happens when an object, and usually the whole org, holds enough records that the default performance assumptions stop holding. The Salesforce large data volumes best practices guide is explicit that performance can degrade as your volume of data increases, and that the design goal is to reduce the number of records the system must process. [^2]
 
@@ -26,7 +37,7 @@ The important mental shift is that LDV is a property of the interaction between 
 
 Why does it degrade? Under the hood Salesforce keeps standard fields and custom fields in separate physical tables that require a join to combine, and a non-selective query against a big object forces the database to scan rows instead of walking an index. The platform even shields custom fields from direct indexing by placing their data in a separate index table, which is why custom fields need explicit index treatment. You will hear the phrase full table scan, and it is exactly what it sounds like, the platform reading through the records one by one to find matches, expensive on a large object no matter how few matches exist. [^3]
 
-## Selective queries: the concept the whole lesson hangs on
+### Selective queries: the concept the whole lesson hangs on
 
 A query is selective when it contains a filter on an indexed field that narrows the result set below the selectivity threshold. A query with no selective filter is non-selective, and a non-selective SOQL query requires a full table scan. That definition, from Salesforce's own guidance on making queries selective, is the single most load-bearing sentence in this domain. [^4]
 
@@ -46,7 +57,7 @@ The platform makes this visible. The Query Plan view in the Developer Console is
 
 The consequence of a non-selective query is not cosmetic. In a trigger, a batch class, or report that crosses large volume, a non-selective filter can cause a SOQL query to fail or time out outright. Salesforce's guidance is direct about this: a non-selective query may cause programmatic elements like a trigger or batch class to fail. [^4] That is the exam's Q1 framing in a nutshell, a report on a five-million-row object times out because it filters on an unindexed custom text field.
 
-## Which fields are natively indexed
+### Which fields are natively indexed
 
 Because a selective filter has to run on an indexed field, the exam expects you to know, cold, which fields the platform indexes by default. The large data volumes index guidance lists them: the unique record ID (the primary key), Name, the relationship foreign keys, CreatedDate, SystemModstamp (which backs LastModifiedDate), RecordTypeId, Division, and Email for contacts and leads. Lookups and master-detail relationship fields carry a foreign key index automatically. [^5]
 
@@ -56,7 +67,7 @@ That list is the standard index set, and it answers the exam's recurring questio
 
 Two special cases are worth naming because the exam uses them as traps. An external ID field, a custom field marked as external ID or unique, creates an index automatically, because the platform treats an external ID as a candidate for uniqueness. You can create external IDs on auto-number, email, number, and text fields. [^5][^3] And a custom index is a different thing from a standard index entirely, which is the next concept.
 
-## Custom indexes: making an unindexed filter field selective
+### Custom indexes: making an unindexed filter field selective
 
 When a filter field is not natively indexed, you have two options. You can redesign the query to filter on an indexed field, or you can give the field an index. The second is a custom index, and this is where the exam expects you to know the exact mechanism.
 
@@ -68,7 +79,7 @@ Now the selectivity threshold for a custom index. Recall the numbers: under 10 p
 
 One more property worth knowing: custom indexes must be requested and are a support interaction through the lifecycle. You do not create them on a whim, and asking for an index on a field that is not actually selective, or that the query plan shows would not use it, can make queries slower rather than faster. The guidance warns that custom indexes, when used improperly, can actually slow query results, and that adding additional selective filters is often the safer first step than an index. [^3][^4]
 
-## Skinny tables: a flattened read-only helper
+### Skinny tables: a flattened read-only helper
 
 A skinny table is the other big index-adjacent lever, and the exam's Q3 tests your precise understanding of what it is and is not. Get the definition right.
 
@@ -90,7 +101,7 @@ The refresh requirement is the operational catch. Because a skinny table is a co
 
 Skinny tables can be created on custom objects and on Account, Contact, Opportunity, Lead, and Case. They support a defined set of field types, including checkbox, currency, date, date-time, email, number, percent, phone, picklist including multi-select, text, text area, text area long, and URL. [^6] Note that multi-select picklists can sit inside a skinny table for reporting even though they cannot be indexed, a nuance the exam sometimes surfaces. [^6]
 
-## Applied: the report that times out
+### Applied: the report that times out
 
 Now put the concepts together with the exam's Q1 scenario, because it is the cleanest demonstration of the whole lesson. A report on a five-million-row object times out because it filters on an unindexed custom text field. What is the most direct fix?
 
@@ -98,7 +109,7 @@ Work through the options. Adding more fields to the report only makes it heavier
 
 That is the reasoning pattern the exam rewards. Selectivity is the problem, so the answer is whatever makes the filter selective, an index on the filter field or a skinny table, and anything that merely trims the output or relocates the data misses the point.
 
-## Record types: fragmenting a big object with overhead
+### Record types: fragmenting a big object with overhead
 
 The next two levers are about what you add to an object, record types and picklists, and the exam frames both as proliferation problems. Start with record types.
 
@@ -108,7 +119,7 @@ The architect's caution, and the exam's expectation, is that record types should
 
 Why does this matter at LDV? Record proliferation adds overhead per record in the form of validation and layout resolution, and it fragments a large object's data across many type buckets, which complicates reporting and querying. A customer object with 400 record types is a monitoring and maintenance problem as much as a performance one. The data architect reviews the record type count the way they review the field count, and consolidates down to the record types that represent real process boundaries. The standard to apply is driven by genuine process differences, not by organizational habit. [^7]
 
-## Picklists: proliferation and the multi-select trap
+### Picklists: proliferation and the multi-select trap
 
 Picklists are the second proliferation lever, and they carry two distinct problems the exam tests separately.
 
@@ -118,7 +129,7 @@ The second is the multi-select picklist trap, and it is one of the most commonly
 
 The practical rule: keep multi-select picklists out of LDV filter and report fields. If you must filter or report on those values, restructure, store the selections in a related child object you can index and query, or move the reporting to a skinny table that can carry multi-select picklist values for read-only reporting. The docs note skinny tables can include multi-select picklist fields, [^6] which is the architect's escape hatch when a multi-select must appear in a report.
 
-## Other LDV levers: wide objects, formulas, roll-ups, ownership
+### Other LDV levers: wide objects, formulas, roll-ups, ownership
 
 The remaining design choices round out the discipline, and each is a one-sentence exam point.
 
@@ -130,11 +141,62 @@ Minimize roll-up summaries on huge relationships. A roll-up summary maintains an
 
 Design ownership to avoid skew. If one owner, one integration user, or one queue holds a disproportionate share of records, every shared record update serializes on that owner's lock. This is ownership skew, and it is covered thoroughly in day 9, but it belongs in the LDV design checklist too, because a selectively queried object collapses just the same when writes serialize on a hotspot.
 
-## Big Objects and External Objects: when the data belongs elsewhere
+### Big Objects and External Objects: when the data belongs elsewhere
 
 A recurring part of LDV design is recognizing when data should not be on the working object at all. Big Objects store massive, append-heavy, low-DML data at scale without the standard object's metadata overhead. External Objects virtualize data that lives in an external system, so you query it in place. For both, referencing them here is a pointer to later lessons rather than a full treatment, but the design reflex matters: moving eligible data off the working object, or archiving it, keeps the object that the hot queries and reports actually touch small. [^2] The best practices guidance makes the underlying goal plain, reduce the amount of data kept active, archiving or discarding data at the same rate it arrives prevents the degradation that comes with unbounded growth. [^2]
 
 So the LDV design toolkit is genuinely a set of levers the architect pulls together, not one button. Index the filter fields. Put heavy reporting on a skinny table. Keep the object narrow. Let the query optimizer do its job with selective filters. Consolidate record types and picklists. Move data that belongs elsewhere or archive it. Design ownership so writes do not serialize.
+
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Map filter fields across top queries and reports">
+
+Collect the WHERE-clause and report-filter fields used by high-volume SOQL, reports, and list views, and check each query in the Developer Console Query Plan view.
+
+</Step>
+
+<Step title="Verify native indexes or request custom indexes">
+
+Confirm filter fields map to natively indexed fields or request custom indexes through Salesforce Support, verifying selectivity stays under 10% of the first million and 5% beyond.
+
+</Step>
+
+<Step title="Enable skinny tables for heavy read-only reporting">
+
+Request a Salesforce Support skinny table containing the exact subset of standard and custom fields needed by high-volume reports and list views, and plan Support refreshes when fields change.
+
+</Step>
+
+<Step title="Consolidate record types and trim picklists">
+
+Merge record types that do not represent distinct business processes, govern picklist sizes, and replace multi-select picklist filters with a child object or a reporting skinny table.
+
+</Step>
+
+<Step title="Keep objects narrow and prevent write skew">
+
+Avoid wide objects, expensive cross-object formulas, high-cardinality roll-up summaries, and concentrated record ownership that serializes locks.
+
+</Step>
+
+<Step title="Archive or offload cold historical data">
+
+Move eligible append-heavy or historical rows to Big Objects, External Objects, or an archive store so the active working set stays bounded.
+
+</Step>
+
+</Steps>
+
+**LDV indexing and performance levers compared**
+
+| Lever | What it optimizes | Selectivity or operational rule | Key limitation |
+| --- | --- | --- | --- |
+| Standard index | Natively indexed fields (Id, Name, FK, CreatedDate, etc.) | Under 30% of first 1M, 15% beyond (1M cap) | Only covers platform-indexed standard/FK fields |
+| Custom index | Custom filter fields requested via Support | Under 10% of first 1M, 5% beyond (~333K cap) | Excludes long/rich text, multi-select picklists, non-deterministic formulas |
+| Skinny table | Read-only reports and list views across std + custom fields | Support-created and maintained; replicates base indexes | Read-only; requires Support update whenever fields change |
+| Multi-select picklist | Semicolon-delimited multi-value selection | Cannot be efficiently indexed on the base object | Can sit in skinny table for reporting, or move to child object |
 
 ## Config walkthrough: designing a scaling data model
 
@@ -154,7 +216,9 @@ Here is the numbered walkthrough the exam expects you to be able to reason throu
 
 7. Move eligible data to a Big Object or External Object or archive it to keep the working object small. Separate append-heavy historical data from the active working set, and establish an archive cadence that keeps the large object from growing without bound.
 
-## The three exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Trap one, relying on a query that filters on an unindexed field. On an object at LDV, a filter on a free-form or otherwise unindexed field is a full table scan, and reports, list views, and bulk operations that depend on it fail or time out. The exam's Q1 is exactly this, and the fix is an index on the filter field (custom index) or a skinny table, never trimming columns or adding fields.
 
@@ -162,11 +226,24 @@ Trap two, assuming multi-select picklists index efficiently. They are stored as 
 
 Trap three, creating a custom index or skinny table and expecting it to appear the moment you request it, or to update itself. Both require Salesforce Support enablement, and a skinny table must be refreshed when the underlying fields change. A custom index the optimizer will not use, because the filter is not selective enough, can make queries slower instead of faster.
 
+</Callout>
+
 ![The three exam traps: filtering on an unindexed field forces a full scan, assuming multi-select picklists index efficiently is wrong because they are stored as strings, and a custom index or skinny table does not appear instantly or update itself](</diagrams/day-29-lv-1a-ldv-fundamentals-skinny-tables-indexing-selective/5-three-exam-traps.png>)
 
-## Try it for yourself
+## Try It
 
 In a Developer Edition org or sandbox, build a small demonstration of the LDV concepts. Create a custom object and add a page of reference data, then open the Developer Console and run a couple of SOQL queries against it with the Query Plan view enabled, one filtering on an indexed field like CreatedDate and one on an unindexed custom text field. Compare the query plans and note whether the second shows a scan. Next, look at the field's setup details and confirm you cannot flag a custom text area or multi-select picklist for an index yourself, which is why the Support workflow exists. Then open the Query Plan for a filter on the object's Creator owner or CreatedDate and observe the selective plan. The point is to see the difference between a filter the optimizer can drive and one it must scan, because that difference, reproduced on a five-million-row object, is the entire reason this lesson's levers exist.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Keep every high-volume query selective by filtering on indexed fields below threshold: 30% / 15% (1M cap) for standard indexes and 10% / 5% (~333K cap) for custom indexes.
+- Know the natively indexed fields (Id, Name, relationship foreign keys, CreatedDate, SystemModstamp, RecordTypeId, Division, Email) and use External ID or Unique fields for automatic indexing.
+- Request custom indexes and read-only skinny tables through Salesforce Support to optimize large-object filters and joins, refreshing skinny tables via Support whenever reported fields change.
+- Prevent metadata and lock bottlenecks by consolidating unnecessary record types, avoiding multi-select picklist filters, keeping objects narrow, avoiding skew, and archiving cold records.
+
+</KeyTakeaways>
 
 ## What's next
 
