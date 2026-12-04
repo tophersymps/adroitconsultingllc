@@ -201,6 +201,7 @@ function toSamplePath(filePath: string): string {
 
 function collectAppFiles(): { path: string; content: string }[] {
   return readdirSync(APP_DIR, { recursive: true, encoding: "utf8" })
+    .map((entry) => entry.replace(/\\/g, "/"))
     .filter((entry) => /\/(page|layout)\.tsx$/.test(`/${entry}`))
     .map((entry) => ({
       path: `${APP_DIR}/${entry}`,
