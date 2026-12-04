@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { NAV } from "@/lib/nav";
 import type { SiteRoute } from "@/shared/contracts";
+import SeasonalToggle from "@/components/Seasonal/SeasonalToggle";
 
 /** Compact mark shown inside each social pill, keyed by the NAV.footer.social title. */
 const SOCIAL_GLYPH: Record<string, string> = {
@@ -91,7 +92,8 @@ export default function Footer() {
         {/* Bottom Bar */}
         <div className="border-t border-[var(--border-band)] py-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-[var(--ink-band-muted)]">
           <span>&copy; {new Date().getFullYear()} {NAV.brand.name}. All rights reserved.</span>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <SeasonalToggle variant="footer" />
             {NAV.footer.social.map((s) => (
               <a
                 key={s.title}

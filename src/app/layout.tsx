@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/Theme/ThemeProvider";
 import AnalyticsInit from "@/components/Analytics/AnalyticsInit";
 import VercelAnalytics from "@/components/Analytics/VercelAnalytics";
 import CookieConsent from "@/components/CookieConsent";
+import SeasonalEffects from "@/components/Seasonal/SeasonalEffects";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -81,6 +82,7 @@ export default function RootLayout({
           <AnalyticsInit />
           <VercelAnalytics />
           <CookieConsent />
+          <SeasonalEffects />
           <a href="#main" className="skip-link">
             Skip to content
           </a>

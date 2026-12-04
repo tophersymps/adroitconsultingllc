@@ -15,6 +15,7 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import StubBadge from "@/components/StubBadge";
 import ThemeToggle from "@/components/Theme/ThemeToggle";
+import SeasonalToggle from "@/components/Seasonal/SeasonalToggle";
 import { getSupabaseServerClient } from "@/lib/db/server";
 import { buildMetadata } from "@/lib/seo";
 import type { ThemePref } from "@/shared/contracts-account";
@@ -93,6 +94,7 @@ export default async function SettingsPage() {
               </svg>
               Follows your device unless you pick a manual override. Saved to your account.
             </div>
+            <SeasonalToggle variant="settings" />
           </section>
 
           {/* Section — Reading progress (real data exists, but clearing needs a new API) */}
