@@ -16,7 +16,19 @@ Lesson 21 gave you observability, which answers "is it still right." This lesson
 
 Cost is the one dimension of an agent engagement where a perfectly working system can still lose the client. Nothing fails. Nothing breaks. The bill simply drifts upward because a job that should have been a shell script runs an agent every five minutes, or a looping conversation quietly costs fourteen times what it should, or one model switch re-reads a long context at full price. The craft in this lesson is to make the number measured, put each piece of work on the right tier, budget the recurring load, and then price the engagement from the measurement instead of from a guess. Hermes Agent is the concrete vehicle because it exposes the numbers: per-session token counts, a cost analytics command, a machine-readable usage report, run records per job, and configuration knobs that decide whether a job spends anything at all.
 
-## Define the terms: unit cost, token budget, model tier, predictable pricing
+<TLDR>
+
+- Measure real per-run unit costs from session and usage records before building a monthly pricing model
+- Route work across three tiers: main reasoning model for judgment, fast cheap overrides for auxiliary tasks, and script-only mode for mechanical checks
+- Pin models and providers on recurring jobs because mid-session switches or fallbacks discard the prompt cache and re-read history at full price
+- Price from your labor while capping inference with volume assumptions, a ceiling, overage rules, and a cost review trigger
+
+</TLDR>
+
+
+## Deep Dive
+
+### Define the terms: unit cost, token budget, model tier, predictable pricing
 
 Four terms carry this lesson.
 
@@ -28,7 +40,7 @@ A **model tier** is the capability and price class you route a piece of work to.
 
 **Predictable pricing** is a number the client can plan against: a fixed monthly figure, a per-unit rate, or a retainer with a stated usage ceiling. Predictable does not mean cheap and does not mean the cost never moves. It means you told the client what drives it, what happens when the driver moves, and how you both find out early.
 
-## Measure the unit before you model anything
+### Measure the unit before you model anything
 
 The temptation is to open a pricing spreadsheet and start typing assumptions. Do not. Hermes already records what a run costs, and a measured unit cost beats a plausible one every time.
 
@@ -40,7 +52,7 @@ Read that sentence again as a consultant, not an operator. The models page ranks
 
 One rule follows from all of this. Do not price from token math you have not observed. Run the workload a week, read the actual per-run numbers, and then model the month. If the workload is not built yet, build a thin version first. A week of real numbers is cheaper than a proposal you have to renegotiate.
 
-## Tiers: put each job on the model it deserves
+### Tiers: put each job on the model it deserves
 
 Hermes splits models into two kinds of slots. The main model is what the agent thinks with: every user message, every step of the tool-calling loop, every streamed response. The auxiliary slots are smaller side jobs, and there are eleven of them: context compression, vision, web-page summarization, approval scoring, MCP tool routing, session-title generation, skill search, and a few others. Each can be overridden independently. [^4]
 
@@ -58,7 +70,7 @@ Tier decisions are quality decisions, not just cost decisions, and the honest ve
 
 ![Three-tier model ladder: the main model carries the agent loop and judgment calls, auxiliary overrides carry compression and classification work at a fraction of the cost, and script-mode jobs run with no model at all](</diagrams/cost-management-token-budgets-and-model-tiers/1-three-tier-ladder.png>)
 
-## The cache is the biggest single lever
+### The cache is the biggest single lever
 
 The largest cost difference in a long-running agent is not the model choice. It is whether the provider is re-reading your context at a discount or at full price.
 
@@ -68,7 +80,7 @@ Lesson 21 told you to pin a model and stop babysitting it. Here is the money rea
 
 ![Cache economics: a pinned session re-reads its cached prefix at a discount on every turn, while a mid-session model switch discards the cache and re-reads a 120,000-token context at full input price](</diagrams/cost-management-token-budgets-and-model-tiers/2-cache-and-the-careless-switch.png>)
 
-## Budget the recurring workload
+### Budget the recurring workload
 
 A recurring job is where cost discipline either exists or does not, because nobody is watching it run. Four mechanisms do the work, in order of how much they save.
 
@@ -84,7 +96,7 @@ Two more levers apply when the work is large enough to notice. If you route thro
 
 ![Four budget mechanisms for a recurring job, ordered by savings: run a script with no model, gate the run with a skip signal, pin the model and thinking level, and trim the tools the job carries](</diagrams/cost-management-token-budgets-and-model-tiers/3-four-budget-mechanisms.png>)
 
-## Worked example: costing the claims-intake engagement
+### Worked example: costing the claims-intake engagement
 
 Put numbers on the engagement you have carried through the series: the intake assistant that answers client questions, the daily digest job, and the weekly report job from lesson 21.
 
@@ -106,7 +118,7 @@ Total: about eight dollars a month of inference for the whole engagement. That n
 
 ![Worked engagement cost table by workload and month, with the three failure cases that break it: a looping agent at nearly fourteen times the intake cost, a five-minute health check run as an agent job at about 390 dollars a month, and a careless model switch at 36 cents](</diagrams/cost-management-token-budgets-and-model-tiers/4-worked-engagement-and-failure-modes.png>)
 
-## Turn the unit cost into client pricing
+### Turn the unit cost into client pricing
 
 Now the commercial move. You have a measured unit cost, so you can build a cost model, and once you have a cost model you can choose a pricing shape deliberately instead of defensively.
 
@@ -124,19 +136,52 @@ That last one is the professional move, and it is the whole reason this lesson c
 
 There is also a sales-side use of this lesson. A prospective client's unspoken worry about agents is that the meter runs. Walking in with a measured unit cost, a stated ceiling, and an alert that fires before the bill does answers that worry with a number instead of a promise, and it does so in a sentence most competitors cannot say.
 
-## The pitfalls to avoid
+### The build sequence in five steps
 
-**Estimating from a demo.** A three-run demo tells you nothing about a month of traffic. Measure a week of real runs before you put a number in a proposal.
+<Steps>
 
-**Leaving every auxiliary task on auto.** Compression, title generation, and approval classification will happily run on your premium model. Override them.
+<Step title="Measure real unit runs">
 
-**Switching models mid-session for a small difference.** On a long context the cache re-read can cost more than the switch saves. Change tier at the start of a session or not at all.
+Run the workload on real traffic for a week and read actual token counts and costs from session and usage reports.
 
-**Running a mechanical job on an agent.** Watchdogs, heartbeats, and threshold checks belong in script mode, where they cost nothing and cannot drift.
+</Step>
 
-**Pricing from token math.** Inference is small; your labor is large. Price your labor, budget the inference, and put both in writing.
+<Step title="Assign jobs across the three tiers">
 
-**No ceiling, no alert.** If the contract has no usage ceiling and no cost alert, the first time anyone learns the workload changed is the invoice. That conversation is always worse than the one you could have started.
+Keep client-facing judgment on the main model, override auxiliary tasks to fast models, and move deterministic checks to script-only mode.
+
+</Step>
+
+<Step title="Pin models and protect prompt caches">
+
+Pin the provider, model, and thinking level on recurring jobs so no mid-session switch forces a full-price cache re-read.
+
+</Step>
+
+<Step title="Gate polls and trim enabled toolsets">
+
+Add pre-run skip gates for polling jobs and disable unnecessary tools per job so unused schemas do not inflate every turn.
+
+</Step>
+
+<Step title="Write the four pricing sentences and alerts">
+
+Price your labor, state the assumed volume, ceiling, over-ceiling rule, and review trigger in the proposal, and wire fleet cost alerts.
+
+</Step>
+
+</Steps>
+
+
+**Model tiers and budget controls**
+
+| Tier or control | Work assigned | Primary cost effect |
+| --- | --- | --- |
+| Reasoning tier (main model) | Core agent loop, judgment calls, client-facing prose | Protects answer quality where errors cost more than tokens |
+| Fast tier (auxiliary overrides) | Compression, extraction, title generation, approval scoring | Cuts side-task spend sharply versus leaving slots on `auto` |
+| Zero tier (`no_agent` script) | Watchdogs, heartbeats, threshold and health checks | Zero model tokens and zero drift risk |
+| Pre-run gates and tool trimming | Polling schedules and narrowly scoped recurring jobs | Skips idle ticks and shrinks tool schema prompt size |
+
 
 ## Try it
 
@@ -150,6 +195,36 @@ Take the engagement you have been carrying and cost it properly:
 6. Sanity-check the failure cases. What does the month cost if the busiest agent loops ten times per conversation? What does it cost if a five-minute check runs on an agent? If either number would embarrass you in front of the client, that is the guard you build next.
 
 If you can answer all six, you can tell a client what the system costs, why it costs that, and what would change it. That is the difference between an agent that works and an agent a business can actually buy.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+**Estimating from a demo.** A three-run demo tells you nothing about a month of traffic. Measure a week of real runs before you put a number in a proposal.
+
+**Leaving every auxiliary task on auto.** Compression, title generation, and approval classification will happily run on your premium model. Override them.
+
+**Switching models mid-session for a small difference.** On a long context the cache re-read can cost more than the switch saves. Change tier at the start of a session or not at all.
+
+**Running a mechanical job on an agent.** Watchdogs, heartbeats, and threshold checks belong in script mode, where they cost nothing and cannot drift.
+
+**Pricing from token math.** Inference is small; your labor is large. Price your labor, budget the inference, and put both in writing.
+
+**No ceiling, no alert.** If the contract has no usage ceiling and no cost alert, the first time anyone learns the workload changed is the invoice. That conversation is always worse than the one you could have started.
+
+</Callout>
+
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Base monthly models on measured per-run unit costs from real traffic and usage files rather than guesses from a three-run demo
+- Override auxiliary tasks to fast models, move mechanical checks to script-only mode, and trim unused tools per job
+- Protect prompt cache discounts by pinning model, provider, and reasoning effort instead of switching mid-session
+- Price from your labor while pairing inference estimates with assumed volume, a ceiling, over-ceiling rules, and automated cost alerts
+
+</KeyTakeaways>
 
 ## What's next
 
