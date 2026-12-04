@@ -141,6 +141,14 @@ Run automated cross-tenant denial and prompt-injection tests in CI, and trigger 
 | Pool model | Shared resources with RLS and mandatory metadata filters | Default starting SaaS deployment | Demands strict tenant scoping on every single code path |
 | Bridge model | Shared pool for standard tenants plus silos for premium or regulated ones | Tiered plans with guaranteed capacity needs | More deployment complexity to manage mixed tiers |
 
+## Try it
+
+1. **Map every tenant-touching store.** Pick an agent you have built and list every place its data lands: the database, the vector store, the memory store, the trace store. For each one, write down how the tenant boundary is currently enforced, or where it is missing entirely. You are looking for the store that has no tenant filter, because that is the one that leaks. [^3] [^4]
+
+2. **Set a per-tenant token quota.** Sketch the gateway rule for one tenant. Choose a tokens-per-minute rate and a daily budget, decide how the gateway identifies the tenant (a subscription key, a tenant claim, a header), and write out exactly what your gateway returns when the limit is hit. Give it a `Retry-After` so the caller can back off instead of hammering. [^7]
+
+3. **Run a cross-tenant denial test.** Write the automated test that verifies tenant A can never read tenant B's rows and never sees B's chunks in a retrieval. Then add the hostile case, a crafted prompt that asks the agent to drop its scoping, and confirm the data plane still returns a denial. If the test needs the model to behave to pass, the test is testing the wrong layer. [^1] [^4]
+
 ## Pitfalls to Avoid
 
 <Callout kind="warning">
@@ -153,14 +161,6 @@ Run automated cross-tenant denial and prompt-injection tests in CI, and trigger 
 </Callout>
 
 ![Four pitfalls to avoid in a multi-tenant agent: trusting the model to keep tenants apart, measuring consumption in requests instead of tokens, applying quotas at one layer only, and treating isolation and abuse prevention as the same control](</diagrams/multi-tenant-agents-isolation-quotas-abuse-prevention/4-pitfalls.png>)
-
-## Try it
-
-1. **Map every tenant-touching store.** Pick an agent you have built and list every place its data lands: the database, the vector store, the memory store, the trace store. For each one, write down how the tenant boundary is currently enforced, or where it is missing entirely. You are looking for the store that has no tenant filter, because that is the one that leaks. [^3] [^4]
-
-2. **Set a per-tenant token quota.** Sketch the gateway rule for one tenant. Choose a tokens-per-minute rate and a daily budget, decide how the gateway identifies the tenant (a subscription key, a tenant claim, a header), and write out exactly what your gateway returns when the limit is hit. Give it a `Retry-After` so the caller can back off instead of hammering. [^7]
-
-3. **Run a cross-tenant denial test.** Write the automated test that verifies tenant A can never read tenant B's rows and never sees B's chunks in a retrieval. Then add the hostile case, a crafted prompt that asks the agent to drop its scoping, and confirm the data plane still returns a denial. If the test needs the model to behave to pass, the test is testing the wrong layer. [^1] [^4]
 
 ## What an architect should walk away with
 

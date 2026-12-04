@@ -155,6 +155,14 @@ Cap every run with deterministic loop budgets, resource tripwires, fleet-wide st
 | Escalation | Out-of-scope decision | Designed handoff payload with trace, state, and clear question | Agent stops attempting to adjudicate and transfers ownership |
 | Kill switch | Run or entire agent fleet | Loop budgets, spend/resource tripwires, or fleet-stop command | Hard termination independent of model reasoning |
 
+## Try it
+
+1. **Gate one tool.** Take an agent you have built that can mutate state, and add an approval requirement to the tool that writes or deletes. In the OpenAI Agents SDK, that is `needs_approval=True` on the tool. [^5] Run it and confirm the run pauses for approval before the write, and confirm that rejecting the action leaves the system unchanged.
+
+2. **Build an interrupt and resume it.** In LangGraph, add an `interrupt()` call inside one node of a graph, enable a checkpointer, and run the graph until it pauses. [^3] Resume it under the same thread ID with a `Command(resume=...)` and confirm the run picks up from the checkpoint instead of restarting. Then answer this: what would break if you resumed it under a different thread ID? It would start from a different conversation and lose the paused state, which is why the thread ID is the address of the resumable run. [^3] [^9]
+
+3. **Design a loop budget.** Take the longest-running agent you have and add a hard cap on how many tool calls or loop iterations it may make before it stops and returns what it has, plus its trace. [^7] Run it on a task that previously looped and confirm it now stops at the budget. That cap is your kill switch. Answer: where should it live so that a model cannot talk its way past it? It has to live outside the model, in the runtime that enforces the loop, which is exactly the point of a deterministic kill switch. [^8]
+
 ## Pitfalls to Avoid
 
 <Callout kind="warning">
@@ -164,14 +172,6 @@ Cap every run with deterministic loop budgets, resource tripwires, fleet-wide st
 - **Confusing human review with a kill switch.** Pausing for review does not stop an unbudgeted runaway loop; combine steering gates (approvals and interrupts) with external deterministic loop caps and fleet stops. [^7] [^8]
 
 </Callout>
-
-## Try it
-
-1. **Gate one tool.** Take an agent you have built that can mutate state, and add an approval requirement to the tool that writes or deletes. In the OpenAI Agents SDK, that is `needs_approval=True` on the tool. [^5] Run it and confirm the run pauses for approval before the write, and confirm that rejecting the action leaves the system unchanged.
-
-2. **Build an interrupt and resume it.** In LangGraph, add an `interrupt()` call inside one node of a graph, enable a checkpointer, and run the graph until it pauses. [^3] Resume it under the same thread ID with a `Command(resume=...)` and confirm the run picks up from the checkpoint instead of restarting. Then answer this: what would break if you resumed it under a different thread ID? It would start from a different conversation and lose the paused state, which is why the thread ID is the address of the resumable run. [^3] [^9]
-
-3. **Design a loop budget.** Take the longest-running agent you have and add a hard cap on how many tool calls or loop iterations it may make before it stops and returns what it has, plus its trace. [^7] Run it on a task that previously looped and confirm it now stops at the budget. That cap is your kill switch. Answer: where should it live so that a model cannot talk its way past it? It has to live outside the model, in the runtime that enforces the loop, which is exactly the point of a deterministic kill switch. [^8]
 
 ## What an architect should walk away with
 
