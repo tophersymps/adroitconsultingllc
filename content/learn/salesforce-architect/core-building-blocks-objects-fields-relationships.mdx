@@ -10,17 +10,26 @@ readTime: "8 min read"
 tags: [Salesforce, Architecture, Data]
 ---
 
-# Lesson 3: Core Building Blocks: Objects, Fields, Relationships, Record Types, and Formula vs Roll-Up
-
 Every architecture decision on Salesforce eventually lands on the data model. Sharing rules protect records, Flows act on records, reports aggregate records, integrations move records. But before any of that, you answer the question the whole platform is built around: **what are the records, what do they contain, and how do they relate?** Lesson 2 showed that your customizations are metadata (descriptions the platform materializes at runtime). This lesson is the vocabulary of those descriptions: objects, fields, relationships, record types, and the two declarative computation tools every architect reaches for first: formula and roll-up summary fields.
 
-## Objects: standard and custom
+<TLDR>
+
+- Extend a standard object with fields when adding attributes to an existing entity, and create a custom object only for a genuinely new entity.
+- Choose a lookup relationship when the child has an independent lifecycle and security, and master-detail when the child inherits ownership and security or when you need roll-up summaries.
+- Use record types for business process, picklist, and layout variation on a single data shape, never to fake separate objects with different fields or visibility.
+- Use formula fields for real-time single-record or parent-cross-object values, and roll-up summary fields for asynchronous (`COUNT`, `SUM`, `MIN`, `MAX`) aggregations across master-detail children.
+
+</TLDR>
+
+## Deep Dive
+
+### Objects: standard and custom
 
 An **object** is the platform's word for a table, a container for one type of record. Trailhead's Data Modeling module sums up the craft in one line: "Give your data structure with objects, fields, and relationships." [^1]
 
 Salesforce ships with **standard objects** covering the core CRM vocabulary: Account, Contact, Opportunity, Case, Lead, and hundreds more. When your business has data that doesn't fit a standard object, you create a **custom object**, which is where org-specific modeling happens. The design question the architect owns: does this concept *extend* a standard object, or is it a genuinely new entity? "Commission rate per account" is a field on Account; "project engagement" is an object.
 
-## Fields: the attributes
+### Fields: the attributes
 
 Fields are the columns, and when you create a custom field you pick its type, the platform's type system: address, auto number, checkbox, currency, date, date/time, email, formula, number, percent, phone, picklist, text, text area, URL, plus relationship fields (lookup, master-detail, external lookup). [^2] Details matter at the margins: an auto number field is capped at 30 characters, 20 of which can be prefix/suffix text. [^2]
 
@@ -29,7 +38,7 @@ Two facts about fields that matter to architects:
 - **Formula is a field type**: it computes its value rather than storing it.
 - **Field-level security applies per field**, and here's the trap: a roll-up summary still calculates values from detail fields a user can't see. [^3]
 
-## Relationships: lookup, master-detail, and many-to-many
+### Relationships: lookup, master-detail, and many-to-many
 
 Relationships are the edges of the graph. There are two primary types plus a composite pattern. [^4]
 
@@ -51,7 +60,7 @@ The architect's relationship checklist, straight from the Help doc:
 
 The decision: choose **lookup** when the child has an independent lifecycle and its own security; choose **master-detail** when the child is owned by (and inherits security from) the parent, and when you need roll-ups.
 
-## Record types: process variation on one object
+### Record types: process variation on one object
 
 "Record types let you offer different business processes, picklist values, and page layouts to different users." [^5] One object, several ways of working with it: a "Fixed-Fee Engagement" and a "Time & Materials Engagement" record type on the same custom object, each with its own picklist values and layout. For Opportunity, Case, Lead, and Solution, record types can also carry a **business process**, a different picklist-driven lifecycle such as different sales stages. [^6]
 
@@ -63,7 +72,7 @@ Operational facts worth memorizing for the exam:
 
 The architectural judgment: record types are for process variation within a single data shape. All record types on an object share the same fields and the same sharing model. When business units need genuinely different fields or different visibility, that's a sign for a separate object, not another record type.
 
-## Formula vs roll-up: the computation decision
+### Formula vs roll-up: the computation decision
 
 Every architect answers this weekly: "I need this value derived: formula or roll-up?" The official split:
 
@@ -73,6 +82,8 @@ Every architect answers this weekly: "I need this value derived: formula or roll
 **Formula fields** compute in real time when the record is accessed; the value is not stored in the database, so it always reflects current data across detail pages, list views, reports, and related lists. [^9] A formula can reference the record's own fields and, via cross-object references, fields on records related through a lookup or master-detail relationship. [^10] Limits: up to **3,900 characters** (1,300 displayed), with a 15,000-byte save and compile cap. [^10]
 
 **Roll-up summary fields** aggregate values from child records onto the master record (**COUNT, SUM, MIN, or MAX**) and they require a master-detail relationship. SUM works on number, currency, and percent fields; MIN/MAX add date and date/time. Calculation is asynchronous: "Calculating roll-up summary field values can take up to 30 minutes, depending on the number of records affected." [^3]
+
+**Formula fields vs. roll-up summary fields**
 
 | | Formula field | Roll-up summary |
 |---|---|---|
@@ -87,7 +98,7 @@ Every architect answers this weekly: "I need this value derived: formula or roll
 
 [^8] [^3]
 
-## Worked example: an engagement tracker
+### Worked example: an engagement tracker
 
 A professional services firm needs to track engagements per account. The modeling decisions, in order:
 
@@ -96,13 +107,41 @@ A professional services firm needs to track engagements per account. The modelin
 3. **Formula.** `Days_Remaining__c` = End Date − TODAY(). It must always be current, so a formula is right: it recalculates every time the record is accessed, no storage, no batch. [^9]
 4. **Roll-up.** `Total_Engagement_Value__c` (SUM of Amount) on Account. Why a roll-up and not a formula? A formula can't summarize many children, and the Help doc is explicit: you can't reference aggregate fields on parent objects in formulas. "Consider using Roll-Up Summary fields to aggregate values from child records." [^10] And SUM is valid because Amount is a currency field. [^3]
 
-## The pitfall to avoid
+### The core modeling sequence in five steps
 
-**Choosing the relationship type for today's demo instead of the data's true shape.** The classic trap is a lookup relationship where the business actually needs master-detail semantics, then discovering you need a roll-up summary or ownership inheritance and having to migrate. The migration is one-way and expensive: the "Related To" object is locked at creation, and after a roll-up summary field exists you can't convert the master-detail into a lookup. [^4] [^3] Read the data's lifecycle before you click: who owns the child? Can the child's security ever diverge from the parent's? If the answer is "never," master-detail is usually right, and it keeps roll-ups available later.
+<Steps>
 
-![A decision tree: if the child has an independent lifecycle and its own security choose lookup, otherwise choose master-detail; if you later need to summarize children a lookup cannot support roll-ups, so you needed master-detail all along](</diagrams/core-building-blocks-objects-fields-relationships/3-relationship-decision-tree.png>)
+<Step title="Decide between extending a standard object or adding a custom object">
 
-A second pitfall: **using record types to fake separate objects.** When the two "record types" need different fields, different required-ness, or different visibility, record types will fight you; they share one field set and one sharing model, and assignment doesn't gate visibility anyway. [^7] The exam and the org both reward the same instinct: reach for record types only when the process differs but the data shape doesn't.
+Add custom fields when extending an existing CRM entity such as Account, and create a custom object only when modeling a genuinely distinct entity.
+
+</Step>
+
+<Step title="Select the relationship type from ownership and lifecycle">
+
+Use master-detail when the child is owned by the parent, inherits its security, and stays within the 10,000-child guideline; use lookup when the child has an independent lifecycle or security, and use two master-details on a junction object for many-to-many.
+
+</Step>
+
+<Step title="Apply record types only for process variation">
+
+Create record types when one data shape needs different picklists, layouts, or business processes, assigning access via profiles or permission sets and defaults on profiles.
+
+</Step>
+
+<Step title="Choose formula fields for single-record and parent derivations">
+
+Use formula fields when computing real-time, unstored values from fields on the record or related parents within the 3,900-character and 15,000-byte compile limits.
+
+</Step>
+
+<Step title="Choose roll-up summary fields for master-detail aggregations">
+
+Use roll-up summary fields (`COUNT`, `SUM`, `MIN`, `MAX`) on the master object when summarizing child records asynchronously and detail FLS bypass is acceptable.
+
+</Step>
+
+</Steps>
 
 ## Try it
 
@@ -114,6 +153,29 @@ A manufacturer needs a model: distributors place orders, each order has line ite
 4. The distributor's Account page must show total value of its orders. Where does that value live, and what does it require?
 
 **Answers:** (1) Master-detail: line items are owned by the order and inherit its security; you'll likely want roll-ups on the order. (2) Lookup: the product outlives any single line item and is shared across orders; nothing about the product should cascade from a line item. (3) Record types: the data shape is identical (order fields and amounts); only the process and layout differ. (4) A roll-up summary on Account, but only if Order → Account is a master-detail relationship, because roll-ups can't cross a lookup. If you modeled that edge as a lookup, you've hit today's pitfall: same data, wrong relationship type, migration required. That's the test.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Choosing the relationship type for today's demo instead of the data's true shape.** The classic trap is a lookup relationship where the business actually needs master-detail semantics, then discovering you need a roll-up summary or ownership inheritance and having to migrate. The migration is one-way and expensive: the "Related To" object is locked at creation, and after a roll-up summary field exists you can't convert the master-detail into a lookup.[^4][^3] Read the data's lifecycle before you click: who owns the child? Can the child's security ever diverge from the parent's? If the answer is "never," master-detail is usually right, and it keeps roll-ups available later.
+- **Using record types to fake separate objects.** When the two "record types" need different fields, different required-ness, or different visibility, record types will fight you; they share one field set and one sharing model, and assignment doesn't gate visibility anyway.[^7] The exam and the org both reward the same instinct: reach for record types only when the process differs but the data shape doesn't.
+- **Assuming roll-up summaries respect detail field-level security.** A roll-up summary field still calculates values from detail fields a user cannot see, so do not rely on detail FLS to hide aggregated totals on the master.[^3]
+
+![A decision tree: if the child has an independent lifecycle and its own security choose lookup, otherwise choose master-detail; if you later need to summarize children a lookup cannot support roll-ups, so you needed master-detail all along](</diagrams/core-building-blocks-objects-fields-relationships/3-relationship-decision-tree.png>)
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Standard objects cover core CRM entities and custom objects model genuinely distinct concepts, with relationship choices governed by lifecycle ownership and security inheritance.
+- Master-detail relationships cascade deletes, inherit parent ownership and security, and enable roll-up summaries (up to 2 master-detail and 40 total relationships per custom object, with a 10,000-child best-practice ceiling).
+- Record types vary picklist values, page layouts, and business processes within one shared data shape, and assignment controls creation/editing rather than record visibility.
+- Formula fields calculate unstored values in real time on a single record or parent reference, whereas roll-up summaries asynchronously aggregate child records onto a master.
+
+</KeyTakeaways>
 
 ## What's next
 

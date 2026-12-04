@@ -10,13 +10,21 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Identity, Security]
 ---
 
-# Lesson 67: Identity at Enterprise Scale: SSO, SCIM, JIT Provisioning, and Federation
-
 Lesson 66 showed you how to take a build from a developer's machine to a monitored, released production system. This lesson is about the layer that decides whether anyone can get into that system at all. Identity is the answer to two questions every enterprise org has to answer at scale: who are your users, and how do you keep their records correct across every system they touch?
 
 The security lessons earlier in this course covered the inside of the org: profiles, permission sets, the sharing model, and how a person proves who they are. This lesson turns outward and upward. It is about the identity layer that sits above a single org, the machinery that lets one set of credentials work across Salesforce and a dozen other applications, and the automation that keeps user records in sync without a human typing them in. The Salesforce certification that owns this territory is the Salesforce Certified Platform Identity and Access Management Architect, and its exam guide is a useful map of what an architect is actually accountable for: single sign-on, user provisioning, and the federation that ties identity domains together. [^1]
 
-## Define the terms first
+<TLDR>
+
+- Keep the **identity provider (IdP)** as the single source of truth and treat Salesforce as a **service provider (SP)** so employment changes and offboarding propagate automatically rather than drifting across copies.
+- Separate **authentication (SSO via SAML or OpenID Connect, matched on `Federation ID`)** from **provisioning**: use **SCIM** (REST endpoints with OAuth 2.0 that deactivate rather than delete users) for continuous lifecycle sync, and **JIT provisioning** when creating records on first login is sufficient.
+- Match the identity pattern to the population: corporate **employees** get SSO plus SCIM, **partners** use federated authentication from their own IdPs with JIT (or scoped SCIM), and **customers** follow Experience Cloud identity logic.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 Identity work is full of overlapping acronyms, and the fastest way to get lost is to treat them as interchangeable. They are not. Get the definitions straight and the architecture falls into place.
 
@@ -38,7 +46,7 @@ The distinction that matters most: **SSO answers "can this person get in?" and p
 
 ![SSO and provisioning answer two separate questions: can this person get in, and does a record for this person exist, and conflating them breaks the architecture](</diagrams/identity-at-enterprise-scale-sso-scim-jit-provisioning-federation/1-sso-vs-provisioning.png>)
 
-## The identity provider is the source of truth
+### The identity provider is the source of truth
 
 The single most important architectural decision in enterprise identity is choosing where the source of truth lives. In a well-run enterprise, it does not live in Salesforce. It lives in the identity provider, and Salesforce is one of many service providers that trust it.
 
@@ -48,7 +56,7 @@ The fix is to make the identity provider authoritative and treat every applicati
 
 Salesforce supports this model directly. You can configure Salesforce as a service provider that trusts an external identity provider, and you can use SCIM to keep user records in sync with that provider. [^2] The architecture is: identity provider owns the person, SCIM keeps the Salesforce user record current, and SSO lets the person in.
 
-## Single sign-on: SAML and the Federation ID
+### Single sign-on: SAML and the Federation ID
 
 Single sign-on lets a user authenticate once against a trusted identity provider and then reach multiple applications, including Salesforce, without logging in again. Salesforce Identity implements SSO with SAML. [^3]
 
@@ -60,7 +68,7 @@ The Federation ID is the load-bearing detail in SSO design. If it is not set con
 
 SAML is the protocol Salesforce uses for inbound SSO, but the identity layer also speaks OpenID Connect, which is the modern protocol built on OAuth 2.0. The distinction matters when you are choosing how a system talks to Salesforce. SAML is the classic enterprise choice for browser-based SSO. OpenID Connect is the choice for modern applications and for Salesforce acting as an identity provider to other systems. Both solve the same core problem: one login, trusted across applications.
 
-## SCIM: automated provisioning
+### SCIM: automated provisioning
 
 SSO gets a person in, but it does not create their record. That is what provisioning is for, and SCIM is the standard way to do it at scale.
 
@@ -72,7 +80,7 @@ One detail is worth holding onto because it surprises people: in Salesforce you 
 
 SCIM is the right tool when you need the user record to exist before the user ever logs in, or when you need to manage attributes, groups, and entitlements continuously. It is the mechanism that keeps the Salesforce user record a faithful mirror of the identity provider.
 
-## Just-in-time provisioning: create on first login
+### Just-in-time provisioning: create on first login
 
 Just-in-time provisioning takes a different approach. Instead of creating the user record ahead of time, Salesforce creates it automatically the first time the user logs in through SAML SSO, using the attributes carried in the SAML assertion.
 
@@ -86,7 +94,7 @@ The architect's rule of thumb: **use SCIM when you need the record to exist ahea
 
 ![A comparison of SCIM, which creates a user record ahead of time and keeps it in sync, and just-in-time provisioning, which creates the record on first login with lighter control](</diagrams/identity-at-enterprise-scale-sso-scim-jit-provisioning-federation/2-scim-vs-jit.png>)
 
-## Federation: trust across domains
+### Federation: trust across domains
 
 Federation is the trust relationship underneath all of this. It is what lets one organization's identity provider vouch for users to another organization's applications, and it is what makes SSO work across company boundaries.
 
@@ -96,7 +104,7 @@ Salesforce supports this through federated authentication. When your company's i
 
 Federation is the reason enterprise identity scales. It does not require every organization to share a single directory. It requires them to trust each other's directories, which is a much lighter commitment. The identity provider remains the source of truth for its own users, and each service provider decides how much access to grant based on the assertions it receives.
 
-## Putting it together: the identity architecture
+### Putting it together: the identity architecture
 
 The pieces fit into a coherent architecture. The identity provider is the source of truth. SSO, through SAML or OpenID Connect, authenticates the user and gets them in. SCIM keeps the user record in sync with the identity provider. JIT creates records on first login where that is the right fit. Federation extends the trust across organizational boundaries.
 
@@ -112,7 +120,7 @@ The trap to avoid is treating identity as a single solution. A one-size-fits-all
 
 ![A decision tree for choosing provisioning per population: employees use SSO with SCIM, partners use federation with SCIM or JIT, and customers follow derived identity logic](</diagrams/identity-at-enterprise-scale-sso-scim-jit-provisioning-federation/4-provisioning-decision-tree.png>)
 
-## Worked example: an enterprise rollout
+### Worked example: an enterprise rollout
 
 A company with 4,000 employees and 200 partner firms is moving to Salesforce. They want employees to log in through the corporate identity provider, and they want partners to reach a portal without the company managing partner accounts. Here is the identity design.
 
@@ -125,6 +133,50 @@ A company with 4,000 employees and 200 partner firms is moving to Salesforce. Th
 
 The result is an identity layer where the company manages its own people and lets partners manage theirs, with no manual user administration and no stale accounts.
 
+### The enterprise identity design sequence in five steps
+
+<Steps>
+
+<Step title="Establish the IdP as the source of truth">
+
+Designate the corporate identity provider (or partner IdPs for federated portals) as authoritative for user identity and configure Salesforce as a trusting service provider. [^4]
+
+</Step>
+
+<Step title="Configure SAML or OpenID Connect SSO">
+
+Exchange certificates and issuer configuration, use SAML for classic enterprise browser SSO or OpenID Connect for modern apps and Salesforce-as-IdP scenarios, and standardize on `Federation ID` to match assertions. [^3] [^4]
+
+</Step>
+
+<Step title="Choose SCIM versus JIT provisioning per population">
+
+Connect OAuth 2.0 authenticated SCIM 2.0 REST endpoints for populations needing pre-created records and automated deactivation, and enable JIT for unpredictable populations where creation on first SAML login suffices. [^2] [^6]
+
+</Step>
+
+<Step title="Federate external partner domains cleanly">
+
+Establish SAML trust with partner IdPs so partners authenticate and offboard their own users without your team managing external passwords. [^5]
+
+</Step>
+
+<Step title="Enforce deactivation and audit integrity">
+
+Rely on SCIM disable operations (setting active status to false rather than deleting Salesforce User records) for employees and assertion cutoffs at partner IdPs so departed users lose access immediately while audit trails remain intact. [^2]
+
+</Step>
+
+</Steps>
+
+**Provisioning and identity patterns by population**
+
+| Mechanism or population | How identity and records work | Key trade-off |
+| --- | --- | --- |
+| SCIM 2.0 provisioning (Employees) | IdP calls Salesforce SCIM REST endpoints with OAuth 2.0 to create, update, and deactivate users | Keeps records continuously in sync before first login and auto-deactivates leavers, but requires API integration setup [^2] |
+| Just-in-time (JIT) provisioning (Partners / Pilots) | SAML SSO assertion creates and maps the User record automatically on first login | Zero pre-provisioning integration needed, but offers lighter attribute control and does not auto-deactivate departed users [^6] |
+| SAML vs. OpenID Connect SSO | Both validate IdP login assertions; SAML matches via `Federation ID` on User | SAML fits classic browser SSO and Experience Cloud portals; OpenID Connect (on OAuth 2.0) fits modern apps and Salesforce acting as IdP [^3] [^5] |
+
 ## Try it
 
 You are asked to design identity for a mid-size company moving to Salesforce. They have 1,500 employees, a corporate identity provider, and a small group of 30 consultants from three partner firms who need access to a project portal.
@@ -135,6 +187,28 @@ You are asked to design identity for a mid-size company moving to Salesforce. Th
 4. A consultant leaves their firm. How does the consultant lose access to the portal, and why does no one at the company have to do anything?
 
 A reasonable answer: the 1,500 employees get SCIM provisioning, because their records need to exist ahead of time and stay continuously in sync with the corporate directory, including deactivation when they leave. The 30 consultants are a better fit for JIT, because the company cannot predict who will show up and the records can be created on first login; the tradeoff is lighter control over the record's attributes and lifecycle. The Federation ID is the field on the Salesforce User object that links the Salesforce user to the identity provider's identifier, and if it is not set consistently, the SAML assertion cannot match a user, so the user authenticates at the identity provider but the Salesforce login fails. When a consultant leaves their firm, the partner's identity provider stops issuing assertions, so the consultant can no longer authenticate to the portal, and no one at the company has to deactivate anything because the access is controlled by the partner's identity provider.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Conflating SSO with user provisioning.** SSO only verifies authentication ("can this person get in?"), while provisioning ensures the Salesforce User record exists and stays current; solving only SSO leaves authenticated users locked out without matching records.
+- **Leaving Federation ID unpopulated or inconsistent.** Because SAML assertions match Salesforce users by `Federation ID`, missing or mismatched IDs cause users to succeed at the IdP and fail login inside Salesforce. [^3]
+- **Using JIT alone for full employee lifecycle management.** JIT creates records on first login from assertion attributes, yet does not automatically deactivate accounts when someone leaves; use SCIM when continuous attribute sync and automated deactivation are required. [^2] [^6]
+- **Forcing one identity flow across employees, partners, and customers.** Employees need corporate IdP SSO plus SCIM lifecycle sync, whereas external partners are better served by federated trust against their own IdPs with JIT or scoped provisioning.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Enterprise identity makes the identity provider the single source of truth and Salesforce a trusting service provider, eliminating manual user administration and account drift across systems.
+- Authentication (SSO via SAML or OpenID Connect) and provisioning (SCIM or JIT) solve separate halves of the lifecycle, linked by consistent `Federation ID` values on Salesforce User records.
+- SCIM 2.0 uses OAuth 2.0 authenticated REST operations to create, update, and deactivate (never delete) user accounts continuously, whereas JIT creates records on first SAML login with lighter lifecycle control.
+- Federated trust lets partner organizations authenticate and offboard their own users at their own IdPs, allowing you to separate corporate SCIM flows from partner JIT flows cleanly.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,13 +10,22 @@ readTime: "15 min read"
 tags: [Salesforce, Metadata, Packaging, Managed Package, Unlocked Package, Unmanaged Package, 2GP, Release Cadence, Architecture]
 ---
 
-# Lesson 49: Metadata and Packaging: Managed vs Unmanaged, Unlocked Packages, and Release Cadence
-
 Lesson 19 laid out how metadata moves from a developer sandbox to production with change sets and source-driven deployment. This lesson zooms in on the unit those strategies move. Everything you build in a Salesforce org, the objects, the fields, the Apex, the flows, the layouts, is metadata. When you want to hand a coherent slice of that metadata to another org, whether your own sandbox or a customer's, you have to package it, which means bundling the pieces into a single artifact you can install, version, and later upgrade.
 
 Packaging is where a lot of architects get fuzzy, because the word covers three different systems with overlapping names and different tradeoffs. Get the terms clear and the choice for any given situation becomes obvious. Get them muddled and you ship the wrong kind of package for the job, then discover it on install day.
 
-## Define the terms first
+<TLDR>
+
+- Choose unmanaged packages only for one-time template or sample transfers because installed components have no version history or upgrade path.
+- Choose managed packages for AppExchange or external customer distribution where a required namespace, hidden IP, read-only components, and subscriber upgrades are essential.
+- Choose unlocked packages for modularizing your own org estate with versioned, upgradeable units that stay editable in the target org with an optional namespace.
+- Build new managed and unlocked packages on second-generation packaging (2GP) rooted in version control, and validate releases in preview sandboxes ahead of Salesforce's Winter, Spring, and Summer platform rollouts.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **Metadata**: the configuration and code that define what an org can do. Custom objects, custom fields, picklists, validation rules, flows, Apex classes and triggers, Lightning Web Components, permission sets, layouts, and everything else a developer or admin creates. It is the whole of the "custom" side of the platform, distinct from the data records that live inside the objects. [^1]
 - **Package**: a bundle of related metadata, transportable as a single unit, that can be installed into another org. Installing a package adds its metadata to the target org. [^6]
@@ -28,19 +37,19 @@ Packaging is where a lot of architects get fuzzy, because the word covers three 
 - **Namespace**: a unique, registered prefix attached to a package and its components, used to avoid collisions with other orgs' metadata. Required for managed packages, optional for unlocked. [^4] [^7]
 - **Release cadence**: the calendar on which the platform itself ships changes. Salesforce delivers three major releases a year, Spring, Summer, and Winter, and every org receives them on a fixed schedule. [^8] [^9]
 
-## The three package types
+### The three package types
 
 Salesforce gives you three ways to package metadata, and they are not three flavors of the same thing. They sit at different points on the spectrum from "these are my components, take a copy" to "this is a product I distribute and maintain."
 
 ![A comparison table of the three Salesforce package types: unmanaged is a one-time copy, managed is a distributed product with a required namespace, and unlocked is the editable internal middle ground](</diagrams/metadata-packaging-managed-unmanaged-unlocked-packages-release-cadence/1-package-types.png>)
 
-### Unmanaged packages: one-time copies
+#### Unmanaged packages: one-time copies
 
 An unmanaged package is the closest thing Salesforce has to sending someone a folder of your work. You select the metadata components you want to share, bundle them, and install them into a target org. That is the end of the relationship. Once installed, each component belongs to the target org. An admin there can edit or delete anything, and there is no record of which package it came from, no version number, and no mechanism to push an update later. [^2] [^3]
 
 That combination, editable and un-versioned, makes unmanaged packages wrong for anything you need to maintain. They are useful for exactly one-way transfers: sharing a template with a consultant, handing open-source-style sample code to another org, or moving a batch of metadata once when you accept that it will live in the destination on its own from then on. [^2] [^3]
 
-### Managed packages: distribution and IP protection
+#### Managed packages: distribution and IP protection
 
 A managed package is how a vendor turns a set of Salesforce components into a product others can install, rely on, and upgrade. Everything about the design supports that job. A registered namespace prefixes every component, which prevents collisions if a customer also has components of their own. Because the package is managed, the source code inside it is hidden from the installing org, which is what lets a vendor ship a commercial app without giving away its implementation. [^4]
 
@@ -48,7 +57,7 @@ Managed packages also carry the lifecycle machinery distribution needs. The deve
 
 This is the only package type that can go on the AppExchange, and it is what you choose when the "customer" is not your own team. [^2] [^5]
 
-### Unlocked packages: the internal middle ground
+#### Unlocked packages: the internal middle ground
 
 Unlocked packages were built for a problem neither of the other two answers well. A team wants the discipline of packaging, versioning, and upgrade paths for its own org, but the people installing the package are colleagues, not customers, so the IP protection and locked components of a managed package would just get in the way.
 
@@ -56,7 +65,7 @@ An unlocked package is versioned and upgradeable. The metadata is organized into
 
 For an architect structuring a large, tangled org, unlocked packages are the tools that let you carve it into modules, like a core-objects package, a sales-functions package, and an integrations package, each deployable on its own with an upgrade path. This is the packaging model Salesforce pushes for non-ISV teams doing modular, source-driven development. [^6] [^7]
 
-## First-generation versus second-generation
+### First-generation versus second-generation
 
 Packaging has a fault line that cuts across the managed and unlocked types: how old the machinery is. Understanding it matters, because it decides where your source of truth lives and what you can automate.
 
@@ -68,13 +77,13 @@ Second-generation packaging (2GP) inverts that. Your version control system beco
 
 The 2GP model gives you things 1GP could not: explicit declarative dependencies in the project file, flexible version ancestry so you can branch and abandon versions, and full automation, which is why the whole workflow slots into a CI/CD pipeline. It removes the packaging and patch orgs that 1GP needed, because the source, not an org, is the authority. Salesforce recommends 2GP for all new managed and unlocked package work, while keeping 1GP for products already shipping on it. [^5] [^6]
 
-## What carries forward from Lesson 19
+### What carries forward from Lesson 19
 
 If you read Lesson 19, the appeal is immediate. Change sets give you no versioning, no rollback, and no dependency tracking, and the org is the only record of what is live. The packaging types here are the upgrade path away from that. An unlocked package gives your metadata the same versioning, rollback through installed versions, and repeatability that a Git-based source of truth brings to source-driven deployment, and it does it as a single installable unit rather than a hand-built change set.
 
 The two lessons fit together. Source-driven development with the sf CLI is how you build and test. Packaging is how you define the boundaries of what ships. You do not have to choose between a big graph of `sf project deploy` calls and a package; a mature team uses unlocked packages to group related metadata into coherent, upgradeable modules and deploys those modules through the same CLI pipeline.
 
-## A worked example: packaging a growing in-house app
+### A worked example: packaging a growing in-house app
 
 To make the choice concrete, follow a team that has built a field-service scheduling app inside its own mailing-org estate. They have been shipping it with change sets, and the pain has grown: two developers editing nearby objects collide in validation, nobody can answer what changed between last month's deploy and this one, and rolling back a bad release means rebuilding the previous state by hand.
 
@@ -90,7 +99,7 @@ To make the choice concrete, follow a team that has built a field-service schedu
 
 The result is an app whose metadata is modular, versioned, and upgradeable, with rollback built in, and the whole release described in the same Git commits the developers already make. That is the difference packaging makes when the org is your own.
 
-## Release cadence: the calendar you do not control
+### Release cadence: the calendar you do not control
 
 Metadata and packaging work inside a fixed platform calendar, and an architect ignores it at their own risk. Salesforce ships three major releases a year, named for the season and the year they carry you into: Winter, Spring, and Summer. Each release lands automatically in every org on a maintenance schedule specific to that org, so nobody opts in or out, and the exact production window for your instance is shown in Setup under Company Information. [^8] [^9]
 
@@ -102,9 +111,43 @@ First, the release is the one moment you do not want a package to ship. The sand
 
 Second, release cadence sets your own cadence's upper bound. You can ship your packages as often as your pipeline allows, but every one of those ships lands on top of a platform that is changing three times a year underneath you. The release notes, published on the Salesforce Help site before each release's preview window, are the reading you do to know what changed before it affects your metadata. An architect who tracks the releases their org is about to receive, and tests packaged components in the preview sandbox, keeps the platform calendar from turning a routine package install into an unpredicted breakage. [^8] [^9]
 
-## The pitfall to avoid
+### Packaging and releasing with 2GP in four steps
 
-**Reaching for a managed package when you mean an unlocked package.** For an in-house team, managed packaging's locked components, required namespace, and IP protection are not features, they are friction. A managed package is for distributing a product to other orgs, typically through the AppExchange, where protecting the code and controlling upgrades matter. If the "subscriber" is your own org or your own team, an unlocked package gives you versioning and upgrades without the locking, and it is the tool designed for the job. The flip side, choosing unmanaged because it is simplest, means giving up versioning and upgrades entirely, which is a bad deal the day you want to change something twice. [^3] [^4] [^6] [^7]
+<Steps>
+
+<Step title="Pick the package type by subscriber relationship">
+
+Use unmanaged packages only for one-time template transfers, unlocked packages for modularizing your own org estate, and managed packages for AppExchange or external customer distribution. [^2] [^4] [^6]
+
+</Step>
+
+<Step title="Anchor metadata and dependencies in Git">
+
+Structure your Salesforce DX project directories in version control, define explicit package dependencies, and initialize each package with `sf package create`. [^5] [^6] [^7]
+
+</Step>
+
+<Step title="Build, test in scratch or preview sandboxes, and promote">
+
+Run `sf package version create`, validate the version in an isolated scratch org or preview sandbox ahead of Winter/Spring/Summer cutoffs, and mark passing versions released with `sf package version promote`. [^7] [^8]
+
+</Step>
+
+<Step title="Upgrade and roll back by installing explicit versions">
+
+Deliver subsequent changes by installing the next promoted package version, retaining clean rollback by reinstalling the prior version whenever a release regresses. [^6] [^7]
+
+</Step>
+
+</Steps>
+
+**Salesforce package types compared across lifecycle and ownership**
+
+| Package type | Best use case | Namespace and editability | Versioning and upgrade path |
+| --- | --- | --- | --- |
+| Unmanaged | One-time template or sample code sharing | No namespace; fully editable and deletable in target org | None; cannot push upgrades or roll back [^2] [^3] |
+| Managed | AppExchange and commercial external distribution | Required namespace; hidden source code and read-only components | Full 1GP or 2GP versioning with subscriber upgrades [^2] [^4] [^5] |
+| Unlocked | Modular internal org development and CI/CD | Optional namespace; editable in target org | 2GP versioned, dependency-enforced, upgradeable, and rollback-capable [^6] [^7] |
 
 ## Try it
 
@@ -115,6 +158,28 @@ Your org estate has grown a customer-success app that your own support team uses
 3. Your backlog says "move the org to 2GP." What actually changes about where your source of truth lives? *(Your version control system becomes the source of truth for the package metadata, instead of a stateful packaging org, and package versions are built from that source with the Salesforce CLI.)* [^5] [^6]
 4. A release breaks production on a Thursday and you need the org back to last known good. Which packaging approach gives you that, and how? *(Packages with an upgrade path, managed or unlocked: you reinstall the prior version. Unmanaged and change-set deploys give you no such rollback because they keep no usable version history.)* [^6] [^7]
 5. You are planning a production package install for mid-October. What does release cadence tell you to check first? *(The Winter release lands around that time, so check whether your org's maintenance window conflicts and use the sandbox preview window to test your packaged components against the new platform version before production.)* [^8] [^9]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Reaching for a managed package for internal teams.** Locking components, hiding source, and requiring a namespace adds friction without value when your own team is the subscriber; use unlocked packages instead. [^4] [^6]
+- **Using unmanaged packages or change sets for ongoing delivery.** Choosing unmanaged packages because they are simple forfeits version history, dependency enforcement, and upgrade or rollback paths the first time you need to ship a second change. [^3] [^7]
+- **Building new packages on 1GP.** Relying on stateful packaging orgs instead of 2GP keeps the source of truth trapped in an org rather than version control and blocks clean CI/CD branching. [^5] [^6]
+- **Shipping packages without checking the Salesforce release calendar.** Ignoring Winter, Spring, and Summer sandbox preview windows and release notes risks shipping a routine package install right onto a breaking platform upgrade. [^8] [^9]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Unmanaged packages are one-time copies with no upgrade path, managed packages protect IP and namespaces for AppExchange and external subscribers, and unlocked packages give internal teams modular, editable, versioned delivery.
+- Second-generation packaging (2GP) moves the source of truth from stateful packaging orgs into Git and drives package creation, version builds, testing, and promotion through the Salesforce CLI.
+- Unlocked packages eliminate change-set blind spots by enforcing explicit inter-package dependencies and enabling clean version upgrades and rollbacks.
+- Every release schedule must align with Salesforce's three annual releases (Winter, Spring, Summer) by reading release notes and validating packages in preview sandboxes before production maintenance windows.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,15 +10,24 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Reliability, SLO, Site Reliability Engineering]
 ---
 
-# Lesson 70: Reliability Engineering: SLIs, SLOs, Error Budgets, and Runbooks for Agent Operations
-
 An architect does not get to say "the system should be reliable." Reliability is a number, and the number is what the team agrees to, measures, and defends. This lesson is the machinery of that number. It defines the four tools of reliability engineering: the service level indicator (SLI) that measures what users actually experience, the service level objective (SLO) that turns that measurement into an agreed target, the error budget that converts the target into a spendable allowance of failure, and the runbook that tells someone what to do when the target is missed. Each one is useless without the others, and the whole set is one of the most transferable skills an architect carries from a Salesforce project into the wider systems world.
 
 The Salesforce system architect exam tests this thinking in scenario form. A scenario will describe a business, name the critical user flow, and expect you to pick the design that keeps that flow within its target. It will reward the answer that sets a per-capability SLO below the platform SLA, chooses an SLI that measures real user journeys rather than raw uptime, and wires an alert to an action. This lesson hands you the vocabulary and the arithmetic to answer that class of questions.
 
+<TLDR>
+
+- Choose SLIs that measure user-felt experience per business capability and count only system-caused errors rather than user input or permission errors.
+- Set solution SLOs below the underlying platform SLA (for example 99.5% against a 99.9% platform SLA) so application, integration, and maintenance failures have their own spendable budget.
+- Treat the error budget (100% minus the SLO) as a release gate that halts non-critical changes when exhausted and mandates root-cause postmortems on major burn incidents.
+- Maintain rehearsed runbooks that map every alert to exact first actions and escalation paths so an on-call operator can recover traditional or agent workloads cold.
+
+</TLDR>
+
+## Deep Dive
+
 ![The reliability-engineering loop: an SLI measures user experience, an SLO sets the target for that SLI, the gap between 100% and the SLO is the error budget, and a missed budget triggers a runbook that restores service and feeds a postmortem back into the SLO](</diagrams/reliability-engineering-slis-slos-error-budgets-runbooks/1-reliability-loop.png>)
 
-## What an SLI actually is
+### What an SLI actually is
 
 Start with the least glamorous term, because it does the most work. A service level indicator (SLI) is a measurement of how well the service is doing from the user's point of view.[^1] The word "user" matters. An SLI is not "our API is up." It is "the proportion of well-formed requests that succeed within the time a user would tolerate."[^3]
 
@@ -28,7 +37,7 @@ Salesforce's Well-Architected Framework makes this concrete. It lists SLIs that 
 
 There is a trap hidden in the choice of SLI, and Salesforce calls it out. Count only system-caused errors against a success-rate SLO, not user-caused ones.[^2] An invalid input or a record the user lacks permission to see is not a reliability failure, even though it renders an error to the user. A governor-limit failure, an integration timeout, or an unhandled exception is. If you let user mistakes eat your error budget, your alerts fire constantly and nobody trusts them. Kerckhoffs's law is that strength should live in the key, not the secrecy, and this is the reliability version: the clarity of an SLI lives in what you count as a failure, and sloppy counting buries real signals under noise.
 
-## Turning an SLI into an SLO
+### Turning an SLI into an SLO
 
 A measurement by itself is just a graph. It becomes a contract when someone sets a target. A service level objective (SLO) is a target value or range for an SLI, agreed with stakeholders, over a defined period.[^3][^4]
 
@@ -40,7 +49,7 @@ Second, and this is the one that trips people on the exam: solution SLOs should 
 
 The realistic-target ladder is another exam staple. The framework ties target complexity to what it costs to achieve: 99% maps to standard platform capabilities, 99.5% to basic redundancy and active monitoring, 99.9% to multi-region awareness with automated failover, 99.95% to active-active patterns and chaos testing, and 99.99% to multi-org architecture.[^1] Do not promise a 99.99% SLO on a single org and a daily backup. The architecture must be able to back the number, or the number is fiction.
 
-## The error budget: deciding when a bad week stops releases
+### The error budget: deciding when a bad week stops releases
 
 Here is the trick that makes SRE different from a target-and-pray culture. Reliability and feature work are not in conflict; they are two claims on the same allowance. The error budget is 100% minus the SLO.[^4] A service with a 99.9% SLO has a 0.1% error budget. If it receives a million requests in a month, that budget is a thousand errors.[^4]
 
@@ -48,7 +57,7 @@ What makes the budget powerful is how it governs release decisions. If the servi
 
 This inverts the usual incentive. Reliability is no longer a goal that competes with shipping; it becomes a measurable account that both reliability work and feature work draw from, and the policy decides who can spend before the account is empty. Google's workbook calls error budgets the tool that balances reliability against the pace of innovation,[^4] named in the Salesforce guidance as well, which says to monitor the burn rate and, when it exceeds the sustainable level, to halt feature work and focus on reliability until the SLOs recover.[^2]
 
-## Runbooks: what a calm stranger does at 3 AM
+### Runbooks: what a calm stranger does at 3 AM
 
 An SLO tells you when you are failing. Something has to tell you what to do about it. That is the runbook, and the Salesforce architect names it squarely as Operational Excellence: runbooks and escalation paths guide the team during incidents.[^1]
 
@@ -56,7 +65,7 @@ A runbook is a step-by-step recipe for a repeated task or incident, written so s
 
 The discipline that makes runbooks trustworthy is the same one that makes backups trustworthy, and the previous lesson made the point for backups: a runbook nobody has rehearsed is a hope, not a plan. Salesforce warns that recovery knowledge concentrated in one person who documented nothing fails the moment that person leaves.[^1] The equivalent for runbooks is a procedure tested only by the expert who wrote it. Run it with a calm newcomer under timed conditions, fix the steps that assumed knowledge they do not have, and update it after every real incident with what actually happened. The runbook is a living object, not a handover artifact to archive.
 
-## Reliability engineering for agent operations
+### Reliability engineering for agent operations
 
 Now the reason this lesson sits in a course that keeps returning to agents. The numbers game above was designed for systems like API backends, but autonomous agents are the most demanding reliability environment an architect will operate, because the failure modes are new and the blast radius of a silent one is large.
 
@@ -66,7 +75,7 @@ The error budget for an agent pipeline is where the discipline gets teeth. A mod
 
 And runbooks for agents look different from runbooks for a VM. The recovery actions are still manual: kill the runaway run, revoke or rotate a tool credential, switch the model or the prompt, roll back the latest change, replay the failed batch. But they must be written for the same calm stranger, with the same answer-the-alert shape, because agent incidents are exactly the ones where a person new to the stack will be on call and unprepared. The runbook closes the gap between the expert who built the agent and the operator who has to keep it alive.
 
-## Worked example: an SLO stack for a case-routing agent
+### Worked example: an SLO stack for a case-routing agent
 
 Put it together with a numbers exercise. A services company runs an autonomous agent that reads inbound cases, classifies them, and routes each to the right queue with a drafted summary. Leadership wants a reliability target that means something.
 
@@ -80,15 +89,50 @@ Compute the error budget. In a month the agent sees 100,000 cases. A 99.5% avail
 
 Run the case that makes the policy real. A bad prompt lands, and for a week the agent churns on a class of cases it previously handled: acceptance collapses to 90%, which is 10,000 bad routings in the month, far over the 200-case budget. The alerts that fire are the acceptance SLI crossing its threshold, and the burn rate goes red well before the month ends. The runbook says the first action is to roll back the prompt to the last version and re-run the affected batch with the supervisor's review gate restored. That is the error budget policy and the runbook together: the SLI caught the collapse early, the budget told the team this was a release-halting event, and the runbook told the on-call person the exact first move. The postmortem then decides whether the prompt goes back in with a tighter gold set, which is the learning loop returning to the SLO.
 
-## The pitfalls to avoid
+### The reliability engineering sequence in five steps
 
-**Setting an SLI that measures the wrong thing.** If you measure platform uptime when your users are actually failing on latency, your dashboard is green while your customers are unhappy. Pick the SLI that matches the experience a person would feel, and count only system-caused errors against it.[^2]
+<Steps>
 
-**Matching the platform SLA instead of staying below it.** The exam-stealing version of this: when the platform SLA and your solution SLO are both 99.9%, platform downtime eats your entire budget and your own failures have nothing left to spend.[^1] Stay below the platform number.
+<Step title="Instrument user-facing SLIs">
 
-**Promising a number the architecture cannot back.** A 99.99% SLO on a single-org, single-replica design is fiction. The target must be paired with the architecture that reliably hits it, from the realistic-target ladder down.[^1]
+Define good-over-total event ratios for availability, latency, and quality per business capability, excluding user-caused errors so alerts stay tied to real system failures.
 
-**A runbook that assumes the reader is the expert.** If the on-call person cannot execute it cold, it is not a runbook, it is notes. Rehearse it with someone who did not build the system, and update it after every incident.
+</Step>
+
+<Step title="Set solution SLOs below platform SLAs">
+
+Agree on target percentages and time windows that sit below the platform SLA and match what the underlying architecture on the realistic-target ladder can actually deliver.
+
+</Step>
+
+<Step title="Compute and monitor the error budget">
+
+Subtract the SLO from 100% to quantify allowed monthly failures, track burn rate continuously, and halt non-critical releases if the four-week budget runs out.
+
+</Step>
+
+<Step title="Wire alerts to rehearsed runbooks">
+
+Map every SLO burn alert to an owner, ordered diagnostics, and exact recovery steps (such as prompt rollback or credential revocation) tested by someone who did not build the system.
+
+</Step>
+
+<Step title="Run postmortems and tighten evaluation">
+
+Require a root-cause postmortem when a single incident consumes over 20% of the budget, and feed lessons learned back into runbooks, gold sets, and SLOs.
+
+</Step>
+
+</Steps>
+
+**Core artifacts of the reliability stack**
+
+| Artifact | What it establishes | How it applies to agent operations |
+| --- | --- | --- |
+| SLI | Fraction of good events over total events as experienced by users | Tracks run completion, minutes-scale latency, hallucination rate, and tool-call validity |
+| SLO | Agreed target value or range per business capability over a window | Holds solution targets below the platform SLA to reserve budget for pipeline failures |
+| Error budget | Spendable failure allowance equal to 100% minus the SLO | Halts new prompt or model releases when exhausted over a four-week window |
+| Runbook | Step-by-step alert response written for an unfamiliar on-call operator | Specifies how to kill runaway runs, rotate tool credentials, roll back prompts, and replay batches |
 
 ## Try it
 
@@ -97,6 +141,28 @@ Run the case that makes the policy real. A bad prompt lands, and for a week the 
 3. An agent service processes 200,000 runs a month against a 99.8% availability SLO. What is the monthly error budget in failed runs? *(Answer: 99.8% SLO leaves a 0.2% budget. 200,000 times 0.2% equals 400 failed runs allowed per month.)* [^2]
 4. An acceptance SLI drops to 90% for a week and blows the budget. What does the error budget policy say to do, and what is the runbook's role? *(Answer: the policy halts non-critical changes, including new releases, until the service is back inside its SLO, and may force a postmortem with a root-cause action if a single incident consumed more than 20% of budget. The runbook tells the on-call person the specific first recovery action, such as rolling back the offending change and replaying the batch.)* [^4]
 5. You are designing SLIs for an email-drafting agent. Why is an availability SLI alone insufficient, and what additional SLI belongs in the suite? *(Answer: an agent can complete without error and still produce something wrong. Add a quality or correctness SLI, such as acceptance rate or hallucination/coherence measurement, alongside availability and latency.)* [^2]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Setting an SLI that measures the wrong thing.** If you measure platform uptime when your users are actually failing on latency, your dashboard is green while your customers are unhappy. Pick the SLI that matches the experience a person would feel, and count only system-caused errors against it.[^2]
+- **Matching the platform SLA instead of staying below it.** The exam-stealing version of this: when the platform SLA and your solution SLO are both 99.9%, platform downtime eats your entire budget and your own failures have nothing left to spend.[^1] Stay below the platform number.
+- **Promising a number the architecture cannot back.** A 99.99% SLO on a single-org, single-replica design is fiction. The target must be paired with the architecture that reliably hits it, from the realistic-target ladder down.[^1]
+- **A runbook that assumes the reader is the expert.** If the on-call person cannot execute it cold, it is not a runbook, it is notes. Rehearse it with someone who did not build the system, and update it after every incident.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Measure SLIs against real user journeys per business capability and exclude user-caused errors so failure signals stay actionable.
+- Keep solution SLOs below the platform SLA and align targets with what your architecture can genuinely sustain on the realistic-target ladder.
+- Use error budgets (100% minus the SLO) as objective release gates that pause feature and prompt rollouts when burn rate exceeds sustainable limits.
+- Pair traditional availability and latency SLIs with quality SLIs for autonomous agents, backed by rehearsed runbooks an unfamiliar operator can execute at 3 AM.
+
+</KeyTakeaways>
 
 ## What's next
 

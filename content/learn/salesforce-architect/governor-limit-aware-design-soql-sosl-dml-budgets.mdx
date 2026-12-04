@@ -10,13 +10,21 @@ readTime: "15 min read"
 tags: [Salesforce, Architecture, Apex, Limits, SOQL]
 ---
 
-# Lesson 38: Governor-Limit-Aware Design: SOQL, SOSL, and DML Budgets
-
 Lesson 33 introduced the ceiling and Lesson 37 showed how to move work into a different transaction when the work genuinely does not fit. This lesson is about the meters themselves. Not the strategy of staying under them, which is bulkification, but the arithmetic: how a query is counted, how a DML call is counted, why a 150-statement budget and a 10,000-row budget fail at completely different batch sizes, and how SOSL draws from the same pool.
 
 Get the arithmetic right and limit exceptions stop being surprises. They become a number you can write into a design document before anyone writes the code.
 
-## Define the terms
+<TLDR>
+
+- Track **statement meters** (100 synchronous SOQL queries, 200 async; 150 DML statements; 20 SOSL searches) separately from **row meters** (50,000 SOQL rows; 10,000 DML rows; 2,000 SOSL records per query), because single-record loops exhaust statements long before rows.
+- Budget for the **entire transaction**, not just your trigger: triggers, record-triggered Flows, rollup summaries, and uncertified managed packages all spend from one shared pool, while only certified AppExchange packages get separate per-namespace pools.
+- Moving to async doubles SOQL (100 to 200) and raises CPU time to 60,000 ms (except Scheduled Apex, which stays on synchronous limits) but leaves DML statements (150) and DML rows (10,000) unchanged; use Custom Metadata Types when automation reads configuration on every save so query cost drops to zero.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Transaction**: one unit of execution, reset with its own budget. A user save, an API call, and each batch `execute()` chunk are separate transactions. Limits are counted per transaction, not per class, per trigger, or per method.[^1]
 - **SOQL statement budget**: 100 queries in synchronous Apex, 200 in asynchronous Apex.[^1]
@@ -32,7 +40,7 @@ Get the arithmetic right and limit exceptions stop being surprises. They become 
 
 Two sources worth bookmarking: the Developer Limits and Allocations Quick Reference for the current numbers,[^1] and Execution Governors and Limits for the rules behind them.[^2]
 
-## Two meters, not one
+### Two meters, not one
 
 The beginner's mental model is "150 operations." The real model has two independent counters, and they fail at different points.
 
@@ -42,7 +50,7 @@ Queries work the same way, with a twist that catches people. The 50,000 row mete
 
 ![Two meters, not one: a single update of 10,000 records passes both the statement and row meters, while a loop updating one record at a time exhausts the 150-statement budget with the row meter barely moved](</diagrams/governor-limit-aware-design-soql-sosl-dml-budgets/1-two-meters-not-one.png>)
 
-## What counts as a query
+### What counts as a query
 
 Every inline SOQL statement counts as one query. The methods that also count, which you should assume will trip reviewers who have not read the fine print:[^1]
 
@@ -58,7 +66,7 @@ If you want a practical shortcut: the cost of a query is one statement plus the 
 
 Before a query is wired into a trigger, check its plan. The Query Plan tool in the Developer Console shows each candidate plan and its cost relative to the selectivity threshold: a cost above 1 means the filter is not selective and the platform will use a full table scan.[^5] That check is about speed, not budget, but the two failures surface in the same incident.
 
-## What counts as a DML statement
+### What counts as a DML statement
 
 The list is longer than most developers think, and two entries on it cause real damage.[^1]
 
@@ -77,7 +85,7 @@ Partial-success DML is still one statement. `Database.insert(records, false)` gi
 
 ![What counts against each meter: the calls that spend the 100-query budget and the calls that spend the 150-statement budget, including the parent-child subquery and the savepoint and rollback entries](</diagrams/governor-limit-aware-design-soql-sosl-dml-budgets/2-what-counts-against-each-meter.png>)
 
-## The budget belongs to the transaction, not to you
+### The budget belongs to the transaction, not to you
 
 This is where most production limit exceptions originate. Your trigger is not allocated 100 queries. The transaction is, and everything that fires on that save shares it.[^1]
 
@@ -89,18 +97,18 @@ Two implications for design reviews. First, ask who else touches this object in 
 
 Certified managed packages are the exception that helps: a security-reviewed AppExchange package gets its own per-namespace pool of 100 synchronous SOQL queries and 150 DML statements, in addition to your org's. The cumulative cross-namespace ceiling is 11 times the per-namespace limit, so a transaction can reach 1,100 SOQL queries across certified namespaces.[^1] Note the word certified. A package without that review shares your pool, and a code review that assumes otherwise is how orgs lose a Friday evening.
 
-## Asynchronous, scheduled, and Bulk: which limits apply
+### Asynchronous, scheduled, and Bulk: which limits apply
 
 The higher async numbers are real, and they do not apply everywhere a developer assumes.[^1]
 
-- Asynchronous Apex gets 200 SOQL queries, 12 MB of heap, and 60,000 milliseconds of CPU. It does not get more rows: DML stays at 150 statements and 10,000 rows, SOQL stays at 50,000 rows, and SOSL stays at 20 queries per transaction.
-- Scheduled Apex runs asynchronously in feature terms but is governed by synchronous limits: 100 queries, 6 MB of heap, 10,000 milliseconds of CPU.[^1] That is the technical reason Lesson 37 insists a schedulable only starts a batch job or enqueues a queueable and exits.
+- Asynchronous Apex gets 200 SOQL queries, 25 MB of heap, and 60,000 milliseconds of CPU. It does not get more rows: DML stays at 150 statements and 10,000 rows, SOQL stays at 50,000 rows, and SOSL stays at 20 queries per transaction.
+- Scheduled Apex runs asynchronously in feature terms but is governed by synchronous limits: 100 queries, 10 MB of heap, 10,000 milliseconds of CPU.[^1] That is the technical reason Lesson 37 insists a schedulable only starts a batch job or enqueues a queueable and exits.
 - Bulk API and Bulk API 2.0 transactions use the higher of the synchronous and asynchronous limits for each metric.[^1] A Bulk API load is genuinely a different budget from a UI save.
 - Batch Apex resets the limits for each execution of a batch chunk, and a `start()` method returning a `QueryLocator` can scope up to 50 million records.[^1] The rows that matter for the chunk budget are the ones the `execute()` method touches, not the size of the locator.
 
 The practical rule: moving to async roughly doubles the query and CPU budget, and does nothing for DML. If a transaction is failing on DML rows, async will not save it. If it is failing on query count, async very well might.
 
-## SOSL draws from the same pool
+### SOSL draws from the same pool
 
 SOSL is the full-text search language, and the difference from SOQL is structural rather than syntactic. A single SOSL query can span many objects, it matches on words rather than exact field values, and behind it is a separate search index rather than the database query path.[^3][^4]
 
@@ -125,7 +133,7 @@ The index has its own timeline. Search works against a search index, so a record
 
 One number to verify rather than trust: the current limits reference puts a single SOSL query at 2,000 records,[^1] while Salesforce's own large data volumes module says a single SOSL search in a transaction can return up to 40,000 records, with multiple searches capped at 2,000 each.[^4] Treat the documented per-query figure as your planning number and check the current release notes if you are sizing a design around the larger one. Numbers in this area move between versions, which is why the habit worth teaching is where to look, not what to memorize.
 
-## Worked example: a case-closure transaction with a budget sheet
+### Worked example: a case-closure transaction with a budget sheet
 
 A support org closes cases with an automated close date. Four things happen on one case update, and all four share one transaction:
 
@@ -223,6 +231,51 @@ System.debug('SOQL: ' + Limits.getQueries() + '/' + Limits.getLimitQueries()
 
 Run that in a test that closes 200 cases and read the output once. You will know your actual budget consumption, and an assertion such as `System.assert(Limits.getQueries() < 20)` turns a future regression into a failing test instead of a production incident. Keep those calls in diagnostics and tests, not in production control flow: branching on remaining budget inside a service class makes behavior depend on who else ran first in the transaction.
 
+### Sizing a transaction budget in five steps
+
+<Steps>
+
+<Step title="Inventory every consumer on the save">
+
+List all triggers, record-triggered Flows, rollup summaries, and uncertified managed packages that execute in the same transaction before writing code. [^1]
+
+</Step>
+
+<Step title="Build a budget sheet across both meters">
+
+Estimate both statement counts (SOQL, aggregate subqueries, DML, savepoints, SOSL) and row counts (returned query rows and DML rows) for a full 200-record batch. [^1]
+
+</Step>
+
+<Step title="Bulkify selectors and DML by object">
+
+Query once per object with `Set<Id>` keys, return `Map` structures for O(1) lookup, store read-often configuration in Custom Metadata Types, and issue one collection DML call per SObject type. [^1][^6]
+
+</Step>
+
+<Step title="Verify query selectivity and execution context">
+
+Inspect query plans in the Developer Console so plan cost stays at or below 1, and move query-heavy or CPU-heavy work to Queueable or Batch Apex when synchronous headroom is tight. [^1][^5]
+
+</Step>
+
+<Step title="Assert `Limits` consumption in 200-record tests">
+
+Log and assert `Limits.getQueries()`, `Limits.getQueryRows()`, `Limits.getDmlStatements()`, and `Limits.getDmlRows()` in test loads rather than branching on `Limits` in production code. [^1]
+
+</Step>
+
+</Steps>
+
+**Transaction limits by execution context**
+
+| Execution context | SOQL & query rows | DML & SOSL budgets | Key planning rule |
+| --- | --- | --- | --- |
+| Synchronous Apex & Scheduled Apex | 100 SOQL; 50,000 query rows | 150 DML stmts; 10,000 DML rows; 20 SOSL | Scheduled Apex stays on sync limits (10 MB heap, 10,000 ms CPU), so enqueue async work and exit [^1] |
+| Asynchronous Apex (Future / Queueable) | 200 SOQL; 50,000 query rows | 150 DML stmts; 10,000 DML rows; 20 SOSL | Doubles SOQL and raises heap/CPU (25 MB / 60,000 ms), but gives zero extra DML capacity [^1] |
+| Batch Apex (`execute()` chunk) | 200 SOQL per chunk; 50,000 rows (`start()` `QueryLocator` up to 50M) | 150 DML stmts; 10,000 DML rows per chunk | Limits reset on every `execute()` chunk, isolating large data volumes into safe pieces [^1] |
+| Certified Managed Package pool | Separate 100 sync SOQL per namespace (11x cumulative cap) | Separate 150 DML stmts per namespace | Only security-reviewed AppExchange packages get separate pools; uncertified packages spend your org's pool [^1] |
+
 ## Try it
 
 1. A loop updates one record per iteration and fails at the 151st record. Which meter fired, and what does the other meter show? *(The DML statement meter, at 150. The row meter is still near zero. Batching the same work into one `update` on a list fixes it and costs one statement.)*[^1]
@@ -231,7 +284,7 @@ Run that in a test that closes 200 cases and read the output once. You will know
 
 3. An architect proposes a savepoint, update, rollback pattern inside a loop over 200 records. What is the cost, and when is the pattern defensible? *(Three DML statements per iteration, roughly 600 for the batch, against a 150 ceiling. Defensible only for a small number of records where per-record fault isolation is worth the statement cost, or when the loop moves to a batch chunk of a few records.)*[^1]
 
-4. A scheduled job needs 120 SOQL queries and reports them as fine because "async gets 200." What is wrong? *(Scheduled Apex is governed by synchronous limits: 100 queries, 6 MB heap, 10,000 ms CPU. The higher async numbers apply to future, queueable, and batch execution.)*[^1]
+4. A scheduled job needs 120 SOQL queries and reports them as fine because "async gets 200." What is wrong? *(Scheduled Apex is governed by synchronous limits: 100 queries, 10 MB heap, 10,000 ms CPU. The higher async numbers apply to future, queueable, and batch execution.)*[^1]
 
 5. An integration queries 60,000 rows in a single transaction and fails on the row meter. Which change fixes it: async, Bulk API, or Batch Apex? *(Async alone does not raise the 50,000 row ceiling. Bulk API uses the higher of the two limits per metric, and Batch Apex with a `QueryLocator` scopes far larger sets by resetting the budget per chunk. Picking between them depends on whether the result must return to the caller in one response.)*[^1]
 
@@ -240,6 +293,28 @@ Run that in a test that closes 200 cases and read the output once. You will know
 7. An uncertified AppExchange package is installed and a sensitive save starts failing on query limits. What is the design question, and what would have caught it? *(The package shares the org's per-transaction pool, so the question is what the package queries in the same transaction. A budget sheet that lists every consumer on the object, not just your own code, catches it during review.)*[^1]
 
 8. A custom object holds configuration values that three triggers read on every record. What moves the query cost to zero, and what is the tradeoff? *(Custom metadata types do not count against the SOQL query limit in a transaction. The tradeoff is deployability: metadata records are deployed as metadata, with the same change-set and release process as the rest of your configuration.)*[^1]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Budgeting only for your own trigger.** Everything that fires during a save, including Flows, rollups, and uncertified packages, shares one transaction pool; leave deliberate headroom or the next small feature breaks production. [^1]
+- **Assuming Scheduled Apex receives async limits.** Scheduled Apex is governed by synchronous limits (100 SOQL, 10 MB heap, 10,000 ms CPU), so running heavy work directly in `execute()` fails early; enqueue a Queueable or start a Batch job instead. [^1]
+- **Wrapping per-record updates in `Database.setSavePoint` and `Database.rollback`.** Each savepoint/rollback cycle spends three DML statements, which exhausts the 150-statement meter inside a loop; use `Database.insert(records, false)` for bulk partial success. [^1]
+- **Using SOSL for immediate "create then find" workflows.** SOSL queries a search index with indexing lag and caps results before permissions and filters apply; use selective SOQL on an indexed field when immediate post-commit lookup is required. [^4]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Every Salesforce transaction is bounded simultaneously by statement meters (100/200 SOQL, 150 DML, 20 SOSL) and row meters (50,000 SOQL rows, 10,000 DML rows, 2,000 SOSL rows per search), plus the 3x aggregate subquery limit.
+- Transaction budgets belong to the entire save rather than a single class, so Flows, triggers, rollups, and uncertified managed packages share one pool while certified managed packages receive separate per-namespace pools.
+- Async execution doubles SOQL (100 to 200) and raises CPU time to 60,000 ms (except Scheduled Apex, which stays synchronous) without raising DML budgets, whereas Batch Apex resets limits on each `execute()` chunk.
+- Bulkified `Set<Id>` selectors returning `Map` lookups, Custom Metadata Types for zero-cost config reads, Query Plan selectivity checks, and `Limits` assertions in 200-record tests turn governor limits into predictable engineering math.
+
+</KeyTakeaways>
 
 ## What's next
 

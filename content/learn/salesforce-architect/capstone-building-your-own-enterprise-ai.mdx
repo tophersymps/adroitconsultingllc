@@ -10,15 +10,24 @@ readTime: "14 min read"
 tags: [Salesforce, Architecture, CTA, Certifications]
 ---
 
-# Lesson 90: General systems architecture: building your own enterprise AI (capstone synthesis)
-
 Lesson 89 handed you a 90-day rehearsal plan for the last stretch of CTA preparation. This lesson closes the series with the question that plan was circling: a client asks you to build them their own enterprise AI. Not a pilot, not a proof of concept that dies at the end of the quarter. A capability they own, staff, budget and answer for.
 
 Every thread in this course has been a room in the same house. Integration decided what data crosses a boundary and when. Security decided who the system acts as. Data decided where records live and what happens to them at volume. Reliability decided what "working" means when a probabilistic component sits in the request path. Cost decided whether the thing survives its second quarter. Governance decided who is accountable when the answer is wrong. The capstone is the assembly drawing that shows how the rooms connect, and it is also what a Review Board scenario is really asking for, because the judges are not testing whether you can name a pattern. They are testing whether you can stand behind a build under questioning.
 
 "Your own" is the load-bearing phrase. Almost no enterprise will train a model, and fewer should. What an enterprise owns is everything around the model: the retrieval over its own data, the identity the agent acts under, the tool permissions, the evaluation set, the logs, the cost ceiling and the escalation path. That surrounding system decides whether an AI capability becomes an asset or becomes an experiment nobody can switch off.
 
-## Define the terms
+<TLDR>
+
+- Enterprises almost never own model training; they own the retrieval layer, acting identity, tool permission matrix, eval set, cost ceiling, and governance around a rented model.
+- Always run the agent under the requesting user's acting identity so organization, object, field, and record permissions hold across retrieval and tool calls.
+- Separate read, draft, and commit tools, and earn production autonomy along the shadow, assist, and automate ladder using scored eval regressions.
+- Model variable inference unit economics early and enforce per-user and per-request token caps so unbounded consumption cannot cause a denial-of-wallet incident.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Enterprise AI.** An AI capability owned by the organization, running against its own governed data, under its own identity and permission model, inside its own cost and compliance controls. The distinguishing feature is not the model. It is who holds the keys.
 - **Acting identity.** The identity under which the system touches data and executes tools. Enterprise AI acts as the requesting user, so every record and field the user cannot see stays invisible to the agent.
@@ -30,7 +39,7 @@ Every thread in this course has been a room in the same house. Integration decid
 - **Trust boundary.** The line where data or control passes from something you govern to something you do not. Prompts, tools, retrieval corpora and third-party model providers all cross one.
 - **Shadow, assist, automate.** The release ladder for an AI capability: it observes and drafts with no visibility to end users, then it drafts while a human approves every action, then it commits actions inside permission boundaries once its evidence supports it.
 
-## What "your own" actually means
+### What "your own" actually means
 
 There are three things you can own in an AI build, and confusing them is how projects get budgeted twice.
 
@@ -44,9 +53,11 @@ The rented layer also has to respect the owned layer. The Salesforce trust archi
 
 ![Owned versus rented in an enterprise AI build: the organization owns the grounding layer, acting identity, tool surface, eval set, logs, cost ceiling and governance, while the reasoning model is rented as variable inference consumption](</diagrams/capstone-building-your-own-enterprise-ai/1-own-vs-rent.png>)
 
-## The seven decisions a build has to answer
+### The seven decisions a build has to answer
 
 Before a single prompt is tuned, the architecture has to answer seven questions. Each one has a durable artifact, and each one has a specific failure mode when it is skipped. If you can produce this table for a scenario under exam pressure, you have most of a capstone answer.
+
+**Seven architectural decisions and durable artifacts for an enterprise AI build**
 
 | Decision | The question it answers | The artifact | What breaks without it |
 | --- | --- | --- | --- |
@@ -63,7 +74,7 @@ Two entries in that table do work that the others cannot. The tool permission ma
 ![Two request paths compared: a request running under the acting identity of the requesting user applies the organization, object, field and record access model so retrieval returns only records that user may read, while a shared service account reads everything and turns the assistant into a data disclosure path](</diagrams/capstone-building-your-own-enterprise-ai/2-acting-identity.png>)
 
 
-## Worked blueprint: a field service assistant, end to end
+### Worked blueprint: a field service assistant, end to end
 
 Take a concrete case. An industrial equipment manufacturer with 1,800 employees and 900 field technicians wants an assistant that answers warranty questions, finds parts and drafts claims. Salesforce holds cases and entitlements. An ERP owns parts and pricing. A document library holds the service manuals. Here is the build in the order I would actually sequence it.
 
@@ -82,7 +93,7 @@ Steps three and four are the ones a Review Board examiner will probe, because th
 
 The capability set from the framework is worth carrying into any scenario, including ones that have nothing to do with Salesforce. Trusted, permissioned data. Business logic the agent can act through. Governance over the agent's lifecycle. A shared definition of what the data means. And an escalation path to a human. Weaken any one of those and the assistant is limited in a predictable way, which is a far better sentence to say in a review than a claim about model quality. [^2]
 
-## Unit economics: the number that kills builds
+### Unit economics: the number that kills builds
 
 Inference is a variable cost, and variable costs are invisible until someone multiplies them by usage. Do that multiplication before the client does.
 
@@ -99,7 +110,7 @@ That lands near 1,345 dollars a month, or about 2.4 cents per conversation. Set 
 
 Now the guardrails, because a model with no ceiling is a denial-of-wallet risk. Enforce a per-user daily interaction cap, a per-request token cap, and an alert at 80 percent of the monthly ceiling. Treat unbounded consumption as a design defect rather than a user behavior problem, since the OWASP risk list for generative AI applications names unbounded consumption as one of the ten core risks to mitigate across the development, deployment and management lifecycle. [^4]
 
-## Governance, evaluation and the path to a human
+### Governance, evaluation and the path to a human
 
 Governance is the last section in most build documents and should be the first artifact in the repository. The NIST AI Risk Management Framework is a useful vocabulary here because it is voluntary and describes an activity rather than a product: it exists to improve the ability to incorporate trustworthiness considerations into the design, development, use and evaluation of AI systems. [^5] Translated into a build, that means four things exist and are versioned together: the eval set, the prompt and model configuration, the tool permission matrix, and the decision log that records what changed and why.
 
@@ -109,7 +120,7 @@ Evaluation is the control that has to be boring. Score the eval set on every pro
 
 One more standard worth knowing, because it changes how you review a tool surface. The Model Context Protocol defines how applications connect models to external data and tools, with hosts initiating connections, clients inside the host, and servers exposing resources, prompts and tools. Its current revision moves to stateless, self-contained requests with per-request capability negotiation. [^6] The practical consequence for an architect is that a tool surface can be described and reviewed independently of the model behind it, which is what makes the permission matrix auditable. When a scenario asks how you would prevent an agent from reaching data it should not see, the answer is a property of the surface, not of the prompt.
 
-## Common failure modes
+### Common failure modes
 
 - **Prompting before scoring.** The team tunes against impressions, so every release is an argument about vibes and nobody can prove the system got better or worse.
 - **A god-mode identity.** The agent calls APIs as a service account that can read everything, and permission-aware retrieval is skipped because it was slower to build. This is the most common way an AI capability becomes a data disclosure incident.
@@ -119,15 +130,41 @@ One more standard worth knowing, because it changes how you review a tool surfac
 - **Model versions that float.** The vendor updates the model, quality shifts quietly, and the eval set is not wired into the release process to catch it.
 - **Governance as a document.** A responsible AI policy exists in a PDF, no inventory exists in a system, and no capability has a named owner who can turn it off.
 
-## Exam traps
+### The enterprise AI build sequence in five steps
 
-- Answering "build or buy" with a stack preference instead of constraints. Name the data, the identity requirement, the volume and the retention obligation, then let those decide.
-- Describing an AI design with no failure path. A design that only works when inference works is not a design, and the judges know it.
-- Leaving the agent's identity out of the security answer. An AI design that never says what the system acts as has not answered the security domain at all.
-- Claiming accuracy without an eval harness. "The model performs well" is an assertion. A scored golden set with a version history is evidence.
-- Treating logs as free and retention as someone else's decision. Prompt and response logs contain the same governed data as the record they came from, so they inherit its classification, retention and residency rules.
+<Steps>
 
-The through-line in every trap is the same one from lesson 84: the seams carry the risk. An AI build fails at the joins, between the retrieval layer and the sharing model, between the tool surface and the identity, between the eval harness and the release process. Design the joins, not just the components. The trust guidance states the principle plainly enough to quote in a review: apply zero trust across all layers, grant least privilege by default, and remember that security on the platform belongs to you even though the platform's own security belongs to the vendor. [^1]
+<Step title="Build the versioned eval set first">
+
+Collect real questions from the target queue with expected outcomes and authoritative sources before writing prompts, keeping a held-out subset that no one tunes against.
+
+</Step>
+
+<Step title="Map data authority and acting identity">
+
+Define which system owns each record, what is synchronized versus retrieved, and enforce the requesting user's four-layer access model across both grounding and tools.
+
+</Step>
+
+<Step title="Constrain the tool surface and gateway routing">
+
+Separate read, draft, and commit tools with explicit permission contracts, and route inference through a central model gateway with a tested fallback ladder.
+
+</Step>
+
+<Step title="Model unit economics and enforce cost ceilings">
+
+Calculate input, output, eval, and log costs at peak volume, optimize prompt caching and retrieval passage caps, and enforce per-user daily and per-request token limits.
+
+</Step>
+
+<Step title="Progress along the shadow, assist, automate ladder">
+
+Ship into shadow logging first, move to human-approved drafts in assist mode, and grant bounded automation only when scored eval results and a named owner back the promotion.
+
+</Step>
+
+</Steps>
 
 ## Try it
 
@@ -141,6 +178,31 @@ Pick one plausible enterprise AI capability, from your own work or invented, and
 6. Name the owner, the risk tier, and the condition under which the capability is retired.
 
 Score yourself against three questions. Can a reader see every permission decision without reading the prompt? Can they see what happens when the model is wrong or unavailable? Can they find the number that proves it got better last month? Anything you cannot answer in one sentence is the part of the blueprint that is still a description rather than a design.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Answering "build or buy" with stack preference.** Let data, identity requirements, volume, and retention obligations decide rather than personal tooling preference.
+- **Describing an AI design with no failure path.** A design that only works when inference works is not a design, and the judges know it.
+- **Leaving the agent's identity out of the security answer.** An AI design that never says what the system acts as has not answered the security domain at all.
+- **Claiming accuracy without an eval harness.** "The model performs well" is an assertion. A scored golden set with a version history is evidence.
+- **Treating logs as free and retention as someone else's decision.** Prompt and response logs contain the same governed data as the record they came from, so they inherit its classification, retention and residency rules.
+
+The through-line in every trap is the same one from lesson 84: the seams carry the risk. An AI build fails at the joins, between the retrieval layer and the sharing model, between the tool surface and the identity, between the eval harness and the release process. Design the joins, not just the components. The trust guidance states the principle plainly enough to quote in a review: apply zero trust across all layers, grant least privilege by default, and remember that security on the platform belongs to you even though the platform's own security belongs to the vendor.[^1]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Enterprise AI ownership lives in the surrounding platform: permission-aware grounding, acting identity, enumerated tool surfaces, versioned eval sets, cost ceilings, and lifecycle governance.
+- Running agents under the requesting user's identity and separating read, draft, and commit tools prevents data disclosure and unintended state changes.
+- Non-deterministic reasoning requires an explicit fallback ladder, SLOs in user terms, and a regression eval suite run on every prompt, model, or tool change.
+- Variable inference spend must be modeled at monthly scale with prompt caching, retrieval caps, and hard per-user limits before launch, releasing through shadow, assist, and automate rungs.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,13 +10,22 @@ readTime: "8 min read"
 tags: [Salesforce, Architecture]
 ---
 
-# Lesson 2: Multi-Tenant Platform Architecture: Orgs, Environments, and the Instance Model
-
 Here is the single fact that explains most of what surprises newcomers to Salesforce: **you never own a server, a database, or even a schema. You rent a private, configurable slice of a platform that thousands of other companies share.** Almost every "weird" platform rule (governor limits, code-coverage gates, sandbox refresh windows, the instance your org lives on) is a direct consequence of that sharing. This lesson makes the mechanism concrete, because the System Architect exam (and real architecture work) constantly assumes you understand it.
 
 The reason to lead with that fact is that a surprising share of arguments about Salesforce architecture are really arguments about ownership. On a traditional stack, an architect decides how much hardware to buy, how to shard a database, and when to schedule a migration window. On this platform, none of those levers exist, and reaching for equivalents of them produces designs that fight the platform instead of using it. Once you know the platform is shared, metadata-driven, and partitioned by tenant, the constraint set stops looking arbitrary and starts looking like a contract you design inside.
 
-## The three terms you must nail
+<TLDR>
+
+- Salesforce is multi-tenant and metadata-driven: org customizations are stored as descriptions in the Universal Data Dictionary (`MT_Objects`, `MT_Fields`) and rows in `MT_Data` are physically partitioned by `OrgID` for partition pruning.
+- Identify your instance in Setup under Company Information: two-letter prefixes (like `NA106`) are first-party data centers with async paired failover, while three-letter prefixes (like `GBR10`) are Hyperforce on AWS/GCP running active/active across three availability zones.
+- Assign each test question to the cheapest sandbox that can answer it: Developer / Developer Pro (1-day refresh, metadata only) for build, Partial Copy (5-day refresh, up to 10k parent records) for QA, and Full (29-day refresh, all data) for UAT.
+- Design around governor limits as a multitenant contract, keep applications free of data-center dependencies, and key integrations on My Domain URLs rather than sandbox Org IDs that change on refresh.
+
+</TLDR>
+
+## Deep Dive
+
+### The three terms you must nail
 
 **Multi-tenant.** Salesforce's own technical brief defines it plainly: the platform "isolates and concurrently supports the varying requirements of many tenants (organizations, business units, and so on)." [^1] One platform, many customers, strict isolation.
 
@@ -30,7 +39,7 @@ Take the three terms one at a time and notice what each one rules out. Multi-ten
 
 There is also a practical implication for how you estimate work. Because customizations are metadata, the cost of adding a field is close to zero and the cost of adding a *relationship* is a real design decision about sharing and volume. The platform makes the cheap thing trivially cheap, which means the architect's job is less about controlling cost per artifact and more about controlling complexity per model.
 
-## Under the hood: how one database stays private
+### Under the hood: how one database stays private
 
 The shared data layer is worth knowing at a name level because exam questions describe it. Org-defined objects and fields live in the **Universal Data Dictionary (UDD)** (notably the `MT_Objects` and `MT_Fields` system tables), while application data lives in the big `MT_Data` table, where each row carries a GUID, the owning OrgID, and an ObjID. [^1]
 
@@ -44,7 +53,7 @@ Two consequences follow for your own designs. First, anything that forces a quer
 
 ![Object and field definitions live in the Universal Data Dictionary while records live in one large MT_Data table, each row carrying a GUID, an OrgID, and an ObjID; all data is partitioned by OrgID so partition pruning touches only one tenant's partitions, with the sharing model enforcing security in the application layer on top of that physical guarantee](</diagrams/multi-tenant-platform-architecture/1-shared-data-layer.png>)
 
-## The instance model
+### The instance model
 
 Each org belongs to a single **instance**. [^2] Two kinds of infrastructure exist:
 
@@ -63,7 +72,7 @@ The naming tell is the kind of small piece of knowledge that pays off disproport
 
 The "free from specific data center requirements" recommendation deserves an explanation, because it reads like generic advice until you connect it to the rest of this lesson. On a shared, metadata-driven platform, the instance your org runs on is not something your design controls. It is assigned, and it can change as Salesforce introduces new infrastructure. An architecture that encodes an assumption about which data center serves it, whether through hardcoded endpoint expectations, latency budgets that only hold from one geography, or integration patterns that assume same-region network behavior, has quietly taken a dependency on an assignment it does not own. Building free of that dependency means the design keeps working when the platform's infrastructure evolves, which on this platform is a "when," not an "if."
 
-## Environments: production org + sandboxes
+### Environments: production org + sandboxes
 
 Within one org's architecture you never develop in production. A **sandbox is a copy of your organization in a separate environment, completely isolated from production**: operations in a sandbox never affect the production org. [^4]
 
@@ -97,7 +106,7 @@ The ladder also encodes a rule that is easy to state and easy to violate: **each
 
 ![The environment ladder assigns each test question to the cheapest environment that can answer it: Developer sandboxes ask does this work, a Partial Copy asks does it work against representative data with the integration switched on, a Full Copy asks does it work against production reality, and production answers nothing because it is not a test](</diagrams/multi-tenant-platform-architecture/3-environment-ladder.png>)
 
-## Worked example
+### Worked example
 
 A UK manufacturing client, 200 users, Enterprise edition, is taking over a Salesforce org on a Hyperforce London instance (`GBR10`, three-letter prefix, so Hyperforce). The architecture you propose:
 
@@ -115,17 +124,50 @@ Walk the scenario forward six months to see why the environment design holds. Fe
 
 Now consider the counter-design, which is what most orgs actually have when nobody architects the environments. One Developer sandbox shared by everyone. A Partial Copy that gets refreshed whenever someone remembers, so its data drifts out of relevance. No Full sandbox, so UAT happens in production on a quiet Friday. Every one of those choices is locally reasonable and cumulatively expensive, because each one moves a question up the ladder to an environment that cannot answer it. The architecture work here is not exotic. It is assigning questions to environments so that the expensive environment is used for the expensive question.
 
-## The pitfall to avoid
+### The platform and environment decision sequence
 
-**Treating governor limits as a nuisance instead of the contract.** The platform has "an extensive set of governors and resource limits associated with platform code execution" (CPU time, memory, queries, DML statements, math operations, outbound callouts), specifically "to prevent malicious or unintentional monopolization of shared, multitenant system resources." [^1] The brief describes exactly what happens to a developer who codes a loop updating a thousand rows one at a time: runtime exceptions from resource limits, followed by a lesson in bulk processing. [^1] "My org is small" is not an argument: the limits exist because you share infrastructure with orgs that aren't.
+<Steps>
 
-The reason this pitfall deserves the strong framing is that the limit is not a performance tuning detail you address later. It is the platform telling you the shape your code must have. Row-by-row DML inside a loop fails not because the platform is inefficient but because each call is a distinct transaction against shared infrastructure, and the platform will not let one tenant open thousands of those. The correct response is collection-based processing: build a list, perform one DML operation on the list, and stay inside a single transaction's budget. Once you internalize that the limit is a contract rather than an obstacle, the designs get simpler, not harder.
+<Step title="Design inside the metadata and partition model">
 
-A second, operational pitfall: **refreshing many sandboxes at once.** Salesforce processes sandbox copy/refresh jobs *in series*, not parallel, so a batch of refreshes can look like it's stuck when it's simply queued. [^5] Also remember the sandbox's **org ID changes every refresh**; anything that treats a sandbox as a stable endpoint breaks after refresh. [^4]
+Treat custom objects, fields, and Apex as metadata descriptions materialized over `OrgID`-partitioned storage, keeping SOQL filters selective and models clean rather than adding unnecessary cross-object complexity.
 
-The changing org ID is the more dangerous of those two, because it fails silently and at a distance. Any external system configured to talk to a sandbox by its org identifier, whether an integration endpoint, a connected app configuration, or a hardcoded reference in a test script, will stop matching after a refresh. The defensive pattern is to key configuration on the sandbox's My Domain URL and to treat the org ID as a value that is expected to change, not a constant. That one habit prevents a whole class of "the integration worked last week and now it doesn't" incidents that otherwise get blamed on the integration.
+</Step>
 
-A third pitfall, and the one that connects this lesson to every lesson after it: **designing as if the org were the whole system.** Architecture on this platform happens inside constraints you do not set. The instance, the partitions, the governor limits, the refresh cadence, and the entitlements are all given. Good architecture here is not about removing those constraints. It is about choosing designs that are compatible with them, then spending your design effort on the decisions you actually control: the data model, the sharing model, the integration boundaries, and the release pipeline.
+<Step title="Verify instance posture without assuming a data center">
+
+Check Company Information for a two-letter (first-party) or three-letter (Hyperforce) instance prefix to understand failover and maintenance windows, while keeping architectures free from specific data-center assumptions.
+
+</Step>
+
+<Step title="Map edition entitlements to a four-tier environment ladder">
+
+Allocate Developer and Developer Pro sandboxes for isolated feature and integration building, Partial Copy for QA against sampled data, Full for end-of-cycle UAT, and keep Production strictly release-only.
+
+</Step>
+
+<Step title="Align refresh cadences and sandbox endpoints">
+
+Schedule Partial Copy (5-day) and Full (29-day) refreshes around release rehearsals, trigger refreshes aware that jobs queue serially, and bind integrations to My Domain URLs instead of refresh-volatile Org IDs.
+
+</Step>
+
+<Step title="Treat governor limits as a collection-oriented contract">
+
+Bulkify DML, queries, and callouts so single transactions stay comfortably inside shared resource budgets regardless of current user count or org size.
+
+</Step>
+
+</Steps>
+
+**Multi-tenant architecture layers and operational choices**
+
+| Layer / model | Characteristic mechanism | Architectural implication |
+| --- | --- | --- |
+| Shared database & UDD | `MT_Objects`/`MT_Fields` metadata plus `MT_Data` rows partitioned by `OrgID` | Partition pruning and selective SOQL isolate tenants physically; sharing enforces logical security |
+| First-party instance (2-letter) | Primary data center with async replication to paired ready instance | Planned site switches affect release calendars; failover risks un-replicated recent transactions |
+| Hyperforce instance (3-letter) | Active/active across 3 availability zones on AWS/GCP with blue/green releases | Load-balanced routing failover, Zero Trust, and ~1 minute/year planned maintenance |
+| Sandbox ladder (Dev -> Full) | Progressive fidelity from metadata-only (1-day) to sampled (5-day) to full data (29-day) | Enterprise edition ships zero Full sandboxes by default, requiring purchase for true UAT |
 
 ## Try it
 
@@ -138,6 +180,27 @@ A third pitfall, and the one that connects this lesson to every lesson after it:
 **Answers:** (1) First-party, two-letter prefix. (2) Hyperforce, three-letter prefix. (3) Partial Copy: it refreshes every 5 days and pulls up to 10k parent records via a template, but it's a sample, not a full copy. (4) Enterprise includes zero Full sandboxes by default, and Full is the documented environment for UAT at the end of the lifecycle. A full-data rehearsal is the only way to validate against production reality. (5) Governor limits cap per-transaction work to protect shared resources; the platform is designed to push you toward bulk processing.
 
 Add one more exercise of your own. Pick any integration in an org you know and write down which environment it currently points at, whether that environment's org ID is treated as stable, and what breaks when that environment refreshes. Most teams discover at least one integration wired to a sandbox in a way that will fail on the next refresh, and finding it in a planning session is far cheaper than finding it during a release week.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating governor limits as a nuisance instead of the contract.** Writing row-by-row DML or queries in loops triggers runtime resource exceptions regardless of how small your org is, because limits protect shared multitenant resources and enforce bulk collection patterns. [^1]
+- **Refreshing many sandboxes simultaneously and hardcoding sandbox Org IDs.** Sandbox copy/refresh jobs run in series rather than parallel, and every refresh changes the sandbox Org ID, breaking any external integration or Connected App keyed on Org ID instead of My Domain URL. [^4] [^5]
+- **Designing as if the org owns the underlying infrastructure.** Encoding assumptions about specific data centers, skipping UAT in a Full sandbox, or developing directly in production fights fixed platform constraints instead of working cleanly inside them.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Multi-tenancy means customizations are metadata in the Universal Data Dictionary (`MT_Objects`, `MT_Fields`), data in `MT_Data` is physically partitioned by `OrgID`, and governor limits protect shared resources across tenants.
+- Instance prefixes immediately identify infrastructure posture: two letters indicate first-party data centers with paired async failover, while three letters indicate Hyperforce active/active on AWS/GCP with minimal planned maintenance.
+- Each sandbox tier answers a different lifecycle question, from Developer/Developer Pro (metadata only) and Partial Copy (5-day refresh, up to 10k parent records) to Full Copy (29-day refresh, production-identical UAT).
+- Operational safety depends on bulkifying code against governor contracts, keying external integrations on My Domain URLs rather than volatile sandbox Org IDs, and avoiding data-center-specific assumptions.
+
+</KeyTakeaways>
 
 ## What's next
 

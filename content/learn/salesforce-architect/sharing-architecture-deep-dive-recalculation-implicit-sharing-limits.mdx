@@ -10,11 +10,20 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Security]
 ---
 
-# Lesson 36: Sharing Architecture Deep Dive: Recalculation, Implicit Sharing, and When Sharing Can't Do the Job
-
 Lesson 11 gave you the four record-level controls and the rule that sharing only ever opens access. This lesson goes past the controls to the machinery underneath. Sharing is not a static configuration you set once. It is a live set of share records that the platform keeps in sync, and the work it does to stay in sync is a real cost you must plan around. This lesson covers three things the exam and the interview both probe: what happens when sharing gets recalculated, how implicit sharing hands out access without a single rule, and where declarative sharing stops being enough, which is when Apex managed sharing and restriction rules come in.[^1]
 
-## Define the terms
+<TLDR>
+
+- Changing an object's OWD or editing rules triggers a background sharing recalculation that updates and cleans up share records, leaving access in transition on high-volume objects until the job finishes.
+- Implicit sharing automatically grants parent Account access when a user sees a child Contact, Opportunity, Case, or Order, and child access to Account owners per role, while account hierarchies do not roll up sharing.
+- Escalate to Apex managed sharing with a custom `RowCause` when declarative sharing hits limits (300 sharing rules per object, 50 criteria-based/guest) or needs ownership-transfer durability, and use `Database.Batchable` recalculation classes when OWD changes.
+- Use restriction rules when certain users see too much rather than too little, and avoid ownership skew above 10,000 records per owner inside the role hierarchy.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Share record**: the row, stored on a `<Object>Share` object, that grants a user or group a specific access level to a specific record. Sharing is an access control list, not a switch.[^2]
 - **Sharing recalculation**: the automatic process that adds, removes, or adjusts share records across an object when its org-wide default changes or a rule is edited, so existing records reflect the new access model.[^1][^4]
@@ -22,7 +31,7 @@ Lesson 11 gave you the four record-level controls and the rule that sharing only
 - **Apex managed sharing**: programmatic sharing via Apex or the SOAP API, used when no declarative method can meet the requirement, and maintained when the record owner changes.[^3]
 - **Restriction rule**: a filter that further restricts which records a user can see, working in the opposite direction from every opening mechanism.[^1]
 
-## Recalculation: the cost of changing the access model
+### Recalculation: the cost of changing the access model
 
 Here is the part most architects underestimate. The moment you change an object's org-wide default from Private to Read Only, or back again, Salesforce does not just flip a flag. It runs a sharing recalculation that walks the existing records and updates every share record to match the new access model. The architect guide is explicit that OWD can be changed in either direction, Private to Controlled by Parent and back, but that these changes require sharing recalculation, and depending on volume could result in long processing times.[^1]
 
@@ -36,7 +45,7 @@ When you must make a big bulk change, such as a quarterly hierarchy realignment 
 
 The same discipline applies to Apex managed sharing. Every time a custom object's org-wide default is updated, any Apex recalculation classes defined for that object also execute. To recalculate Apex managed sharing on demand, you write a class that implements `Database.Batchable`, associate it with the custom object on its detail page, and run it from the Apex Sharing Recalculation related list, or invoke it programmatically with `Database.executeBatch`.[^4]
 
-## Implicit sharing: access the platform grants without asking
+### Implicit sharing: access the platform grants without asking
 
 Implicit sharing is the quiet one. You cannot turn it on or off, because it is native to the platform, not a configurable setting. But you must understand it, because it produces access you did not explicitly grant, and that surprises people who think they have locked data down.[^1]
 
@@ -50,7 +59,7 @@ Two limits matter. Implicit sharing does not apply to custom objects, only to th
 
 ![A two-panel comparison of parent implicit sharing, where seeing a child record opens its parent account, and child implicit sharing, where an account owner gets access to child records at a level set by the role hierarchy](</diagrams/sharing-architecture-deep-dive-recalculation-implicit-sharing-limits/2-implicit-sharing-directions.png>)
 
-## When declarative sharing can't do the job
+### When declarative sharing can't do the job
 
 Sharing rules are capped, and they only open access. Both facts eventually force you past them. The architect guide names the limits: up to 300 sharing rules per object, including up to 50 criteria-based and guest user rules, and it recommends keeping the total public groups in an org to 100,000 and the role hierarchy to no more than 10 levels of branches.[^1]
 
@@ -94,7 +103,7 @@ The trigger sets three fields per share: `ParentId` for the record, `UserOrGroup
 
 Apex managed sharing is the tool, but it is not the first tool. It is what you reach for when declarative sharing genuinely cannot express the requirement, because it is code that someone must test, maintain, and audit. The developer guide treats it as the programmatic extension of the same sharing model, not a separate security system: it still works through share records, it still respects the most-permissive-wins rule, and it still gets recalculated alongside everything else when OWD changes.[^3][^4]
 
-## The reverse direction: restriction rules
+### The reverse direction: restriction rules
 
 Everything in Lesson 11 opened access. Restriction rules are the documented exception that tightens it. A restriction rule filters the records a user can see down to those meeting criteria you specify, and it works in the opposite manner from every opening mechanism, further restricting instead of expanding. They are available for custom objects, external objects, contracts, events, tasks, and time sheets, and they apply across list views, lookups, related lists, reports, search, SOQL, and SOSL. The limit is two active restriction rules per object in Enterprise and Developer editions, five in Performance and Unlimited.[^1]
 
@@ -102,7 +111,7 @@ This matters to the sharing-architecture story because it is the answer to a que
 
 ![A three-branch decision diagram for choosing a sharing tool: sharing rules for open access, Apex managed sharing when no declarative method fits, and restriction rules when users see too much](</diagrams/sharing-architecture-deep-dive-recalculation-implicit-sharing-limits/3-sharing-escalation-decision.png>)
 
-## Worked example: an acquisition brings sharing recalc and a volume problem
+### Worked example: an acquisition brings sharing recalc and a volume problem
 
 A financial services firm runs Accounts and Cases at Private internally, with a role hierarchy and a handful of sharing rules. The firm acquires a smaller company and folds its accounts and cases into the same org. The architect has three distinct problems to solve.
 
@@ -112,15 +121,50 @@ A financial services firm runs Accounts and Cases at Private internally, with a 
 
 3. **Access the rules cannot express.** After the merge, the compliance team must see specific cases across both business units on an ad-hoc, criteria-driven basis that no sharing rule can capture cleanly. The architect uses Apex managed sharing with a distinct sharing reason per business rule, so the Reason column shows exactly why each case is visible and the shares survive owner transfers, which manual shares would not. They are careful to keep the code bulkified, because the case volume is exactly the scenario where native sharing components underperform.[^1][^3]
 
-## The pitfalls to avoid
+### Managing advanced sharing changes in five steps
 
-**Treating a recalculation as instant.** Changing OWD on a large object starts a background job that can run for a long time. If you flip a default mid-afternoon on a high-volume object, you get a transitional access state and a busy background process, not a clean change. Plan it, test the timing, schedule the window.[^1]
+<Steps>
 
-**Forgetting implicit sharing exists.** You lock Cases to Private and still find users seeing accounts through parent implicit sharing, because seeing a case grants access to its account. And you assume account hierarchy rolls up like role hierarchy, which it does not. Account to child account is not a sharing relationship.[^1]
+<Step title="Schedule OWD changes and test recalculation volume">
 
-**Reaching for Apex managed sharing before exhausting declarative options.** It is code, with test and maintenance cost, and it is only meant for when no declarative method works. If a sharing rule can express the requirement, use the rule. Apex sharing is the escalation, not the default.[^1][^3]
+Test OWD flips in a sandbox at representative record counts and execute production changes inside a maintenance window, requesting deferred sharing calculation from Salesforce Support before large bulk hierarchy realignments.
 
-**Expecting sharing rules to restrict.** They cannot. If some users see too much, that is a restriction problem, and restriction rules are the only declarative tool that narrows access. Reaching for more sharing rules in that situation adds access you already have too much of.[^1]
+</Step>
+
+<Step title="Prevent ownership skew inside the role hierarchy">
+
+Keep record ownership below roughly 10,000 records per owner, and keep heavy-volume owners out of the role hierarchy or at the top of an isolated branch.
+
+</Step>
+
+<Step title="Account for standard implicit sharing paths">
+
+Audit parent and child implicit sharing across standard Account, Contact, Opportunity, Case, and Order relationships, remembering that account hierarchies do not propagate record access.
+
+</Step>
+
+<Step title="Escalate to Apex managed sharing only past declarative limits">
+
+Use programmatic `<Object>Share` inserts with an Apex sharing reason (`RowCause`) and a `Database.Batchable` recalculation class only when declarative rules cannot express or scale to the requirement.
+
+</Step>
+
+<Step title="Apply restriction rules to narrow over-exposed records">
+
+Add restriction rules on supported objects (such as custom objects, external objects, contracts, events, tasks, and time sheets) when users see too much rather than too little.
+
+</Step>
+
+</Steps>
+
+**Advanced sharing mechanisms compared**
+
+| Mechanism | Direction and objects | Key limits and persistence |
+| --- | --- | --- |
+| Declarative sharing rules | Opens access across groups on Private or Public Read Only objects | Up to 300 rules per object (50 criteria-based/guest); up to 100,000 groups and 10 hierarchy levels |
+| Implicit sharing | Native parent and child access on standard Account, Contact, Opportunity, Case, Order | Cannot be disabled; does not apply to custom objects or account hierarchies |
+| Apex managed sharing | Programmatic open access on custom objects via `<Object>Share` and `RowCause` | Persists across owner transfers; requires `Modify All Data` and batch recalculation maintenance |
+| Restriction rules | Tightens visibility across views, reports, search, SOQL, and SOSL | 2 active rules per object (Enterprise/Developer) or 5 (Performance/Unlimited) |
 
 ## Try it
 
@@ -133,6 +177,28 @@ A financial services firm runs Accounts and Cases at Private internally, with a 
 4. A user can see records you have locked to Private, and no sharing rule explains it. Where do you look next? *(Implicit sharing through a child or parent relationship, and separately an object-level View All or Modify All permission, which bypasses the sharing model entirely.)*[^1]
 
 5. Your problem is that certain users see too much, not too little. Which tool narrows their access? *(A restriction rule, the only declarative mechanism that restricts rather than opens.)*[^1]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating a recalculation as instant.** Changing OWD on a large object starts a background job that can run for a long time. If you flip a default mid-afternoon on a high-volume object, you get a transitional access state and a busy background process, not a clean change. Plan it, test the timing, schedule the window.[^1]
+- **Forgetting implicit sharing exists.** You lock Cases to Private and still find users seeing accounts through parent implicit sharing, because seeing a case grants access to its account. And you assume account hierarchy rolls up like role hierarchy, which it does not. Account to child account is not a sharing relationship.[^1]
+- **Reaching for Apex managed sharing before exhausting declarative options.** It is code, with test and maintenance cost, and it is only meant for when no declarative method works. If a sharing rule can express the requirement, use the rule. Apex sharing is the escalation, not the default.[^1][^3]
+- **Expecting sharing rules to restrict.** They cannot. If some users see too much, that is a restriction problem, and restriction rules are the only declarative tool that narrows access. Reaching for more sharing rules in that situation adds access you already have too much of.[^1]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat OWD changes and large hierarchy shifts as scheduled background recalculations, using deferred sharing calculation for massive bulk reorganizations and avoiding ownership skew above 10,000 records per owner.
+- Account for native implicit sharing across standard parent-child objects (Account, Contact, Opportunity, Case, Order), and remember that account hierarchies do not confer record visibility.
+- Escalate to Apex managed sharing with explicit `RowCause` reasons and batch recalculation classes only when declarative limits or owner-transfer durability demand programmatic control.
+- Reach for restriction rules rather than sharing rules whenever the architectural goal is narrowing visibility for users who already see too much.
+
+</KeyTakeaways>
 
 ## What's next
 

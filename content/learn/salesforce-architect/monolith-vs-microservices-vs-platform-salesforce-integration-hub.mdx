@@ -10,13 +10,22 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Integration, Platform Engineering]
 ---
 
-# Lesson 74: Monolith vs Microservices vs Platform: When Salesforce Is the Integration Hub
-
 Lesson 73 handed you the shapes: routers, translators, and aggregators, the named building blocks of integration. It treated the system diagram as the given and asked where the shapes sit. This lesson steps back to the question it kept deferring. When you look at a whole enterprise, how many systems should there be, how should they connect, and which one should hold the shared business truth? Three answers dominate the vocabulary: one big monolith, many microservices, or a platform that mediates them all. This lesson defines each, separates two questions that people routinely collapse into one, and gives you the reasoning for when Salesforce should occupy the hub role in some enterprises and not others.
 
 The mistake that derails most of these conversations is treating "monolith versus microservices" as the whole argument. It is not. That axis answers one question: how many deployable units does the code split into, and how independently do they run? There is a second, older, and for this course more important axis: which systems connect directly to which, and does anything sit in the middle of them? That is the hub-and-spoke question, and it is where "platform" enters. You can build a monolith that no other system talks to and be perfectly well integrated. You can also split your code into microservices that still connect point-to-point to a dozen partners, the same wiring a monolith would produce. The two decisions are independent, and a Salesforce architect who does not keep them separate will confuse a code-splitting debate with a topology debate and solve the wrong one.
 
-## Define the terms
+<TLDR>
+
+- Keep code shape (monolith vs. microservices) separate from integration topology (direct connections vs. a mediating platform hub).
+- Even Salesforce evolved from a pure monolith into a monolithic metadata core plus independent asynchronous services, proving coordination belongs at the center and independent scaling at the edges.
+- Make Salesforce the integration hub only when the shared business process or system of record lives in Salesforce and the flow genuinely needs mediation (orchestration, aggregation, transformation, or cross-system transactional integrity).
+- Budget every Salesforce hub to a healthy fraction of per-transaction governor limits (100 sync / 200 async SOQL, 150 DML) and the 24-hour API allowance, moving high-frequency work onto platform events, Queueables, and timeouts with circuit breakers.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 A **monolith** is one deployable unit that contains all of an application's logic. Its modules share a process, a codebase, a database, and a single deployment pipeline. The strength is coordination: a call from one module to another is a function call, not a network call, so a transaction can span modules with one source of truth and one rollback boundary. The cost is coupling. Because everything shares one process and one database, a change anywhere risks the whole, a memory leak in one module can take down the feature next to it, and the only scaling lever is to scale everything, the parts that need capacity and the parts that do not. [^1]
 
@@ -28,7 +37,7 @@ Hold that distinction firmly. "Monolith versus microservices" is about the shape
 
 ![A two-by-two grid showing the two independent decisions: code shape (monolith vs microservices) on one axis and topology (direct connections vs a mediating hub) on the other, with a self-contained CRM monolith, a Salesforce-centered hub, a team's independently deployed services, and microservices wired point-to-point placed in their quadrants](</diagrams/monolith-vs-microservices-vs-platform-salesforce-integration-hub/1-two-axes-grid.png>)
 
-## Salesforce's own journey settles the muddle
+### Salesforce's own journey settles the muddle
 
 The cleanest way to see the two axes at once is to look at what Salesforce did to its own platform. It started as a monolith: one runtime, one kernel, one database schema shared across every tenant. Over the past several years it evolved toward a structure of independent, metadata-driven services, while deliberately keeping the core runtime as the single system of record for application metadata because a monolithic core turns out to be the best shape for that one job. [^1]
 
@@ -38,7 +47,7 @@ That is the architect's actual skill, and it is the same in miniature at a custo
 
 ![Salesforce's own journey from a monolith to a core plus independent services: it started as one runtime and one shared schema, kept a monolithic core as the single system of record for application metadata, and moved the parts that need to scale and change independently out into their own services with asynchronous, brokered communication](</diagrams/monolith-vs-microservices-vs-platform-salesforce-integration-hub/2-platform-journey.png>)
 
-## The platform, the hub, and the system of record
+### The platform, the hub, and the system of record
 
 Now put the platform on the second axis. When enterprises talk about "the platform" in an integration context, they usually mean the thing in the middle: a system that many others connect to because it owns a shared business truth, or because it brokers the work between them. Salesforce is commonly that thing. Its integration patterns catalog is built around exactly this: remote process invocation, batch data synchronization, remote call-in, and data virtualization all describe Salesforce either reaching out to other systems or being reached into, and the patterns exist precisely so architects pick the right shape for the gap. [^3]
 
@@ -46,7 +55,7 @@ The unifying question is the system of record. Every set of connected systems ha
 
 But notice what follows. If the official customer master lives in the on-prem ERP and Salesforce holds a synced copy for the sales team, then Salesforce is a spoke, not the hub. A proposal to "make Salesforce the integration hub" in that situation is really a proposal to move the system of record, or to add Salesforce as a convergence point in front of a truth that still lives elsewhere. Both are legitimate designs, but they are different designs, and the honest one names where the authoritative copy actually sits. Centralizing at a copy that will drift is how you get four systems that all believe they hold the customer.
 
-## When Salesforce is the right hub
+### When Salesforce is the right hub
 
 Salesforce is the right integration hub when the business process and the shared truth live naturally in Salesforce, and the integration needs a hub for reasons that match what a platform is good at. The four-clause test from Lesson 8 still holds: reach for a mediating layer when the integration needs complex process flow logic, aggregation of results across multiple systems, transformation of payloads, or transactional integrity across several calls. For a single request-reply call or two systems syncing, no hub earns its keep. [^3]
 
@@ -54,7 +63,7 @@ The platform's native facilities are exactly the ones that make it a defensible 
 
 The charters that keep it honest are the limits. Because Salesforce is a multitenant platform, no tenant gets unlimited resources, and the platform's governor limits exist to ensure that a runaway process in one org cannot degrade the neighbor orgs sharing the infrastructure. [^4] That means a hub that centralizes all the integration also concentrates all the traffic into a governed, finite budget, and the discipline of being a hub is the discipline of staying inside it. The Apex Developer Guide's tables, for example, cap a transaction at 100 synchronous SOQL queries (200 asynchronous) and 150 DML statements. [^4] You are not told "scale here by buying more"; you are told "fit the shape of the work to the budget." The Well-Architected framework is blunt about this: governor limits cap each tenant's resource consumption so no single tenant can degrade the platform for others, and these are not arbitrary restrictions but architectural boundaries that shape design. [^5]
 
-## The real cost of centralizing: the limits budget
+### The real cost of centralizing: the limits budget
 
 The failure mode that most hub designs die from is not choosing the wrong topology. It is choosing the hub and then ignoring what living inside a governed platform costs. The reliability pillar names the split plainly: Salesforce's SLA covers the platform, but the application-layer reliability, the retries, the circuit breakers, the timeouts, the SLOs, is yours. [^5]
 
@@ -64,7 +73,7 @@ The reliability pillar gives you the named mechanisms: circuit breakers for all 
 
 ![The real cost of centralizing: the limits budget, showing the per-transaction governor limits (100 synchronous and 200 asynchronous SOQL queries, 150 DML statements, and a 24-hour API budget licensed by edition) alongside the reliability mechanisms the architect owns (circuit breakers, retry with exponential backoff, and timeouts of 5-10 seconds for user-facing calls and 30-60 seconds for asynchronous jobs)](</diagrams/monolith-vs-microservices-vs-platform-salesforce-integration-hub/4-limits-budget.png>)
 
-## Worked example: the manufacturer's order flow
+### Worked example: the manufacturer's order flow
 
 A manufacturer runs Salesforce as its front office. The ERP is the official system of record for orders and pricing. The WMS tracks each warehouse bin at full fidelity. The billing platform holds balances and credit. The ask: when a sales rep closes an order, the order must land in the ERP, the inventory must be reserved in the WMS, the billing platform must open a balance, and the rep must see a confirmation that ties it all together.
 
@@ -76,15 +85,49 @@ The second decision is where each leg runs. Saving the order and opening the bal
 
 The counterfactual is where the design is judged. If the architect had built a bespoke microservices layer just to run these three calls, they would have bought the distributed-systems complexity (network, consistency, observability, deployment) to mediate three endpoints that a governed platform already reaches, with its security, sharing, and audit model intact. If they had left it as point-to-point, each system would grow a connection to every other, and the quadratic wiring from Lesson 8 returns. The hub earns its place because the process and the confirmation are the shared truth that matters, and the platform is the governed place that owns them.
 
-## The pitfalls to avoid
+### The decision sequence in five steps
 
-**Treating "microservices" as universally good and splitting a monolith that had no scaling or team problem.** Premature distribution is a cost you pay in network calls and eventual consistency for an independence you did not need. Salesforce's own platform kept a monolithic core for exactly the part where coordination matters, and moved out only what needed to scale and change alone. [^1] Split where independence pays, not where a slogan tells you to.
+<Steps>
 
-**Collapsing the two axes into one.** "Should we go microservices?" is not the same question as "should Salesforce be the hub?" A team can microservice its own application and still wire everything point-to-point. An enterprise can keep a coherent monolith and let it mediate a clean hub-and-spoke topology. Answer the code-shape question and the topology question separately, and your diagram will be honest twice.
+<Step title="Separate code shape from integration topology">
 
-**Centralizing in Salesforce without budgeting the limits.** A hub concentrates traffic into a governed, financed, capped platform. Route high-volume and high-frequency work onto platform events, Bulk, queues, and caching instead of synchronous Apex, and design to a healthy fraction of the per-transaction budget and the 24-hour API budget, not to the ceiling. [^4] [^5] The reliability discipline belongs to you, not to the platform you are standing on.
+Decide independently how many deployable units a system splits into (monolith vs. microservices) and whether connected systems talk point-to-point or through a mediating hub.
 
-**Claiming hub status where the system of record lives elsewhere.** If the authoritative customer master is in the ERP and Salesforce holds a copy, name Salesforce as the spoke it is, or design explicitly to move the system of record. Converging at a drifting copy is how the org ends up with four plausible but contradictory versions of the same customer. [^3]
+</Step>
+
+<Step title="Locate the authoritative system of record">
+
+Identify where each core business entity's authoritative truth lives; if another system owns the master copy and Salesforce holds a synced copy, recognize Salesforce as a spoke unless you explicitly intend to orchestrate or move ownership.
+
+</Step>
+
+<Step title="Verify whether mediation earns its keep">
+
+Apply the four-clause orchestration test (complex flow logic, multi-system aggregation, payload transformation, cross-system transactional integrity) before placing Salesforce or any platform in the middle.
+
+</Step>
+
+<Step title="Budget work to platform governor and API limits">
+
+Keep synchronous paths well under per-transaction ceilings (100 sync SOQL, 150 DML) and the 24-hour API budget by moving high-frequency or slow legs onto platform events, Queueables, Bulk, and caching.
+
+</Step>
+
+<Step title="Bake application-layer reliability into the hub">
+
+Implement circuit breakers, retry with exponential backoff, and operation-appropriate timeouts (roughly 5-10 seconds for user-facing calls and 30-60 seconds for async jobs) because Salesforce's SLA covers the platform, not your integration logic.
+
+</Step>
+
+</Steps>
+
+**Comparing monolith, microservices, and platform hub shapes**
+
+| Shape | Primary strength | Primary cost & boundary |
+| --- | --- | --- |
+| Monolith | In-process calls, single transaction and rollback boundary, unified source of truth | Tight coupling; shared blast radius and coarse all-or-nothing scaling |
+| Microservices | Independent scaling, team ownership, and isolated failure blast radius | Network round trips, eventual consistency, and distributed observability/retry overhead |
+| Platform hub (Salesforce) | Mediates spokes with native Flows, Apex, Platform Events, CDC, security, and audit | Multitenant governor limits (100/200 SOQL, 150 DML) and 24-hour edition API budgets |
 
 ## Try it
 
@@ -95,6 +138,28 @@ The counterfactual is where the design is judged. If the architect had built a b
 5. A reviewer asks why the WMS's full-fidelity inventory movement should not live in the hub. Give the two reasons from this lesson that justify leaving it outside.
 
 For scenario 4, the honest answer is not "make the endpoint fast." It is that a ten-second user-facing callout against the synchronous budget is the wrong shape, so you move the fan-out onto a platform event and let a Queueable or Flow drive it with a timeout and retry policy that matches the ERP's behavior, returning the page immediately with a processing state. [^5]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Splitting a monolith without a scaling or team problem.** Treating microservices as universally superior buys network latency and eventual consistency without real independence; even Salesforce kept a monolithic metadata core while moving independently scalable pieces to asynchronous services. [^1]
+- **Collapsing code shape and network topology into one debate.** Asking "monolith or microservices?" does not answer "hub or spoke?"; microservices can still wire point-to-point, and a monolith can mediate a clean hub-and-spoke topology.
+- **Centralizing in Salesforce without budgeting the limits.** Routing high-volume or slow traffic synchronously through Apex exhausts per-transaction governors and 24-hour API budgets instead of offloading to platform events, Bulk, queues, and caching with circuit breakers and retries. [^4] [^5]
+- **Claiming hub status while the system of record lives elsewhere.** Calling Salesforce the hub when the ERP owns the authoritative customer master without explicit orchestration or ownership transfer causes drifting copies and contradictory versions across systems. [^3]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Code deployment shape (monolith vs. microservices) and system integration topology (direct connections vs. mediating hub) are independent architectural axes.
+- Salesforce's own platform architecture proves that keeping a monolithic core for shared metadata truth while extracting asynchronous independent services beats dogmatic microservices everywhere.
+- Salesforce earns its role as an integration hub when the shared process or customer truth lives natively on the platform and satisfies the four-clause orchestration test.
+- Centralizing integrations in Salesforce concentrates traffic onto finite governor and 24-hour API limits, making async offloading, circuit breakers, exponential backoff, and bounded timeouts mandatory.
+
+</KeyTakeaways>
 
 ## What's next
 

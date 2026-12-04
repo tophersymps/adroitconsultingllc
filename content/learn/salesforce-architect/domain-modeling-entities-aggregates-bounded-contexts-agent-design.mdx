@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [Architecture, AI at Work]
 ---
 
-# Lesson 35: Domain Modeling: Entities, Aggregates, and Bounded Contexts Applied to Agent Design
-
 Lesson 34 gave you the tools for bending a data model around irregular records. This lesson steps sideways, out of Salesforce objects and into the older and more general discipline that sits underneath them: domain modeling. The term "domain" just means the problem space you are building for, and domain modeling is the work of deciding what the important things in that space are, what rules they obey, and where one part of the space ends and another begins.
 
 Here is the thesis that ties this to your agent work: **agents are software, and they fail for the same reasons other software fails when nobody defined the domain.** An agent system with no explicit domain model does not look chaotic at first. It looks fine, because every agent can understand a little of everything. Then the prompts start to drift, two agents claim the same responsibility, and a term that means one thing to one agent means something else to another. Those are the symptoms of a missing domain model, and domain-driven design (DDD) has a vocabulary for each one.
 
-## Three tools and one language
+<TLDR>
+
+- Define bounded contexts and ubiquitous language before drawing an agent graph, so terms and responsibilities do not collide across agents.
+- Protect domain invariants inside aggregates rather than prompts, treating LLM outputs as untrusted proposals.
+- Gate every state change through four deterministic steps: constrain and parse, normalize against trusted context, authorize the actor, and execute on the aggregate.
+- Unlike Salesforce record types and sharing rules, agents have no built-in boundaries; you must design every boundary explicitly.
+
+</TLDR>
+
+## Deep Dive
+
+### Three tools and one language
 
 Domain modeling gives you three structural tools and one shared language.
 
@@ -34,7 +43,7 @@ The names matter less than the discipline behind them. The question that runs th
 
 ![The four tools of domain modeling: entity keeps identity, value object is defined by its values, aggregate is a consistency boundary with one root, and bounded context is the boundary around a model](</diagrams/domain-modeling-entities-aggregates-bounded-contexts-agent-design/1-four-ddd-tools.png>)
 
-## Why agents need this more than objects do
+### Why agents need this more than objects do
 
 Here is what changes when the "things" in your domain are agents instead of rows. An object holds data and a few methods, and its shape is pinned down by a schema. An agent holds a system prompt, a set of tools, and a model that is statistical. The model makes the boundary problems worse, because an agent can be convinced to reach past its scope in a way a database row cannot. A record type cannot accidentally behave like another record type. An agent can absolutely start doing work that belongs to a different agent.
 
@@ -44,7 +53,7 @@ The DDD answer is to treat each agent as operating within a bounded context, a c
 
 But there is a sharper way to read the warning from Viacheslav Dubrov's guide: **do not equate agents with bounded contexts.** [^4] A bounded context is a conceptual boundary around a model and its rules. An agent is an implementation detail. One context may use several agents internally, and one agent that spans several contexts needs explicit translation and authority for each one. The context map comes before the agent graph. If you draw the agent graph first, it tends to reproduce whatever tools happened to be available rather than the shape of the business.
 
-## A worked example: claims intake
+### A worked example: claims intake
 
 Let me make this concrete with a scenario an insurance architect would recognize, mapped across the tools.
 
@@ -66,7 +75,7 @@ Each context gets its own agent, and the boundaries are drawn where the language
 
 **The ubiquitous language catches the drift.** The claims team says "escal" for a claim that needs a human. If the adjudication prompt says "flag for review", and the tool is named `submitForHumanReview`, and the escalation list is labeled "needs attention", you now have three terms for one concept, and the model will mix them up. The DDD move is to use one term everywhere: the prompt says "escal", the tool is `escalate`, the status is "escalated". [^4]
 
-## The concrete pattern: model output is a proposal, not a decision
+### The concrete pattern: model output is a proposal, not a decision
 
 Here is the pattern that makes domain modeling practical for agent systems, from Dubrov's guide. [^4] Treat the LLM output as an **untrusted proposal**, and put the authority for the actual state change in deterministic domain code. The flow has four steps:
 
@@ -81,11 +90,56 @@ The reason this matters is that a schema can reject a missing field, but it cann
 
 Notice what this buys you. You can swap the model provider without changing a single domain test. A policy change touches one aggregate instead of several prompts. A malformed or unauthorized proposal fails before it touches stored state. DDD does not make the model deterministic, but it makes the authority, the language, and the consistency boundaries explicit enough that the model does not need to be. [^4]
 
-## Where this maps to Salesforce thinking
+### Where this maps to Salesforce thinking
 
 If you have spent time in the platform, you already know this pattern under a different name. The `with sharing` keyword is a consistency boundary. The save order on a master-detail relationship is an invariant that the platform enforces so your code does not have to. A record type is a bounded context drawn around one object. Your roll-up summary fields are denormalized state maintained by the platform, which is exactly the discipline of deciding what belongs together.
 
 The reason to learn the general vocabulary is that the platform gives you these boundaries for free, so you never had to name them. Agents do not come with boundaries. You have to draw them yourself, on a blank canvas, before anyone else does, because the default of a model is to blur every boundary it can. Hold on to that framing as the track moves forward: the platform hands you invariants, and agent work makes you build them by hand.
+
+### Domain modeling for agent systems in five steps
+
+<Steps>
+
+<Step title="Map bounded contexts where language changes">
+
+Draw context boundaries around distinct problem spaces before designing the agent graph, translating explicitly whenever a term means something different across lines.
+
+</Step>
+
+<Step title="Enforce one ubiquitous language per context">
+
+Use the exact domain terms from experts across prompts, tool contracts, status values, and tests so models never drift between synonyms.
+
+</Step>
+
+<Step title="Model entities, value objects, and aggregates">
+
+Identify objects with persistent lifecycles, replace value-only types without identity, and group coupled rules under an aggregate root that guards invariants.
+
+</Step>
+
+<Step title="Treat model outputs as typed proposals">
+
+Require a structured output schema from the model, then normalize dates and identifiers against trusted context rather than trusting free-text guesses.
+
+</Step>
+
+<Step title="Authorize deterministically and execute on the aggregate">
+
+Check actor permissions in deterministic policy code before invoking the aggregate method that validates invariants and commits state.
+
+</Step>
+
+</Steps>
+
+**Domain-driven design building blocks applied to agent systems**
+
+| Concept | What it defines | Role in agent architecture |
+| --- | --- | --- |
+| Entity | Object with persistent identity across value changes | Tracks long-lived records such as claims, accounts, or tasks across steps |
+| Value object | Concept defined strictly by its attributes with no identity | Represents interchangeable values such as email addresses, money, or date ranges |
+| Aggregate | Consistency boundary accessed through one root | Enforces business invariants deterministically behind tool calls |
+| Bounded context | Boundary around one coherent model and ubiquitous language | Scopes agent knowledge and prevents prompt overlap or term collision |
 
 ## Try it
 
@@ -97,6 +151,28 @@ Take a service you know well: a support ticket flow, an order pipeline, or the H
 4. **Check the ubiquitous language.** List the terms your system uses for one concept. If three words name one thing, collapse them to one and use it in the prompt, the tool names, and the status values.
 
 **Answers:** (1) An entity keeps its identity across value changes, so a ticket whose description changes is still the same ticket. An email address that changes is a new value. (2) The language changes at a boundary because different parts of an organization use different words for the same thing; the boundary is where the model stops being internally consistent. [^3] (3) Invariants belong in the aggregate and in deterministic code, because a schema validates shape but cannot enforce meaning, and a prompt enforces nothing. [^4] (4) One concept, one term, everywhere. The ubiquitous language is what stops the model from drifting across synonyms. [^4]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Letting prompts define the architecture instead of bounded contexts.** Adding a second agent without drawing a boundary causes overlapping work, double token spend, and conflicting outputs when both agents claim the same task.
+- **Equating agents one-to-one with bounded contexts.** A bounded context is a conceptual model boundary, whereas an agent is an implementation detail; draw the context map first and add explicit translation when an agent spans contexts. [^4]
+- **Enforcing invariants in prompts or schemas alone.** Schemas validate field presence and shape, while prompts enforce nothing; business rules such as policy coverage or refund limits belong in deterministic aggregate code. [^4]
+- **Drifting across synonyms for one domain concept.** Using different words across prompts, tool names, and status values causes the model to mix concepts instead of following one ubiquitous language. [^4]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Draw bounded contexts where domain language shifts before deciding how many agents to build.
+- Keep one ubiquitous language across domain experts, system prompts, tool signatures, and status values.
+- Put domain invariants inside aggregates behind deterministic authorization rather than inside prompts.
+- Treat every LLM output as an untrusted proposal that passes constrain-parse, normalize, authorize, and execute steps before changing state.
+
+</KeyTakeaways>
 
 ## What's next
 

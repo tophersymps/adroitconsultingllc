@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [Architecture, Performance, LLMs]
 ---
 
-# Lesson 25: Performance Engineering for AI: Latency Budgets, Caching, Throughput, and Batching
-
 Lesson 24 was about making a single query fast: selective SOQL, indexes, Platform Cache. This lesson pulls back to the system level and asks the question the architect asks when an AI call is in the path. Your agent calls a model, the model takes seconds, and suddenly the budget you used to measure in milliseconds is gone. The discipline of this lesson is figuring out where the seconds go, which ones you can spend, and which ones you can make disappear with a cache or a well-packed batch.
 
 Performance engineering for AI is the same performance engineering you already know, applied where the expensive unit is a model call instead of a database read. The tools change names. The physics do not. A latency budget still tells you how much time each step is allowed. Throughput and latency still trade against each other. A cache still skips repeated work. And batching still converts many slow operations into one fast one. If you can name those four mechanisms and reason about their limits, you can design a system that feels instant even when an LLM is doing the heavy lifting.
 
-## Define the terms
+<TLDR>
+
+- Set a per-step latency budget before building (inspired by user-perceived limits like Google's RAIL model) so slow steps stand out against explicit time slices and headroom.
+- Maximize throughput within your latency target rather than blindly maximizing one at the expense of the other; Amdahl's law dictates that the sequential reasoning spine caps total speedup.
+- Use continuous batching (up to 23x throughput with its memory optimizations, 8x from the scheduling change alone) for non-interactive or bulk AI workloads while keeping interactive turns on low-latency paths.
+- Eliminate repeated work with cache-aside for stable read data, prompt caching on a fixed leading prompt prefix, and semantic caching strictly where inputs are non-sensitive and semantically equivalent.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Latency**: the delay between a request and its response. AWS defines it as the delay in network communication, the time a message takes to travel from source to destination. [^2]
 - **Throughput**: the amount of work actually completed over a period of time. AWS contrasts it directly with latency: latency is delay, throughput is the volume of data that passes through over a specific time. [^2]
@@ -28,7 +37,7 @@ Performance engineering for AI is the same performance engineering you already k
 - **Time to live (TTL)**: how long a cached value lives before it expires. [^5]
 - **Amdahl's law**: the formula that bounds the speedup you can get from adding parallel resources, set by the fraction of work that must stay sequential. [^3]
 
-## Latency budgets: set the target before you build
+### Latency budgets: set the target before you build
 
 The cheapest performance fix is deciding, up front, how much time the whole operation may take, then splitting that total into a budget each step must respect. Google's RAIL model shows the shape of a good budget because its numbers come from what humans perceive, not from what hardware prefers. [^1]
 
@@ -38,7 +47,7 @@ The point is not that you must meet web numbers in an enterprise backend. The po
 
 The failure mode this guards against is the unbounded pipeline: no target, no per-step allowance, and the system just accumulates work until it is slow and no one can say which step is at fault. A budget makes the slow step obvious because it is the one that exceeds its slice.
 
-## Throughput and latency are different numbers, and they fight
+### Throughput and latency are different numbers, and they fight
 
 Latency and throughput sound related and are not the same axis. Latency is the delay on one request. Throughput is how many requests you complete per unit of time. AWS puts the distinction plainly: latency is the delay in communication, while throughput is the volume of data that actually gets through over time. [^2]
 
@@ -46,13 +55,13 @@ You can have excellent throughput and terrible latency at the same time. A train
 
 This is the trade that dominates AI serving. The Anyscale analysis of continuous batching is explicit that cost is downstream of the latency and throughput choice: how efficiently you can serve at a given latency determines what you pay. [^4] So the architect's job is not to maximize either number. It is to pick a latency target, then push throughput as high as it can go without breaking that target. You maximize throughput within the latency budget, not instead of it.
 
-## Amdahl's law: the sequential part is the ceiling
+### Amdahl's law: the sequential part is the ceiling
 
 When you do parallelize, one law governs how much you gain. Amdahl's law states that the maximum speedup from adding parallel resources is set by the fraction of work that cannot be parallelized. If half the work is parallelizable, the best possible speedup is 2x, no matter how many processors you throw at it. [^3]
 
 For an AI pipeline the sequential part is usually the reasoning itself. An agent that must call the model, inspect the result, decide, then call again is a chain of dependent steps. You cannot run step two before step one, because the output of one call feeds the next. No amount of parallel capacity fixes a serial chain. The lesson of Amdahl for AI is to spend your parallel resources on the independent branches, the calls that do not depend on each other, and to spend your optimization effort on the sequential spine, because that spine caps everything.
 
-## Batching: the technique that makes AI affordable
+### Batching: the technique that makes AI affordable
 
 Batching is how a serving system turns many slow operations into one efficient one. The mechanism matters because LLM inference is expensive in a specific way. Generating each token requires passing the input through billions of parameters, so the cost of a generation step is largely fixed regardless of how many requests share it. [^4] That shared cost is the opening batching exploits: pack several requests into the same compute step and you amortize the expensive part across all of them.
 
@@ -62,7 +71,7 @@ The Anyscale analysis describes two approaches. Naive static batching groups req
 
 The practical lesson for an architect is that batching is a throughput tool and it has a latency cost. Batching works when many requests are independent and can tolerate a little waiting to fill the batch. It fails when a single user is waiting on one result and you hold that result to make the batch bigger. So batch the work that is not latency-critical, the bulk scoring, the nightly enrichment, the backfill. Keep the interactive turns on a low-latency path and let them join the batch as they arrive, which is exactly what continuous batching does.
 
-## Caching: skip the work that repeats
+### Caching: skip the work that repeats
 
 The most effective optimization is not making work faster. It is not doing the work at all. The cache-aside pattern is the standard shape. On a read, the application checks the cache first. On a hit it returns the cached value. On a miss it loads from the data store, stores the value, and returns it. On a write it invalidates the cached entry so the next read repopulates it. [^5]
 
@@ -74,7 +83,7 @@ AI adds two caches of its own. The first is semantic caching, where responses ar
 
 The second is prompt caching, which targets the largest repeated cost in an AI system: the stable prefix of the prompt. In a long conversation or an agent with a big system prompt, the same instructions and context are sent on every turn. Prompt caching lets the API resume from a specific prefix instead of reprocessing it, which reduces processing time and cost for repetitive tasks with consistent elements, and the cache refreshes for no additional cost each time the cached content is used. [^6] The architectural rule is the same as for any cache: keep the expensive, stable part of your prompt as a fixed prefix, and vary only the tail. That is how you give the cache a stable key.
 
-## Worked example: a support agent with an 8 second budget
+### Worked example: a support agent with an 8 second budget
 
 A field service org deploys an AI support assistant that reads a customer's open cases, drafts a reply, and shows it to a rep. The architect sets an 8 second budget for the whole turn and walks each step.
 
@@ -94,11 +103,56 @@ A field service org deploys an AI support assistant that reads a customer's open
 
 The pattern is the point: a budget made the slow step obvious, caching removed repeated work, and batching absorbed the work that could wait.
 
-## The pitfall to avoid
+### The pitfall to avoid
 
 **Optimizing the wrong number, and optimizing it without a target.** Two failures share a root. The first is tuning for throughput on a path where a single user is waiting, or tuning for latency on a bulk path, without deciding which one the operation actually needs. A model server maxed for throughput will make your interactive turn crawl, and a bulk job held open for one fast request wastes capacity. The second is optimizing before you set a budget. If you never decide that a turn may take 8 seconds and divide it, you have no way to know which step is slow, whether a cache is worth adding, or when to stop. Every optimization in this lesson is in service of a budget: Amdahl tells you the sequential spine is the ceiling, batching raises throughput, caching removes repeated work, and the budget tells you which one to reach for.
 
 The subtler failure is caching what should not be cached. A cache of private per-user data, or a semantic cache that collapses two users' distinct questions into one answer, is a correctness bug wearing a performance costume. [^5] Cache the stable, the shared, and the safe. Keep the variable and the sensitive on the real path.
+
+### The AI performance tuning sequence in five steps
+
+<Steps>
+
+<Step title="Allocate an end-to-end latency budget">
+
+Define the total user-tolerable turn time up front and assign explicit time slices to reads, model calls, and variance headroom before writing code.
+
+</Step>
+
+<Step title="Measure and isolate the sequential spine">
+
+Trace each step against its slice to find bottlenecks, applying Amdahl's law so parallel capacity targets independent branches while optimization focuses on the serial reasoning chain.
+
+</Step>
+
+<Step title="Cache stable context with cache-aside">
+
+Store frequently read, relatively static session or reference data behind cache-aside with a balanced TTL and write invalidation so hot paths skip repeated SOQL or API reads.
+
+</Step>
+
+<Step title="Prefix-structure prompts for prompt caching">
+
+Place invariant system instructions, style guides, and reference context at the beginning of the prompt and vary only the tail so repeated turns reuse cached prefix state.
+
+</Step>
+
+<Step title="Separate interactive low-latency paths from batch paths">
+
+Keep single-user turns on a low-latency path (leveraging continuous batching where appropriate) and route latency-tolerant bulk scoring or nightly drafts to throughput-oriented batch pipelines.
+
+</Step>
+
+</Steps>
+
+**AI caching and batching levers compared**
+
+| Lever | What it optimizes | Constraint or trade-off |
+| --- | --- | --- |
+| Cache-aside | Skips repeated database or tool reads for stable, frequently accessed context | Too-short TTL causes reload churn; too-long TTL serves stale data |
+| Prompt caching | Reuses computed state of an invariant prompt prefix across turns | Requires keeping static instructions at the start and variable content at the tail |
+| Semantic caching | Reuses model responses by meaning rather than exact key | Unsafe for private, user-specific, or non-equivalent queries |
+| Continuous batching | Packs requests at the iteration level for up to 23x throughput over static batching with its memory optimizations (8x from scheduling alone) | Batching trades per-request wait for throughput, so keep bulk jobs separate from interactive turns |
 
 ## Try it
 
@@ -110,6 +164,27 @@ An insurance org runs a claims triage agent. A claims adjuster asks the agent to
 4. The system prompt and underwriting rules are sent on every call. What do you do with them? *(Move them to a stable prompt prefix and enable prompt caching so the prefix is not reprocessed each turn.)* [^6]
 5. The org also runs a nightly batch that triages every open claim. Should that job share the same path as the interactive turn? *(No. Route the batch through a throughput-oriented path using batching, and keep the interactive turn on the low-latency path.)* [^4]
 6. Recheck your budget after each change. If the turn still exceeds it, which step do you examine next, and which lever does that step suggest? *(Whatever step exceeds its slice is the next target; if it is a repeated read, cache it; if it is serial, see if it can be parallelized or removed.)* [^1]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Tuning throughput on interactive paths or latency on bulk paths.** Maximizing throughput queues interactive user requests and destroys perceived responsiveness, while reserving low-latency capacity for batch jobs wastes compute.
+- **Optimizing before setting a step-by-step latency budget.** Without a target turn time divided into per-step allowances, pipelines accumulate slow calls with no baseline for what needs caching, batching, or cutting.
+- **Caching private, variable, or semantically distinct data.** Putting per-user sensitive data into a shared cache or enabling semantic caching across distinct meanings turns a performance optimization into a correctness and privacy bug. [^5]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Every AI pipeline needs an upfront end-to-end latency budget divided across reads, model calls, and headroom so bottlenecks are measurable.
+- Throughput and latency trade off directly, and Amdahl's law guarantees that the sequential reasoning spine bounds how much parallelization alone can help.
+- Continuous batching increases LLM serving throughput dramatically (up to 23x over static batching with its memory optimizations, 8x from scheduling alone) for bulk work, while interactive turns should stay on low-latency paths.
+- Cache-aside, stable-prefix prompt caching, and strictly scoped semantic caching eliminate repeated work only when TTLs, invalidation, and data sensitivity are respected.
+
+</KeyTakeaways>
 
 ## What's next
 

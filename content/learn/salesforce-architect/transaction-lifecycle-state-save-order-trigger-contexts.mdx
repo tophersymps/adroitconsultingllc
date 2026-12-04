@@ -10,15 +10,24 @@ readTime: "16 min read"
 tags: [Salesforce, Apex, Triggers, Transaction, Architecture]
 ---
 
-# Lesson 39: Transaction Lifecycle: State, Save Order, and the 4 Trigger Contexts in One Transaction
-
 Lesson 38 sized the transaction: how many queries and DML statements a save is allowed. This lesson is about what happens inside one of those saves, step by step, and why the order matters more than any single rule in it.
 
 Most trigger bugs are not logic bugs. They are sequencing bugs: code that is correct in isolation and wrong in production because the developer did not know when in the transaction their code ran. An after trigger reads a roll-up summary and gets a stale number, because roll-ups recalculate near the end of the sequence. A workflow field update makes a trigger run twice, and code that was not written to survive a second pass doubles its effect. An unhandled exception in any phase rolls back the entire save, including work a completely different part of the org triggered.
 
 Get the lifecycle straight and these stop being surprises. They become phases you can name on a whiteboard before anyone writes a trigger.
 
-## Define the terms
+<TLDR>
+
+- Every Salesforce record save follows a fixed 19-step order of execution where step 8 writes the record to the database uncommitted and step 18 commits the transaction.
+- Use `before` context to set defaults or validate `Trigger.new` in memory at zero DML cost; use `after` context when you need the saved record Id or must touch related records.
+- A single transaction (such as an upsert batch) can execute all four save contexts (`before insert`, `before update`, `after insert`, `after update`), so dispatch explicitly on `Trigger.operationType`.
+- Respect save-order side effects: roll-ups recalculate at step 16 after triggers finish, workflow field updates re-fire update triggers once, and any unhandled failure rolls back the entire transaction.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Transaction**: one unit of DML on a record or set of records, from the moment the operation starts until it commits or rolls back as a whole. All the work in that unit succeeds together or fails together.[^1]
 - **Save order (order of execution)**: the fixed sequence Salesforce runs whenever a record is inserted, updated, upserted, deleted, or undeleted. Every automation on that save, whatever its type, runs at a defined point in that sequence.[^1]
@@ -28,7 +37,7 @@ Get the lifecycle straight and these stop being surprises. They become phases yo
 - **Trigger context variables**: `Trigger.isBefore`, `Trigger.isAfter`, `Trigger.isInsert`, `Trigger.isUpdate`, `Trigger.isDelete`, `Trigger.isUndelete`, and `Trigger.operationType`, which tell the trigger which context it is running in. `Trigger.new` and `Trigger.old` (via `oldMap`) expose the new and previous record values.[^4]
 - **The four trigger contexts of a save**: before insert, before update, after insert, and after update. These are the write contexts a transaction can run through, defined by the operation (insert or update) crossed with the phase (before or after). Delete and undelete are sibling events outside the four save contexts.[^1]
 
-## The save order, in one pass
+### The save order, in one pass
 
 When a record save starts, Salesforce executes a defined sequence. The canonical order, as documented in the Apex Developer Guide and repeated across Trailhead, is:[^1][^2]
 
@@ -60,7 +69,7 @@ Step 8 is the hinge. Everything from step 9 through step 17 runs against a recor
 
 The order around steps 5 and 6 produces a lift that surprises people who just wrote their first trigger: before triggers run before custom validation rules. A before trigger can set a field value and a custom validation rule created in Setup then checks the new value, all in the same save. That is the documented reason the "set a default before save" pattern works so cleanly, and it is also why a validation rule can suddenly start rejecting records you did not touch: a before trigger upstream changed what the rule sees.[^2]
 
-## State in memory versus state in the database
+### State in memory versus state in the database
 
 The whole transaction is a story about two places a record can live. Before step 8 the authoritative values are in `Trigger.new`, in memory. After step 8 the authoritative values are in the database.
 
@@ -72,7 +81,7 @@ For an update, `Trigger.old` (and `oldMap`) holds the previous database values, 
 
 After triggers run against a record that exists in the database. An after insert trigger can read the new record's Id and create child records or update related objects. That is the legitimate job of after context: touching records that need the saved Id or that were not part of the original DML. It comes with a cost. Any DML an after trigger issues is a new DML statement against the transaction budget from Lesson 38, and if that DML targets the same record it re-enters the save order from step 1. After context is not the place to tidy up the record you just saved; before context is.[^3]
 
-## The four trigger contexts in one transaction
+### The four trigger contexts in one transaction
 
 A single transaction can exercise all four save contexts. This is the idea the lesson title points at, and it is where architects who only ever think "insert" or "update" get into trouble.
 
@@ -95,7 +104,7 @@ trigger LeadLifecycle on Lead (before insert, before update, after insert, after
 
 One trigger per object, a single dispatch point, and every handler method lives in a testable class. That is the pattern Salesforce recommends, and it has a second benefit: when multiple triggers sit on the same object, the platform does not guarantee their firing order, so a handler packed into the trigger fences you off from both that nondeterminism and the first trigger's budget spending.[^5]
 
-## Worked example: a support case flows through all four contexts
+### Worked example: a support case flows through all four contexts
 
 A support org records Service Contract reassignments. A nightly batch loads cases from an external system in one transaction: some cases are new (insert) and some already exist (update). The batch is a single DML save, so the transaction runs all four contexts.
 
@@ -148,13 +157,52 @@ Three decisions in that handler map directly to the lifecycle.
 
 Now the part of the transaction outside the handler. If any workflow rule on Case updates a field, step 12 re-runs before update and after update triggers one extra time, then stops. Code in this handler that was not static-safe would run twice, which is why the dispatch pattern here routes everything through a class whose logic is deliberately written to be re-entrant or guarded. And if the batch contains one case that fails a validation, the entire transaction rolls back, including the Tasks from every case that succeeded before it. That all-or-nothing property is not a bug; it is the transaction contract, and a design that cannot tolerate it moves the work to a separate transaction, the Lesson 37 lesson, rather than fighting the rollback.[^1]
 
-## Three consequences you should respect, not work around
+### Three consequences you should respect, not work around
 
 A rollup value read in an after trigger may be stale. Roll-up summary recalculation happens at step 16, well after after triggers at step 9. An after update trigger that reads a master's roll-up field and builds logic on it is building logic on the previous value. Query the related record fresh or move the reliance later.[^1]
 
 A workflow field update re-fires the update triggers once. The platform caps this at a single extra pass, so it is not an infinite loop, but it is enough to double the side effects of trigger code that was not written to run twice. Guard with a static boolean or make the work idempotent.[^1]
 
 Any unhandled exception or validation failure rolls back the entire transaction. This is not limited to the Apex you wrote. A failing entitlement rule, sharing recalculation, or installed automation in any later phase throws away the earlier work in the same save. The rollback is the reason the "small transaction" advice from Lesson 37 is architecture and not preference.[^1]
+
+### Assigning work across the four trigger contexts
+
+<Steps>
+
+<Step title="Centralize routing in one trigger per object">
+
+Use a single trigger that dispatches on `Trigger.operationType` (`System.TriggerOperation`) into a dedicated handler class so firing order stays deterministic. [^5]
+
+</Step>
+
+<Step title="Mutate and validate the target record before save">
+
+Set field defaults, normalize values, and reject invalid inserts or field transitions in `before insert` and `before update` using `Trigger.new` and `Trigger.oldMap` without spending DML budget. [^2] [^3] [^4]
+
+</Step>
+
+<Step title="Create child or related records after save">
+
+Use `after insert` and `after update` once the record has a persisted Id and uncommitted row state, keeping in mind that any DML issued here consumes transaction budget. [^2] [^3]
+
+</Step>
+
+<Step title="Guard handlers for re-entry and rollback scope">
+
+Write update logic to be idempotent or static-guarded against a workflow rule re-firing triggers once, and avoid relying on master roll-up summary values inside step 9 triggers. [^1]
+
+</Step>
+
+</Steps>
+
+**The four save trigger contexts and what each owns**
+
+| Trigger context | Record state and Id availability | Best-suited responsibility and DML cost |
+| --- | --- | --- |
+| `before insert` | In-memory `Trigger.new` only; no record Id yet | Default fields and validate with `addError` at zero DML cost [^2] [^3] |
+| `before update` | In-memory `Trigger.new` plus read-only `Trigger.oldMap` | Check field transitions and normalize same-record values at zero DML cost [^3] [^4] |
+| `after insert` | Uncommitted row in database with assigned Id | Create child records or update related objects using transaction DML budget [^2] [^3] |
+| `after update` | Uncommitted updated row plus `Trigger.oldMap` | Propagate changes to related records; never issue DML back onto the same record [^3] [^4] |
 
 ## Try it
 
@@ -171,6 +219,28 @@ Any unhandled exception or validation failure rolls back the entire transaction.
 6. Where can you still set a default before the record is written without spending DML budget? *(Before context. Values set on `Trigger.new` in a before trigger or before-save Flow are persisted by the same save with no separate DML statement.)*[^3]
 
 7. Name the modern replacement for a chain of `Trigger.isBefore` and `Trigger.isInsert` checks inside one handler. *(Dispatch on `System.TriggerOperation`, an enum with members such as `BEFORE_INSERT` and `AFTER_UPDATE`, routed through a single trigger per object into a handler class.)*[^5]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Updating the same record in an after trigger.** Issuing DML back onto the record you just saved consumes an extra DML statement from the transaction budget and forces a full re-entry into the save order starting at step 1; mutate the target record in `before` context instead. [^3]
+- **Reading a parent roll-up summary inside an after trigger.** Roll-up summary recalculation runs at step 16, well after step 9 after triggers, so any logic built on that roll-up field during `after insert` or `after update` acts on a stale value. [^1]
+- **Assuming a transaction hits only one operation context.** Upserts and multi-step flows routinely exercise all four save contexts (`before insert`, `before update`, `after insert`, `after update`) in one transaction, breaking triggers that guess context instead of switching on `Trigger.operationType`. [^1] [^5]
+- **Writing non-reentrant update handlers.** A workflow field update at step 12 re-fires `before update` and `after update` triggers one extra time, doubling side effects unless handlers are guarded or idempotent. [^1]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A Salesforce save moves through 19 ordered steps with step 8 writing the row uncommitted and step 18 committing the entire transaction atomically.
+- Before triggers run before custom validation rules and modify `Trigger.new` in memory without consuming a DML statement, while after triggers run with a persisted Id and spend DML budget.
+- One trigger per object switching on `System.TriggerOperation` handles mixed transactions cleanly and avoids nondeterministic firing order across multiple triggers.
+- Architect around save-order side effects: roll-ups recalculate at step 16, workflow field updates trigger one extra update pass, and any unhandled failure rolls back the full transaction.
+
+</KeyTakeaways>
 
 ## What's next
 

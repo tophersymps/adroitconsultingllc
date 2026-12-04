@@ -10,11 +10,20 @@ readTime: "11 min read"
 tags: [Architecture, AI Infrastructure, Testing, AI Agents]
 ---
 
-# Lesson 30: General Systems Architecture: Testing AI Systems: Evals, Golden Sets, Canaries, and Regression
-
 Lesson 29 taught you to test the code you control: mocking callouts, choosing sandboxes, assembling integration suites that prove the seams hold. This lesson moves to the system that sits on the other side of those seams. Your pipelines increasingly call AI systems, and those systems do not behave like Apex. Same input, different output, different quality, different failure modes. The testing discipline that catches a null pointer does not catch a hallucinated URL. This lesson gives you the vocabulary and the practice for testing AI systems: evals, golden sets, canaries, and regression testing. That is how you gain confidence in a model's output, not just in the code that surrounds it.
 
-## Define the terms first
+<TLDR>
+
+- Nondeterministic AI outputs require structured evals (tasks, multiple trials, and graders) instead of single-output assertions that only catch runtime exceptions.
+- Separate capability evals (hard hills to climb from a low pass rate) from regression evals (safety nets that must hold near 100% before shipping).
+- Anchor offline testing in a living golden set built from production traffic, edge cases, and adversarial examples, graded by code or human-calibrated LLM judges.
+- Roll out model and prompt changes through staged canary deployments with session-consistent routing and AI quality metrics alongside latency and error rates.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **Eval (evaluation)**: a structured test for an AI system. You give the system an input, then apply grading logic to its output to measure success. [^1] OpenAI's guidance is blunter: generative AI is variable, so traditional software testing is insufficient, and evals are the way to test your AI system despite that variability. [^2]
 - **Task**: a single test case with defined inputs and success criteria. It is the eval equivalent of one unit test. [^1]
@@ -28,7 +37,7 @@ Lesson 29 taught you to test the code you control: mocking callouts, choosing sa
 - **LLM-as-a-judge**: a model-based grader that scores outputs against a rubric, useful for open-ended answers but nondeterministic and in need of calibration against human graders. [^1]
 - **Evaluation gate**: a release checkpoint that scores a model or agent against a reference set and blocks the release if the score drops below a threshold. Lesson 20 called it the gate in the ML promotion path; the mechanics are the eval-plus-threshold pattern from this lesson. [^2]
 
-## Why AI testing is different from Apex testing
+### Why AI testing is different from Apex testing
 
 Traditional tests assert that code, given an input, produces an expected output. That works because the code is deterministic. An AI system is not. The same prompt can produce different responses across runs, and a response can be wrong in ways that do not crash anything. No exception is thrown when an agent hallucinates a URL. It just answers confidently and incorrectly.
 
@@ -36,7 +45,7 @@ The Anthropic engineering team frames the problem around the properties that mak
 
 That last point matters for architects. The eval is not the customer. The eval is a proxy for the customer. When the two disagree, the proxy is wrong, and you fix the eval, not the model.
 
-## Evals: the unit test for AI
+### Evals: the unit test for AI
 
 An eval is the basic unit of AI testing: an input, grading logic, and a pass-fail or scored result. For simple cases the grading is code. For a coding agent, you run the generated code against a test suite and check that the failing tests now pass without breaking the others. SWE-bench Verified works exactly this way, grading solutions by running the repository's tests, and it is one reason deterministic graders are natural for coding agents. [^1]
 
@@ -44,7 +53,7 @@ For open-ended output, code cannot grade well. You reach for an LLM-as-a-judge: 
 
 The design loop OpenAI recommends has five steps: define the eval objective, collect the dataset, define the metrics, run and compare evals, then continuously evaluate. [^2] The dataset step is where architects earn their keep. Your golden set should mix production data, human-curated examples, and edge cases, and it should include typical cases, edge cases, and adversarial cases. [^2] Two anti-patterns to avoid: biased eval design that does not reproduce production traffic patterns, and relying solely on academic metrics like perplexity or BLEU score, which measure fluency more than task success. [^2]
 
-## Capability evals vs. regression evals
+### Capability evals vs. regression evals
 
 Anthropic splits evals into two jobs that pull in opposite directions. [^1]
 
@@ -56,7 +65,7 @@ The two jobs connect over time. Once a capability eval graduates to a high pass 
 
 ![Capability evals ask what an agent can do well and start at a low pass rate as a hill to climb, while regression evals ask whether the agent still handles everything it used to and expect a near-100 percent pass rate as the safety net](</diagrams/testing-ai-systems-evals-golden-sets-canaries-regression/1-capability-vs-regression.png>)
 
-## The golden set is the anchor
+### The golden set is the anchor
 
 Everything in this lesson depends on the golden set: a curated collection of inputs with known-good outputs, usually reviewed by humans. It is the anchor for offline evaluation, the reference your regression runs compare against. [^2]
 
@@ -64,7 +73,7 @@ Two properties make a golden set trustworthy. First, it must look like productio
 
 Salesforce's Digital Success team runs this discipline in production. They built their answer quality framework on synthetic utterances: realistic but fake customer questions drawn from actual support data, including case logs, web searches, and feedback channels, regularly updated to reflect current issues. [^4] That is a golden set in the wild, and it is the backbone of their evaluations framework.
 
-## Canaries: testing in production, on purpose
+### Canaries: testing in production, on purpose
 
 Offline evals run against a static set. Production traffic is not static, and staging cannot replicate the full distribution of real user prompts. Canary deployment closes that gap. [^3]
 
@@ -76,7 +85,7 @@ Two constraints make AI canaries harder. Outputs are nondeterministic, so you ne
 
 ![A canary deployment moves a new model through 1, 5, 25, 50, and 100 percent of traffic with a metric gate at each step, tracks AI quality signals like hallucination rate and coherence alongside error rate and latency, and reverts to the stable version if the canary crosses a rollback threshold](</diagrams/testing-ai-systems-evals-golden-sets-canaries-regression/2-canary-stages.png>)
 
-## Worked example: the Salesforce Help agent
+### Worked example: the Salesforce Help agent
 
 Salesforce runs an Agentforce agent on its own help site, and it has published exactly the discipline this lesson describes. The numbers are concrete. [^4]
 
@@ -94,17 +103,44 @@ The pattern transfers to any org. The baseline is your regression floor, the tar
 
 ![The five-step discipline Salesforce uses to measure Agentforce answer quality: define quality in one sentence, build the golden set from production, grade with AI and calibrate with people, set a 60 percent baseline and a 75 percent target, and run continuously to reach 76 percent](</diagrams/testing-ai-systems-evals-golden-sets-canaries-regression/3-salesforce-help-agent.png>)
 
-## The pitfalls to avoid
+### Implementing a continuous AI evaluation loop
 
-**Vibe-based evals.** "It seems like it's working" is not an evaluation strategy. OpenAI lists it as an anti-pattern, along with waiting until after you ship to implement evals. [^2] If you cannot state the success criteria for your agent, you cannot test it.
+<Steps>
 
-**A golden set that does not look like production.** A dataset of hand-written happy paths will score beautifully offline and fail on the first real user message. The set has to mirror production traffic patterns, including the awkward inputs. [^2]
+<Step title="Define the evaluation objective and criteria">
 
-**Capability evals used as regression evals.** If your eval suite is a set of hard problems the agent still fails half the time, a score drop means nothing and a score rise means progress. You cannot use that suite to answer "did we break something?" The regression question needs its own suite with a near-100% pass rate. [^1]
+State what a quality outcome means in clear acceptance terms, such as answers being relevant, correct, and complete for the customer's question. [^4]
 
-**Canary without quality signals.** Rolling a model out at 1% and watching only error rate and latency is a software canary wearing an AI costume. Add hallucination rate, coherence, and business signals from the first stage, because a model that looks healthy on the infrastructure dashboards can still be producing worse output. [^3]
+</Step>
 
-**Testing in production when the platform gives you a sandbox.** Salesforce's Agentforce Testing Center is built for this: it generates custom test scenarios and evaluates response accuracy, conversation quality, subagent recognition, action execution, and knowledge retrieval. Running tests consumes requests and credits, and testing agents can modify CRM data, so the guidance is to use it in a sandbox. [^5]
+<Step title="Build a production-representative golden set">
+
+Combine production logs, human-curated expected answers, edge cases, and adversarial prompts, updating the dataset continuously as live user traffic evolves. [^2] [^4]
+
+</Step>
+
+<Step title="Pair deterministic and human-calibrated graders">
+
+Use code graders where outputs are verifiable, and calibrate LLM-as-a-judge rubrics against human reviewers for open-ended responses across multiple trials. [^1] [^2]
+
+</Step>
+
+<Step title="Gate releases with regression and canary rollouts">
+
+Require regression evals to hold near 100% offline in a sandbox, then promote changes through progressive canary traffic slices (1% to 100%) monitored for quality signals and automated rollback. [^1] [^3] [^5]
+
+</Step>
+
+</Steps>
+
+**AI testing mechanisms and what each validates**
+
+| Mechanism | Question answered and target | Key requirement or trade-off |
+| --- | --- | --- |
+| Capability evals | What can the agent do well? Starts low and climbs over time | Measures progress on hard tasks; cannot serve as a regression safety net [^1] |
+| Regression evals | Does it still handle prior tasks? Expects near-100% pass rate | Blocks prompt, model, or tool regressions before release [^1] |
+| Golden set (offline) | How do outputs compare against known-good baselines? | Must mirror real production traffic and be refreshed as issues shift [^2] [^4] |
+| Canary deployment (live) | Does the new version hold up under real user traffic? | Requires session-consistent routing and AI quality signals alongside latency [^3] |
 
 ## Try it
 
@@ -115,6 +151,29 @@ You are designing the test strategy for a payment-disputes Agentforce agent that
 3. Which of your evals are capability evals and which are regression evals, and what pass rate do you expect from each? *(Capability evals target hard dispute scenarios and start low; regression evals cover everything the agent used to handle and should stay near 100%.)* [^1]
 4. A new model version arrives with better dispute reasoning but a higher hallucination rate on knowledge lookups. What gates decide whether it ships? *(The regression suite catches the hallucination regression; a canary at 1% of traffic with quality signals, including LLM-as-a-judge scores on live answers, decides whether to progress to 100%.)* [^1] [^3]
 5. Where in the Salesforce toolchain does the offline part of this run, and why not in production? *(Agentforce Testing Center in a sandbox, because running tests consumes requests and credits and testing agents can modify CRM data.)* [^5]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Vibe-based evals.** "It seems like it's working" is not an evaluation strategy. OpenAI lists it as an anti-pattern, along with waiting until after you ship to implement evals. [^2] If you cannot state the success criteria for your agent, you cannot test it.
+- **A golden set that does not look like production.** A dataset of hand-written happy paths will score beautifully offline and fail on the first real user message. The set has to mirror production traffic patterns, including the awkward inputs. [^2]
+- **Capability evals used as regression evals.** If your eval suite is a set of hard problems the agent still fails half the time, a score drop means nothing and a score rise means progress. You cannot use that suite to answer "did we break something?" The regression question needs its own suite with a near-100% pass rate. [^1]
+- **Canary without quality signals.** Rolling a model out at 1% and watching only error rate and latency is a software canary wearing an AI costume. Add hallucination rate, coherence, and business signals from the first stage, because a model that looks healthy on the infrastructure dashboards can still be producing worse output. [^3]
+- **Testing in production when the platform gives you a sandbox.** Salesforce's Agentforce Testing Center is built for this: it generates custom test scenarios and evaluates response accuracy, conversation quality, subagent recognition, action execution, and knowledge retrieval. Running tests consumes requests and credits, and testing agents can modify CRM data, so the guidance is to use it in a sandbox. [^5]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- AI systems fail without throwing exceptions, so structured evals with defined tasks, multiple trials, and calibrated graders replace traditional deterministic unit assertions.
+- Keep capability evals (the hill to climb) separate from regression evals (the near-100% floor), graduating mastered capability tasks into the regression suite over time.
+- A golden set is only as trustworthy as its alignment with real production traffic, edge cases, and ongoing log curation.
+- Canary deployments close the gap between static offline evals and live production distribution when paired with session-consistent routing and AI quality metrics.
+
+</KeyTakeaways>
 
 ## What's next
 

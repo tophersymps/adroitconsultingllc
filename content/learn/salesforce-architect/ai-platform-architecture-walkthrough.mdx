@@ -10,13 +10,22 @@ readTime: "13 min read"
 tags: [Salesforce, Architecture, CTA, Certifications]
 ---
 
-# Lesson 85: General systems architecture: the architecture of an AI platform, end-to-end walkthrough
-
 Lesson 84 gave you a method for stitching integration, security, data and lifecycle into one design. This lesson takes the method somewhere less familiar. An AI platform is a system in which a model makes decisions at runtime, tools act on the world, and the same input can produce two different outputs. If your architecture experience is platform work, that last property is the one to sit with for a minute, because everything else in this lesson follows from it.
 
 Salesforce's own framework treats agentic systems as a case of the same five pillars rather than a separate discipline. Its position is that the pillars are not split into traditional and agentic concerns, that agentic systems must satisfy the same trust, reliability, operational excellence, resource and cost optimization and fairness requirements as any other enterprise solution, and that they add considerations for autonomous operation. [^6] That is a useful starting posture: an AI platform is an integration problem, a security problem, a data problem and a lifecycle problem, with new content in each.
 
-## Define the terms
+<TLDR>
+
+- Frame an AI platform across seven layers (experience, orchestration, model gateway, context and retrieval, tools and integration, data and evaluation, and platform operations) governed by the same five Well-Architected pillars.
+- Carry user identity from hop one through user-scoped retrieval and tool authorization so probabilistic models cannot surface unauthorized records or escalate privileges.
+- Break multi-agent prompt-injection propagation with hop-by-hop validation, typed interface contracts instead of raw instruction strings, and minimal context transfer.
+- Pair least-privilege tool allowlists, human approval gates on irreversible actions, fixed evaluation sets, full observability spans, and a tested stop path before launch.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Large language model (LLM)**: the probabilistic component that turns a prompt into a response. It is a dependency with a provider, a price and a data handling policy, which is why the model gateway exists.
 - **Prompt journey and response journey**: the two halves of the request path. A prompt travels from the application through the trust layer to the model, and the generated response travels back through the same layer to the application. [^1]
@@ -35,7 +44,7 @@ Salesforce's own framework treats agentic systems as a case of the same five pil
 - **Evaluation set**: a fixed set of inputs with known acceptable outputs, run on every prompt, model or retrieval change so that quality regressions are caught before users find them.
 - **Observability span**: the trace record for one request, carrying prompt identity, model, latency, token count, tool calls and outcome. The framework names observing probabilistic systems as the agentic angle of operational excellence. [^6]
 
-## The layers of an AI platform
+### The layers of an AI platform
 
 Every AI platform I have reviewed can be described with the same seven layers. The names differ; the responsibilities do not.
 
@@ -51,7 +60,7 @@ Every AI platform I have reviewed can be described with the same seven layers. T
 
 The seams between these layers behave like the seams in lesson 84. Provider choice is a security and cost decision. Retrieval scope is a data and security decision. Tool permissions are a security decision that determines the blast radius of a prompt injection. Release cadence is a lifecycle decision that decides how long a bad prompt stays live.
 
-## Follow one request end to end
+### Follow one request end to end
 
 The clearest way to review an AI design is to trace a single request and name the control at each hop. Take a service agent asking the platform to summarize an open case and recommend the next step.
 
@@ -68,7 +77,7 @@ Read the eight hops and the failure modes write themselves. Skip identity at hop
 
 ![The eight hops of one request, from the experience layer to the trace record, with the control each hop adds: identity, role and session context carried at hop one; orchestration choosing the specialist, its context and its tools at hop two; retrieval run as the requesting user rather than a service account at hop three; masking and prompt defense at hop four; the gateway enforcing provider choice, encryption in transit and retention terms at hop five; the response returning through the same path at hop six; the platform deciding tool permission, identity and approval at hop seven; and prompt identity, model, latency, token count, tools invoked and decision taken recorded at hop eight. Identity carried at hop one is what makes hops three and seven enforceable.](</diagrams/ai-platform-architecture-walkthrough/1-eight-hops.png>)
 
-## Trust boundaries in a multi-agent platform
+### Trust boundaries in a multi-agent platform
 
 Salesforce's agentic trust guidance is the most concrete published material on this, and its central claim is worth memorizing: multi-agent architectures compound trust complexity, because when agents communicate, trust propagates through the chain, and an orchestrator manipulated through prompt injection passes the problem to every specialist that receives its context. [^2]
 
@@ -84,7 +93,7 @@ External agents get the same treatment as any outside system. Responses from a t
 
 Protocol design is the other half of this boundary. The Model Context Protocol specifies a client-host-server architecture in which each host can run multiple client instances, each client communicates with exactly one server, and the host controls connection permissions, lifecycle and security policy. Its stated design principles include that servers should not be able to read the whole conversation or see into other servers, that the full conversation history stays with the host, and that cross-server interaction is controlled by the host. [^3] If you are choosing between embedding tools and connecting them over a protocol, that isolation property is the architectural reason to prefer the protocol.
 
-## Cost, latency and the token economy
+### Cost, latency and the token economy
 
 Model work is priced per unit of consumption, and the framework's agentic angle on cost names the three levers: token economy, memory retrieval and the consumption-based cost of agent work. [^6] Two of those are architectural. How much context a design retrieves per request, and how much of it is passed between agents, determine the unit cost of every interaction long before anyone negotiates a rate.
 
@@ -92,7 +101,7 @@ This is lesson 83's discipline again, with a shorter feedback loop. Consumption 
 
 Reliability has its own agentic content. The framework names handling non-determinism, orchestration failures and agent interruptibility as the reliability angle for autonomous systems. [^6] Interruptibility deserves a design answer: which component can stop a running agent mid-task, what state is left behind when it stops, and who is notified. A platform that can start work but cannot cleanly stop it has an operations problem disguised as a feature gap.
 
-## Controls around a probabilistic system
+### Controls around a probabilistic system
 
 Two published sources are worth having in front of a client when they ask how this gets governed.
 
@@ -110,7 +119,7 @@ Strip the vocabulary down and five controls do the work in most designs.
 
 ![Five controls and the failure each one caps: least privilege for tools, a permission set sized to the action rather than the agent's ambition, which caps what a successful prompt injection can achieve; approval gates on irreversible actions such as payments, deletions, external communications and record merges, which cap governance as a document rather than a control; evaluation sets that run the same fixed inputs on every prompt, retrieval or model change so a regression blocks the release, which caps quality by anecdote; trace everything and retain deliberately, recording who asked, what the model saw, what it decided and which tool ran, so the first quality complaint is an investigation rather than an argument; and a stop path with a named owner, documented procedure and tested mechanism, which caps an agent that cannot be stopped.](</diagrams/ai-platform-architecture-walkthrough/3-five-controls.png>)
 
-## Worked example: an AI platform for a service desk
+### Worked example: an AI platform for a service desk
 
 A software company with 40,000 customers wants a case triage assistant. Cases arrive by email and portal. Triaging means classifying the case, proposing an entitlement decision, drafting a first response, and creating a task for an engineer when the case is escalated.
 
@@ -134,21 +143,51 @@ A software company with 40,000 customers wants a case triage assistant. Cases ar
 
 **What it costs to run, and how you would know.** Token spend per case, per week, tracked from the gateway. Draft acceptance rate, measured on edits. Classification agreement with the historical set, measured on every prompt change. Escalation accuracy, sampled monthly. Those four numbers are the whole business case, and each one has a name attached.
 
-## Common failure modes
+### The AI platform control sequence in five steps
 
-**Identity dropped at the first hop.** If the request path does not carry the user, retrieval and tools cannot enforce anything, and the platform quietly becomes a data exfiltration path with good intentions.
+<Steps>
 
-**Trust inherited through the orchestrator.** A specialist acting on raw orchestrator text is a specialist acting on whatever convinced the orchestrator. Validate content at every hop. [^2]
+<Step title="Preserve user identity from hop one">
 
-**Retrieval scoped like a service account.** Broad retrieval produces summaries of records the user cannot open, which is both a security finding and the fastest way to lose a client's confidence.
+Capture the user's identity, role, and session context at the experience layer and propagate it into retrieval queries and tool-execution checks.
 
-**Cost discovered after adoption.** Consumption spend that nobody modeled is the lesson 83 failure in a new costume. Instrument tokens per request from the first pilot week. [^6]
+</Step>
 
-**No evaluation set, so quality is anecdote.** Without a fixed input set, every prompt change is a guess and every complaint is a debate.
+<Step title="Isolate agent and tool boundaries">
 
-**An agent that cannot be stopped.** Interruptibility and a documented stop path belong in the design review, alongside the happy path. [^6]
+Enforce hop-by-hop validation, typed interface contracts, minimal context transfer, and MCP host-controlled server isolation so poisoned text cannot spread across specialists.
 
-**Governance as a document rather than a control.** A policy that says agents must not take irreversible action is not a control. The control is the tool allowlist and the approval gate.
+</Step>
+
+<Step title="Route prompts and responses through one gateway">
+
+Apply sensitive-value masking, prompt defense policies, TLS transport, zero data retention terms, provider routing, and fallback controls at the model gateway.
+
+</Step>
+
+<Step title="Gate tool calls and irreversible actions">
+
+Constrain every tool to a least-privilege permission set and require human approval before irreversible actions such as payments, deletions, external sends, or merges.
+
+</Step>
+
+<Step title="Gate releases and verify stop paths">
+
+Run fixed evaluation sets against every prompt, retrieval, or model change, capture full observability spans, and test the stop procedure to halt a misbehaving agent mid-run.
+
+</Step>
+
+</Steps>
+
+**Probabilistic platform controls and the failures they cap**
+
+| Control | How it is enforced | Failure mode it caps |
+| --- | --- | --- |
+| Least privilege for tools | Permission set scoped strictly to the tool's allowed action | Limits the blast radius of a successful prompt injection |
+| Approval gates on irreversible actions | Human decision before payments, deletions, sends, or merges | Prevents governance from remaining a paper policy |
+| Evaluation sets on every change | Fixed inputs blocking prompt, retrieval, or model releases on regression | Replaces quality-by-anecdote with measurable gating |
+| Deliberate tracing and retention | Observability spans logging user, prompt, context, model, tokens, and tools | Turns quality disputes into reconstructible investigations |
+| Tested stop path | Named owner, documented procedure, and working interrupt mechanism | Prevents an autonomous agent that cannot be halted cleanly |
 
 ## Try it
 
@@ -161,6 +200,31 @@ Pick one process in your organization that a model could assist, and produce the
 5. **The stop path.** Owner, procedure, and the last time it was tested.
 
 Then run one adversarial pass. Ask how a user could get the orchestrator to pass instructions to a specialist, and what the specialist would do if it received them. That test finds the design defect that a happy-path demo never will. [^4]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Identity dropped at the first hop.** If the request path does not carry the user, retrieval and tools cannot enforce anything, and the platform quietly becomes a data exfiltration path with good intentions.
+- **Trust inherited through the orchestrator.** A specialist acting on raw orchestrator text is a specialist acting on whatever convinced the orchestrator; validate content at every hop. [^2]
+- **Retrieval scoped like a service account.** Broad retrieval produces summaries of records the user cannot open, which is both a security finding and the fastest way to lose a client's confidence.
+- **Cost discovered after adoption.** Consumption spend that nobody modeled is the lesson 83 failure in a new costume; instrument tokens per request from the first pilot week. [^6]
+- **No evaluation set, so quality is anecdote.** Without a fixed input set, every prompt change is a guess and every complaint is a debate.
+- **An agent that cannot be stopped.** Interruptibility and a documented stop path belong in the design review alongside the happy path. [^6]
+- **Governance as a document rather than a control.** A policy that says agents must not take irreversible action is not a control; the control is the tool allowlist and the approval gate.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- An AI platform is a seven-layer integration, security, data, and lifecycle architecture built on the same five Well-Architected pillars as any enterprise system.
+- User identity must survive all eight request hops so context retrieval respects sharing rules and tool calls run under least-privilege allowlists.
+- Multi-agent trust requires hop-by-hop content validation, typed interface contracts, minimal context transfer, and host-controlled protocol isolation.
+- Production readiness requires human approval gates for irreversible actions, fixed evaluation sets on every change, full observability spans, token tracking, and a tested stop path.
+
+</KeyTakeaways>
 
 ## What's next
 
