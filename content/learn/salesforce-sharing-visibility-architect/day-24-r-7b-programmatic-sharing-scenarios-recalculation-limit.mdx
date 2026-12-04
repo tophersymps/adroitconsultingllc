@@ -22,7 +22,18 @@ Yesterday you learned to write a single managed share row: the mechanics of the 
 
 That second half, "keep it correct and bounded," is what separates someone who copied a snippet from someone who can architect sharing. Writing a Share row is easy. Knowing when declarative cannot do the job, and then keeping the rows you write correct as data changes and bounded against governor limits, is the architect-level skill this lesson tests.
 
-## When declarative fails: the trigger for writing sharing in code
+<TLDR>
+
+- Escalate to Apex managed sharing only when declarative fails due to runtime-computed logic, external data, or overly complex cross-object rules
+- Managed share rows are persistent and never platform-recalculated, so failing to delete stale rows creates phantom grants
+- Use the compute-diff-reconcile pattern to query existing rows by custom `RowCause` and batch insert and delete only the delta
+- Keep declarative sharing for the static majority and isolate custom code to the dynamic edge using batched DML or `Batchable` chunks
+
+</TLDR>
+
+## Deep Dive
+
+### When declarative fails: the trigger for writing sharing in code
 
 Sharing rules express a fixed relationship. A criteria-based sharing rule says: when a record's field values match these criteria, grant this public group this access level. That works beautifully when the criterion is a value at rest, sitting in a field, unchanged by computation. The rule builder reads the field, evaluates the match, and the platform recalculates the grant whenever records change. No code anywhere.[^2]
 
@@ -38,7 +49,7 @@ Third, rules too complex for the share-rule builder. When the access requirement
 
 When the requirement falls into one of these three, declarative sharing fails, and Apex managed sharing is the tool to reach for. The deciding question you should ask in any scenario is: can a criteria-based sharing rule, a public group, a team, or a change to OWD express this grant? If yes, declarative is almost always the better answer. If no, because the deciding condition is computed, external, or too complex, you write the grant yourself.[^2]
 
-## Apex managed sharing is the answer when the rule builder cannot
+### Apex managed sharing is the answer when the rule builder cannot
 
 Let me name the tool directly, because the first quiz question turns on it. When access depends on a value computed from an external integration, and the share-rule builder cannot express that condition, the correct solution is Apex managed sharing with a scheduled or triggered reconciliation of the Share rows.[^3]
 
@@ -48,7 +59,7 @@ Now I want to preempt the tempting wrong answers on the exam. A criteria-based s
 
 This is also the moment to remember the rule from yesterday that constrains all of this. Apex managed sharing can only grant access; it can never restrict it. Share rows add to the union of grants and never remove anything. So the scenario this lesson serves is always a grant-side requirement: users who must gain access that declarative cannot express. If a scenario is about hiding records, Apex managed sharing is the wrong tool regardless of how dynamic the data is.[^4]
 
-## Recalculation is the code's responsibility, not the platform's
+### Recalculation is the code's responsibility, not the platform's
 
 Here is the divide that makes managed sharing a discipline rather than a one-liner. Sharing rules are platform-recalculated. When a record leaves a rule's criteria, the platform automatically deletes the rule-generated share row; when it enters the criteria, the platform adds it. The recency of the grant is maintained for you, invisibly, by Salesforce. Declarative sharing is self-healing by construction.[^2]
 
@@ -62,7 +73,7 @@ The term the exam uses for keeping this in sync is recalculation: the periodic o
 
 ![Sharing rules are platform-recalculated and self-healing, while Apex managed share rows are physical and persistent, so recalculation is the code's job and neglecting it creates a phantom grant.](</diagrams/day-24-r-7b-programmatic-sharing-scenarios-recalculation-limit/2-rules-vs-managed-recalculation.png>)
 
-## The compute-diff-reconcile pattern: keep the table minimal and correct
+### The compute-diff-reconcile pattern: keep the table minimal and correct
 
 When a grant is data-derived, the recurrence is the whole game. The pattern that keeps a managed-sharing system correct and bounded has three steps, and you should be able to describe them cold.
 
@@ -76,7 +87,7 @@ Third, reconcile the delta. Insert the rows that are new, delete the rows that a
 
 The reason this pattern matters for both correctness and limits is that it touches only what changed. You do not delete and reinsert every share, which would churn the table and burn DML. You do not insert unconditionally, which would create duplicates and bloat the table. You reconcile the delta, and the table stays minimal because it always expresses exactly the current computation.
 
-## Governor limits: why the delta approach is not optional
+### Governor limits: why the delta approach is not optional
 
 The compute-diff-reconcile pattern is not just tidy; it is how you stay inside Apex governor limits, and that is the subject of the third quiz question. Managed share DML counts against the same per-transaction governor limits as any other DML, and it is easy to blow them apart if you write sharing code naively.[^7]
 
@@ -90,7 +101,7 @@ Let me also name the wrong answers on this question so you are ready. Inserting 
 
 Keep in mind that DML limits are per-transaction, so a batch class gives you breathing room. A batchable class processes records in batches, each batch being its own transaction, which resets the per-transaction governors. That is why the directive pairs "scheduled batch" with "triggered": for large data sets or scheduled recalculation, a batch job that reconciles each chunk in its own transaction is the scale-safe shape. Within a single trigger transaction, batch your inserts and deletes and reconcile only the delta.[^7]
 
-## Combining with declarative: rules for the static part, Apex for the dynamic remainder
+### Combining with declarative: rules for the static part, Apex for the dynamic remainder
 
 A senior answer to a programmatic sharing scenario never goes full custom. The architect instinct is to minimize the surface area of code, because code is where bugs, limits, and missed recalculation live. So the design rule is: use rules, groups, and teams for the static portion of the access story, and reserve Apex managed sharing for the dynamic remainder that declarative genuinely cannot express.
 
@@ -100,7 +111,7 @@ That split makes the system smaller, cheaper, and safer. Fewer managed share row
 
 The corollary is to avoid redundant shares entirely. Do not create a managed share on a record the target already accesses through OWD, a rule, the hierarchy, or the owner relationship. A share row that adds nothing is pure waste: it occupies storage, it counts against DML, and it must be reconciled forever. Before you insert, ask whether the target already has that access from any declarative source. If they do, the insert is redundant and you should drop it. And dedupe your targets: if two data paths both resolve to the same user, insert one row, not two, and avoid circular sharing where, say, two records share each other with no net benefit.
 
-## A management query and RowCause: how you keep programmatic sharing auditable
+### A management query and RowCause: how you keep programmatic sharing auditable
 
 None of the reconcile step works without a way to identify the rows your code created, and that is RowCause. Because you tag every managed share with a custom reason value of your choice, such as PartnershipSharing__c or ReviewerAccess__c, you can query exactly your rows, change them together, and delete them together. Yesterday you learned what RowCause is; today you rely on it as the key to the entire management story.[^3]
 
@@ -108,17 +119,7 @@ The management query takes the form: delete or query the Share rows WHERE RowCau
 
 That management query is also your recalculation scope. When you run the reconcile step, the diff is: what should the rows with RowCause = 'MyReason__c' look like right now, given the current data, versus what they actually are. Querying by RowCause returns exactly the rows you are responsible for, and you reconcile those against the computed answer. It is the linchpin that turns "first, second, third" into a repeatable job you can run on demand, nightly, or in a trigger, always resetting the table to match the current computation.
 
-## Configuration walkthrough: implementing a triggered shared-reconciliation
-
-Here is the numbered path you would follow in a real build to implement managed sharing that stays correct and bounded. It matches the directive's walkthrough step for step.
-
-1. **Confirm the requirement genuinely cannot be met declaratively.** Before writing any code, test the scenario against the rule builder, public groups, teams, and related-record sharing. If a criteria-based sharing rule, a team, or a related-record grant covers the static part, use it. Only the runtime-computed, external, or overly complex remainder earns a custom share. Document that decision; it is the honest justification for the code you are about to write.
-2. **Decide the trigger: a trigger or a scheduled batch.** For changes your own data drives, a trigger on the deciding object catches the change and reconciles the affected records in the same transaction. For large or periodic recomputation, or when the deciding data arrives from outside in bulk, a scheduled batch (a Schedulable that launches a Batchable) reconciles in chunks, each its own transaction, and stays inside governor limits. Choose the shape that matches how the deciding data arrives.
-3. **Implement the reconcile.** In the trigger or the batch, compute the desired set of target users and access levels from the current data. Query the existing managed share rows for the affected records filtered by your custom RowCause. Compare the two, build the insert list for the missing rows and the delete list for the stale rows, and issue both DML operations in batches within the transaction.
-4. **Use custom RowCause values and a management query.** Patiently tag every managed share with the custom reason value you defined, like ReviewerAccess__c. This is what makes step 3's diff and delete possible. Keep the management query in the codebase, delete WHERE RowCause = 'ReviewerAccess__c', so you can purge every programmatic share on demand, for a refactor or a data reset, without touching declarative grants.
-5. **Validate with runAs tests.** Write Apex tests that run under System.runAs of a target user and assert that access appears only after the reconcile inserts the row, and disappears after the reconcile deletes it. Change the deciding data, re-run the reconcile, and assert the delta moved exactly as expected: the stale user lost access, the new user gained it, and neither redundant nor duplicate rows exist. That round trip is your proof that the recalculation is correct.
-
-## Worked example: the risk-tier analyst
+### Worked example: the risk-tier analyst
 
 Consider a financial services client. A custom object, CaseReview__c, stores an investigation case. An external risk platform, via a scheduled integration, writes a tier value into a field, Tier__c, every night. The requirement: each case must be visible to the manager responsible for its tier, where the tier-to-manager mapping lives in the external system and changes as the risk model is recalibrated. The OWD on CaseReview__c is Private.
 
@@ -132,13 +133,70 @@ Now trace a single case. It sits in tier two, mapped to a manager we will call A
 
 That is recalculation working. If the batch instead only inserted and never deleted, Amara would keep access to tier-two cases long after tier two left her remit, a phantom grant nobody decided on. The symmetric insert-and-delete is what keeps access current and the table bounded, and it is the exact behavior the exam's recalculation questions reward.
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 On the exam, the programmatic-sharing-scenarios questions reward four facts. First, recognition: when a grant depends on runtime-computed logic, external data, or rules too complex for the builder, declarative fails and Apex managed sharing with reconciliation is the answer. Second, recency: managed share rows are physical and persistent, so the platform will not recalculate them, and your code must insert and delete as data changes. Third, limits: managed-share DML counts against governor limits, so you reconcile the delta in batches within a single transaction or a batch job, never per record in a tight loop. Fourth, restraint: you combine declarative for the static part and Apex for only the dynamic edge, and you avoid redundant and circular shares.
 
 In a real build, the discipline the requirement names, keeping sharing correct and bounded, is the whole job. Correct means the table expresses the current computation: every desired grant present, every stale grant gone, nothing redundant. Bounded means the table stays small: only the dynamic edge is custom, only the delta is touched, and RowCause (a custom reason) gives you a management query to purge on demand. The architect who runs a managed-sharing design without that symmetric reconcile is building a system that leaks access by neglect, exactly the phantom-grant failure the exam wants you to anticipate and prevent.
 
-## Exam traps to avoid
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Rule out declarative sharing options first">
+
+Confirm that criteria-based sharing rules, public groups, teams, and related-record sharing cannot cover the dynamic requirement, and keep static grants declarative.
+
+</Step>
+
+<Step title="Choose trigger vs. scheduled batch execution">
+
+Use a trigger for real-time in-transaction field changes and a `Schedulable` plus `Batchable` job for large data sets or bulk external integrations so each chunk resets governors.
+
+</Step>
+
+<Step title="Compute the desired set and reconcile the delta">
+
+Compute the required Share rows from current data, query existing rows filtered by your custom `RowCause`, and batch insert only missing rows and delete only stale rows.
+
+</Step>
+
+<Step title="Tag rows with a custom RowCause for audits">
+
+Attach a dedicated custom sharing reason (such as `ReviewerAccess__c`) to every programmatic Share row so management queries can isolate and purge only code-managed grants.
+
+</Step>
+
+<Step title="Verify grant and revocation symmetry in runAs tests">
+
+Assert under `System.runAs` that target users gain access after reconciliation and lose access when deciding data changes, with zero stale or duplicate rows left behind.
+
+</Step>
+
+</Steps>
+
+**Declarative sharing rules vs. Apex managed sharing recalculation**
+
+| Dimension | Declarative Sharing Rules | Naive Per-Record Apex Sharing | Compute-Diff-Reconcile Apex Sharing |
+| --- | --- | --- | --- |
+| When to Use | Static field criteria or ownership grants | Anti-pattern; avoid in production | Runtime-computed, external, or complex cross-object grants |
+| Recalculation Ownership | Automatic and self-healing by platform | Often insert-only; leaks phantom grants | Code computes desired set and deletes stale `RowCause` rows |
+| DML & Governor Impact | Platform-managed outside Apex DML caps | Hits per-transaction DML limits in loops | Single batched insert and delete for the delta, or `Batchable` chunks |
+| Share Table Footprint | Minimal platform-managed rules | Bloated with duplicates and stale rows | Minimal; avoids redundant shares and covers only the dynamic edge |
+
+## Configuration walkthrough: implementing a triggered shared-reconciliation
+
+Here is the numbered path you would follow in a real build to implement managed sharing that stays correct and bounded. It matches the directive's walkthrough step for step.
+
+1. **Confirm the requirement genuinely cannot be met declaratively.** Before writing any code, test the scenario against the rule builder, public groups, teams, and related-record sharing. If a criteria-based sharing rule, a team, or a related-record grant covers the static part, use it. Only the runtime-computed, external, or overly complex remainder earns a custom share. Document that decision; it is the honest justification for the code you are about to write.
+2. **Decide the trigger: a trigger or a scheduled batch.** For changes your own data drives, a trigger on the deciding object catches the change and reconciles the affected records in the same transaction. For large or periodic recomputation, or when the deciding data arrives from outside in bulk, a scheduled batch (a Schedulable that launches a Batchable) reconciles in chunks, each its own transaction, and stays inside governor limits. Choose the shape that matches how the deciding data arrives.
+3. **Implement the reconcile.** In the trigger or the batch, compute the desired set of target users and access levels from the current data. Query the existing managed share rows for the affected records filtered by your custom RowCause. Compare the two, build the insert list for the missing rows and the delete list for the stale rows, and issue both DML operations in batches within the transaction.
+4. **Use custom RowCause values and a management query.** Patiently tag every managed share with the custom reason value you defined, like ReviewerAccess__c. This is what makes step 3's diff and delete possible. Keep the management query in the codebase, delete WHERE RowCause = 'ReviewerAccess__c', so you can purge every programmatic share on demand, for a refactor or a data reset, without touching declarative grants.
+5. **Validate with runAs tests.** Write Apex tests that run under System.runAs of a target user and assert that access appears only after the reconcile inserts the row, and disappears after the reconcile deletes it. Change the deciding data, re-run the reconcile, and assert the delta moved exactly as expected: the stale user lost access, the new user gained it, and neither redundant nor duplicate rows exist. That round trip is your proof that the recalculation is correct.
+
+## Exam Traps
+
+<Callout kind="warning">
 
 **Managed-share recalculation is manual.** Forgetting to delete stale shares when the underlying data changes leaves phantom access: users keep access long after the reason for it vanished. The platform recalculates rules, never managed rows. Your code must delete the stale rows in the same pass that inserts the new ones.
 
@@ -146,19 +204,32 @@ In a real build, the discipline the requirement names, keeping sharing correct a
 
 **Using managed sharing for what a rule already handles is unnecessary complexity.** If a sharing rule, public group, team, or related-record grant covers a requirement, that declarative mechanism is free, self-recalculated, and self-healing. Reaching for Apex managed sharing anyway adds code, limits, and phantom-grant risk with no benefit. Reserve the code for the dynamic edge only.
 
+</Callout>
+
 ## Try it yourself
 
 In a sandbox, build a custom object, Review__c, with an OWD of Private and a lookup field Approver__c to User. Write a batchable class that computes one Edit share per Review__c record for its Approver__c user, tags it with a custom RowCause ReviewAccess__c, queries the existing ReviewAccess__c rows, diffs them against the computed desire, and inserts the missing and deletes the stale in batched DML. Run it, confirm each review has exactly one managed row for its current approver, and confirm under System.runAs of the approver that the user can query the record. Now change Approver__c on one review to a different user and re-run the batch. Confirm the old approver lost access, the new one gained it, and querying Review__Share by RowCause ReviewAccess__c shows no stale and no duplicate row. Finally, deliberately insert one unconditional share in a per-record trigger and watch it blow the per-transaction DML limit on a large batch: that failure is the governor constraint this lesson is about.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Escalate to Apex managed sharing only when declarative tools fail due to runtime-computed logic, external data, or overly complex cross-object conditions.
+- Managed share rows are physical records that the platform never recalculates automatically, so your code must delete stale rows to prevent phantom grants.
+- Reconcile with the compute-diff-reconcile pattern (querying by custom `RowCause` and batching delta inserts and deletes) or `Batchable` chunks to stay inside governor limits.
+- Pair declarative sharing for static access with Apex managed sharing strictly for the dynamic edge, avoiding redundant or circular share rows.
+
+</KeyTakeaways>
 
 ## What's next
 
 Tomorrow you leave the internal user model entirely and move to lesson 25, which covers external users. You will work with the Guest User, the licensing that governs Experience Cloud access, and the sharing mechanisms that serve a portal audience: Sharing Sets and Sharing Groups. Where this lesson was about code managing internal grants, lesson 25 is about how declarative sharing extends to authenticated users beyond your internal user base, and the constraints those external licenses place on the architect. The course continues in syllabus order toward the full Platform Sharing and Visibility Architect exam coverage.[^1]
 
 [^1]: Salesforce Certified Platform Sharing and Visibility Architect exam guide, Domain: Access to Records, objective r-7b: "Given a scenario, determine when programmatic sharing is required and how to keep it correct and bounded."
-[^2]: Salesforce Apex Developer Guide, "Understanding Apex Managed Sharing," https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_concepts.htm
-[^3]: Salesforce Apex Developer Guide, "Using Apex Managed Sharing to Share Records," https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_creating_using_apex_managed_sharing.htm
-[^4]: Salesforce Help, "Control Who Sees What," https://help.salesforce.com/s/articleView?id=platform.security_data_access.htm
-[^5]: Salesforce Apex Developer Guide, "Sharing Reasons," https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_sharing_reasons.htm
-[^6]: Salesforce Apex Developer Guide, "Execution Governors and Limits," https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_transaction_statements_governor_limits.htm
-[^7]: Salesforce Apex Developer Guide, "Batch Apex," https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_batch_apex.htm
-[^8]: Salesforce Help, "Sharing Considerations," https://help.salesforce.com/s/articleView?id=platform.security_sharing_considerations.htm&type=5&language=en_US
+[^2]: Salesforce Apex Developer Guide, "Understanding Apex Managed Sharing," [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_concepts.htm)
+[^3]: Salesforce Apex Developer Guide, "Using Apex Managed Sharing to Share Records," [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_creating_using_apex_managed_sharing.htm)
+[^4]: Salesforce Help, "Control Who Sees What," [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_data_access.htm)
+[^5]: Salesforce Apex Developer Guide, "Sharing Reasons," [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_bulk_sharing_sharing_reasons.htm)
+[^6]: Salesforce Apex Developer Guide, "Execution Governors and Limits," [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_transaction_statements_governor_limits.htm)
+[^7]: Salesforce Apex Developer Guide, "Batch Apex," [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_batch_apex.htm)
+[^8]: Salesforce Help, "Sharing Considerations," [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_considerations.htm&type=5&language=en_US)

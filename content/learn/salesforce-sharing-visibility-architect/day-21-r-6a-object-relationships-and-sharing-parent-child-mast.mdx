@@ -21,7 +21,18 @@ Yesterday you chose between teams, roles, and groups to satisfy a record access 
 
 This is the objective where the exam stops asking what a sharing mechanism does and starts asking whether the objects you modeled can even express the access you need. Two objects can hold the same data and share it completely differently depending on whether you linked them with a master-detail relationship or a lookup. The relationship you choose at design time becomes a security decision that is expensive to reverse later. Get it right up front and the sharing model falls into place. Get it wrong and you are fighting the data model for the rest of the project.
 
-## The two relationship families and what they do to access
+<TLDR>
+
+- Master-detail sets the detail OWD to Controlled by Parent, removes the child Owner field, and locks child visibility to the master
+- Lookup keeps parent and child sharing independent with no automatic access flow in either direction
+- Implicit sharing is built in only for supported standard pairs (such as Account with Contact, Case, Opportunity, Order, Contract), never custom objects
+- Roll-up summary fields require master-detail and expose aggregate totals on the master even to users who cannot open child records
+
+</TLDR>
+
+## Deep Dive
+
+### The two relationship families and what they do to access
 
 Salesforce gives you two main ways to link a parent object to a child object, and they behave differently for deletion, required fields, and, most importantly for this exam, sharing.[^2]
 
@@ -33,7 +44,7 @@ That single difference, whether the child has its own owner, drives almost every
 
 ![Master-detail couples the child to the parent so access flows from master to detail, while a lookup keeps each object shared independently with no access flow between them](</diagrams/day-21-r-6a-object-relationships-and-sharing-parent-child-mast/1-access-flow-master-detail-vs-lookup.png>)
 
-## Controlled by Parent: the sharing contract of master-detail
+### Controlled by Parent: the sharing contract of master-detail
 
 When you create a master-detail relationship, the organization-wide default for the detail object is set to Controlled by Parent. This is the mechanism that makes the child follow the parent. Under Controlled by Parent, a user's access to a detail record is determined entirely by their access to the master record. Grant a user access to the master and they can see the related detail records. Restrict the master and the details stay hidden. There is no separate sharing decision to make for the child, because the child has no owner and no sharing rules of its own.[^2]
 
@@ -41,7 +52,7 @@ The practical consequence is that you cannot widen a child's access independentl
 
 This coupling is why the first quiz question in this lesson resolves the way it does. If the requirement is that access to a child object must exactly mirror access to its parent and can never diverge, master-detail is the only relationship that enforces that. A lookup relationship keeps access independent, which is the opposite of the requirement. A junction object and an external lookup both introduce their own sharing behavior, but neither couples child access to the parent the way Controlled by Parent does.
 
-## Lookup: independent sharing per object
+### Lookup: independent sharing per object
 
 A lookup relationship does not propagate access in either direction. Access to a parent record does not grant access to its lookup children, and access to a lookup child does not grant access to its parent. Each object is shared independently, governed by its own organization-wide default and its own sharing rules.[^2]
 
@@ -49,7 +60,7 @@ This is the second quiz question in this lesson. A user can read a parent Accoun
 
 The independence of lookup sharing is both a strength and a trap. It is a strength when you need to grant access to a child without exposing the parent, or to a parent without exposing the child. It is a trap when you assume a parent grant covers the children, because it does not. The exam loves this trap because it is the most common real-world mistake: an architect shares the parent, then discovers the children are still locked down.
 
-## Implicit sharing: the built-in exception for standard relationships
+### Implicit sharing: the built-in exception for standard relationships
 
 There is one place where access does flow between a parent and its children without a sharing rule, and that is implicit sharing. Implicit sharing is a built-in mechanism that automatically grants users access to parent records if they can access related child records, and vice versa. It applies only to standard relationships, and it exists for specific object pairs.[^3]
 
@@ -63,13 +74,13 @@ Implicit sharing also covers specific standard pairs beyond accounts and their c
 
 The key point for the exam is that implicit sharing is a narrow, built-in exception, not a general rule. It exists for standard relationships like Account to Contact, Case, Opportunity, Order, and Contract. It does not apply to custom objects. For custom objects, the only ways to couple access across a relationship are master-detail (Controlled by Parent) or an explicit sharing rule with the related record option.
 
-## Related record sharing: extending access to related records
+### Related record sharing: extending access to related records
 
 When you need access to flow across a relationship that is not a master-detail, you can use a sharing rule with the related record option. A related record sharing rule grants users access to records related to records they already have access to. This is the explicit mechanism that couples access for lookup relationships, where implicit sharing does not apply.
 
 The distinction matters. Implicit sharing is automatic and limited to standard relationships. Related record sharing is explicit, configurable, and available for custom objects. If you need a user who can read a parent to also read its lookup children, you build a sharing rule that targets the related records. This is the architect's tool for recreating the coupling of master-detail on top of a lookup, with the flexibility to choose exactly which related records and which access level.
 
-## Roll-up summary fields: the data exposure trade-off
+### Roll-up summary fields: the data exposure trade-off
 
 A roll-up summary field calculates a value from related records, such as those in a related list. You create it on a master record to display a value based on fields in detail records. The detail record must be related to the master through a master-detail relationship. You can count the number of detail records, or calculate the sum, minimum, or maximum of a field in the detail records.[^4]
 
@@ -79,7 +90,7 @@ This is a real data-exposure consideration. Consider an account with a roll-up S
 
 The exam wants you to design around this. When you place a roll-up on a master, ask what the aggregate reveals. If the child data is sensitive and the total is sensitive, a roll-up on a broadly shared master is a leak. You may need to restrict access to the master, move the roll-up to a less shared object, or accept the exposure because the aggregate is not sensitive.
 
-## Relationship choice is a security decision
+### Relationship choice is a security decision
 
 The core architect judgment in this lesson is that choosing master-detail versus lookup is a security decision, not just a data modeling decision. The two relationships express two different sharing philosophies.
 
@@ -93,7 +104,7 @@ The decision rule is straightforward. If the requirement is that child access mu
 
 ![A decision tree: if child access must mirror parent access and never diverge, choose master-detail with Controlled by Parent; otherwise choose lookup for independent sharing, with roll-up summary fields forcing master-detail and child owner or sharing needs forcing lookup](</diagrams/day-21-r-6a-object-relationships-and-sharing-parent-child-mast/3-relationship-choice-decision-rule.png>)
 
-## Conversion rules: why relationship choice is hard to reverse
+### Conversion rules: why relationship choice is hard to reverse
 
 The reason you must make this decision with sharing in mind from the start is that converting between relationship types carries data and sharing impacts. The conversion rules are worth memorizing because they are a favorite exam trap.[^5]
 
@@ -106,6 +117,60 @@ There is also a hard constraint on creating master-detail relationships: you can
 The practical lesson is that relationship choice is a design-time decision with real migration cost. If you build a lookup and later decide you need Controlled by Parent, you must ensure every record has a value in the lookup field, and you will change the child's OWD. If you build a master-detail and later decide you need independent child sharing, you must first remove any roll-up summary fields, and you will change the child's OWD to public read/write. Design with sharing in mind from the start and you avoid both migrations.
 
 ![Conversion rules: master-detail converts to lookup only if no roll-up summary fields exist, and lookup converts to master-detail only if the lookup field has a value in every record, with a hard constraint against creating a master-detail on an object that already contains data](</diagrams/day-21-r-6a-object-relationships-and-sharing-parent-child-mast/4-conversion-rules.png>)
+
+### Worked example: a project with mixed access requirements
+
+Consider a consulting project that tracks engagements and the deliverables produced for each one. An Engagement record has a set of Deliverable records. The requirement is that anyone who can read an Engagement must be able to read its deliverables, and the deliverables must never be accessible without the engagement. This is a textbook master-detail case. You create a master-detail relationship from Deliverable to Engagement, the Deliverable OWD becomes Controlled by Parent, and access to deliverables follows access to engagements automatically. You can even add a roll-up SUM on Engagement that totals the value of its deliverables, and every user who can read the engagement sees the total.
+
+Now add a second requirement. A separate set of users, the external reviewers, must be able to read individual deliverables without seeing the engagement's financial roll-up total. This breaks the master-detail model, because under Controlled by Parent you cannot grant a user access to a deliverable without granting access to the engagement, and the roll-up total is on the engagement. You have two options. You can move the financial total off the engagement onto a separate object that the reviewers cannot read, keeping the master-detail for the deliverables. Or you can convert the relationship to a lookup, give Deliverable its own OWD and sharing rules, and use a related record sharing rule to grant engagement readers access to the deliverables. The second option is more flexible but more work, and it requires every deliverable to have a value in the lookup field before you can convert.
+
+This is the architect's trade-off in miniature. The master-detail is simple and automatic but inflexible, and it couples the roll-up exposure to the parent's sharing. The lookup is flexible but requires explicit sharing configuration for each object. The right choice depends on which requirement is more important: the automatic coupling or the independent control.
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Decide whether child access mirrors or diverges">
+
+Determine if the child object must always mirror parent access (choose master-detail with Controlled by Parent) or requires independent ownership and sharing rules (choose lookup).
+
+</Step>
+
+<Step title="Align OWD and ownership with the relationship">
+
+For master-detail, configure sharing on the master so detail records follow automatically; for lookup, configure each object's OWD and sharing rules independently.
+
+</Step>
+
+<Step title="Add explicit related-record or implicit sharing">
+
+Rely on built-in implicit sharing only for supported standard pairs, and build an explicit related-record sharing rule when lookup children must follow parent access.
+
+</Step>
+
+<Step title="Audit roll-up summary fields for aggregate exposure">
+
+Verify that any roll-up summary field on a master object does not expose sensitive aggregate totals to users who cannot open the underlying detail records.
+
+</Step>
+
+<Step title="Test parent sharing changes against child visibility">
+
+Validate in a sandbox that changing parent sharing cascades to master-detail children and leaves independent lookup children unaffected unless related-record sharing applies.
+
+</Step>
+
+</Steps>
+
+**Master-detail vs. lookup relationship sharing properties**
+
+| Dimension | Master-Detail Relationship | Lookup Relationship |
+| --- | --- | --- |
+| Child Owner Field | None; automatically owned by the master record owner | Independent Owner field on the child record |
+| Child OWD & Rules | Controlled by Parent; no independent sharing rules, manual sharing, or queues | Independent OWD, sharing rules, manual sharing, and queues |
+| Access Propagation | Automatic parent-to-child coupling | None by default; requires related-record sharing rule or standard implicit sharing |
+| Roll-Up Summary Fields | Supported on master (count, sum, min, max) | Not supported |
+| Conversion Constraint | Converts to lookup only when no roll-up summary fields exist | Converts to master-detail only when every record has a populated lookup value |
 
 ## Configuration walkthrough: choosing and configuring the relationship
 
@@ -121,19 +186,9 @@ Here is the numbered decision path you would follow in a real scenario.
 
 5. **Test that changing parent sharing correctly cascades to the children.** For master-detail, changing the master's sharing should change the children's access. For lookup, changing the parent's sharing should not change the children's access. Verify both behaviors in a sandbox before you rely on them.
 
-## Worked example: a project with mixed access requirements
+## Exam Traps
 
-Consider a consulting project that tracks engagements and the deliverables produced for each one. An Engagement record has a set of Deliverable records. The requirement is that anyone who can read an Engagement must be able to read its deliverables, and the deliverables must never be accessible without the engagement. This is a textbook master-detail case. You create a master-detail relationship from Deliverable to Engagement, the Deliverable OWD becomes Controlled by Parent, and access to deliverables follows access to engagements automatically. You can even add a roll-up SUM on Engagement that totals the value of its deliverables, and every user who can read the engagement sees the total.
-
-Now add a second requirement. A separate set of users, the external reviewers, must be able to read individual deliverables without seeing the engagement's financial roll-up total. This breaks the master-detail model, because under Controlled by Parent you cannot grant a user access to a deliverable without granting access to the engagement, and the roll-up total is on the engagement. You have two options. You can move the financial total off the engagement onto a separate object that the reviewers cannot read, keeping the master-detail for the deliverables. Or you can convert the relationship to a lookup, give Deliverable its own OWD and sharing rules, and use a related record sharing rule to grant engagement readers access to the deliverables. The second option is more flexible but more work, and it requires every deliverable to have a value in the lookup field before you can convert.
-
-This is the architect's trade-off in miniature. The master-detail is simple and automatic but inflexible, and it couples the roll-up exposure to the parent's sharing. The lookup is flexible but requires explicit sharing configuration for each object. The right choice depends on which requirement is more important: the automatic coupling or the independent control.
-
-## Try it yourself
-
-Open a sandbox and build a small model with two custom objects, Parent and Child. Create a master-detail relationship from Child to Parent and confirm the Child OWD is Controlled by Parent. Grant a test user access to a Parent record and confirm they can see its Child records. Now create a second custom object, LookupChild, with a lookup relationship to Parent. Grant the same user access to the Parent and confirm they cannot see the LookupChild records. Add a roll-up SUM field on Parent that totals a numeric field on Child, and confirm the test user sees the total even though they cannot open the individual Child records. Then try converting the lookup to a master-detail and observe the OWD change and the requirement that every record has a value in the lookup field.
-
-## Exam traps to avoid
+<Callout kind="warning">
 
 **Lookup relationships do not propagate access.** Assuming a parent grant gives lookup-child access is the most common error. Each object in a lookup relationship shares independently, and the child's OWD and sharing rules govern its own records.
 
@@ -143,12 +198,29 @@ Open a sandbox and build a small model with two custom objects, Parent and Child
 
 **Conversion is not free.** You cannot convert a lookup to a master-detail unless every record has a value in the lookup field, and you cannot convert a master-detail to a lookup if roll-up summary fields exist. Relationship choice is a design-time decision with real migration cost.
 
+</Callout>
+
+## Try it yourself
+
+Open a sandbox and build a small model with two custom objects, Parent and Child. Create a master-detail relationship from Child to Parent and confirm the Child OWD is Controlled by Parent. Grant a test user access to a Parent record and confirm they can see its Child records. Now create a second custom object, LookupChild, with a lookup relationship to Parent. Grant the same user access to the Parent and confirm they cannot see the LookupChild records. Add a roll-up SUM field on Parent that totals a numeric field on Child, and confirm the test user sees the total even though they cannot open the individual Child records. Then try converting the lookup to a master-detail and observe the OWD change and the requirement that every record has a value in the lookup field.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Master-detail relationships set child OWD to Controlled by Parent, remove the child Owner field, and bind child visibility strictly to the master record.
+- Lookup relationships keep each object's OWD and sharing independent, propagating nothing unless you add an explicit related-record sharing rule or rely on standard implicit sharing.
+- Roll-up summary fields require master-detail and display computed totals on the master even to users who cannot open individual detail records.
+- Converting between master-detail and lookup carries strict data prerequisites and OWD side effects, making relationship choice a foundational security decision.
+
+</KeyTakeaways>
+
 ## What's next
 
 Tomorrow, in lesson 22, you move from the mechanics of individual relationships to relationship scenarios: which relationships propagate access, the cumulative impact of multiple relationships on a sharing model, and how record types interact with access. You will take the master-detail versus lookup decision you made today and apply it across a full data model, where several relationships compound into a sharing outcome you have to reason about as a whole.
 
 [^1]: Salesforce Certified Platform Sharing and Visibility Architect exam guide, Domain: Access to Records, objective r-6a: "Given a scenario, determine the correct object relationships that support record access sharing requirements."
-[^2]: Salesforce Help, "Object Relationships Overview," https://help.salesforce.com/s/articleView?id=platform.overview_of_custom_object_relationships.htm
-[^3]: Salesforce Help, "Implicit Sharing," https://help.salesforce.com/s/articleView?id=platform.sharing_across_objects.htm
-[^4]: Salesforce Help, "Roll-Up Summary Field," https://help.salesforce.com/s/articleView?id=platform.fields_about_roll_up_summary_fields.htm
-[^5]: Salesforce Help, "Considerations for Object Relationships," https://help.salesforce.com/s/articleView?id=platform.relationships_considerations.htm
+[^2]: Salesforce Help, "Object Relationships Overview," [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.overview_of_custom_object_relationships.htm)
+[^3]: Salesforce Help, "Implicit Sharing," [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.sharing_across_objects.htm)
+[^4]: Salesforce Help, "Roll-Up Summary Field," [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.fields_about_roll_up_summary_fields.htm)
+[^5]: Salesforce Help, "Considerations for Object Relationships," [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.relationships_considerations.htm)

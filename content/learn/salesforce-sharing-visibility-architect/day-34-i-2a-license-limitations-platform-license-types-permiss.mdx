@@ -16,7 +16,19 @@ This is the requirement where a "missing" feature is usually not a misconfigurat
 
 The frame to carry through the whole lesson is this: every user holds exactly one user license, that license fixes the baseline of features the user is entitled to, and neither a profile nor a permission set can hand the user a capability the platform has not licensed at the org level. Features sit behind tiers. When a feature looks unavailable, ask which license tier owns it, then ask whether the org and each target user hold that tier.[^4]
 
-## Define the terms
+<TLDR>
+
+- Each user holds one user license that sets their baseline ceiling; permission sets refine that license and can never out-grant it
+- Platform license tiers (such as Lightning Platform Starter vs Plus) bound custom object limits, API calls, and data storage
+- Permission-set-licensed features require both the permission set license and the permission set; if `License` is `None`, assign the PSL first or assignment fails
+- Unavailable capabilities like Shield, Field Audit Trail, or Experience Cloud dashboards usually indicate a closed license tier rather than a configuration bug
+
+</TLDR>
+
+
+## Deep Dive
+
+### Define the terms
 
 **User license.** The license assigned to a single user that fixes the baseline of features that user can access. Salesforce licenses are organized as definitions that describe what the org as a whole can do and what each user can do, and each user is assigned exactly one user license. The user license controls which standard objects, custom objects, and features the user is entitled to, and it determines which profiles and permission sets are even available to that user.[^2][^4]
 
@@ -32,7 +44,7 @@ The frame to carry through the whole lesson is this: every user holds exactly on
 
 **Add-on and entitlement.** A separately purchased capacity grant the org holds on top of its base user licenses, such as additional file and data storage, additional report subscriptions, or additional Experience Cloud logins. Entitlements are finite. They constrain how broadly a sharing feature can be rolled out, because granting a feature to more users than the org has capacity for is not a config problem, it is a capacity problem that must be purchased.[^5][^8]
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 Requirement i-2a is a diagnostic objective. The exam hands you a set of conditions, an org with certain licenses and certain features, and asks whether the intended sharing solution will hold up under those licenses. The modern Salesforce exam guide, and the platform it reflects, treats licensing as a first-class constraint on security design, not as an afterthought an architect can hand off to procurement.[^1]
 
@@ -40,7 +52,7 @@ The realistic version is worse than the exam. A sharing design that ignores lice
 
 So the exam wants a two-step habit. Before you touch a share rule, inventory what the org is licensed to do and what each target user's single user license supports. Then design only with features those licenses include, and when a requirement genuinely needs a feature the org has not licensed, flag it, name the license or add-on that would satisfy it, and choose a license-compatible alternative in the meantime. That is the whole of i-2a in one paragraph.[^2][^3]
 
-## Platform licenses bound the org's ceiling
+### Platform licenses bound the org's ceiling
 
 The first layer of the license question is the org's platform licensing. Platform user license types define which objects, features, and user counts an org has, and a sharing solution simply cannot use features the assigned licenses do not include. If the intended sharing mechanism depends on an object or a feature that none of the platform licenses cover, the mechanism is not available, and it does not matter how many share rows a lean design would have created, because the feature never exists to create them.[^5]
 
@@ -50,7 +62,7 @@ Concretely, Lightning Platform Starter and Lightning Platform Plus users hold th
 
 The platform-license ceiling is why the architect inventories licenses early. An org that intends to open a sharing-heavy custom app to a broad population needs to know whether its platform seats can hold the number of users and custom objects that app requires. When the intended sharing solution spans fields, objects, and users the platform licenses do not cover, the honest move is to document the license purchase or redesign around what the licenses include, not to assume the platform will accommodate it.[^6]
 
-## Permission-set licensing is where the assign error lives
+### Permission-set licensing is where the assign error lives
 
 The second layer is permission-set licensing, and this is where the exam concentrates its traps. The mechanical rule is exact: to access functionality that sits behind a permission set license, a user must BOTH hold that permission set license AND have a permission set containing the feature permissions assigned to them. When you assign permissions through a permission set to users who do not hold the required license, you get an assignment error. The permission set license is the thing that actually entitles the user to the feature; the permission set is the bundle that turns the entitlement on.[^2]
 
@@ -62,7 +74,7 @@ Here is the concrete shape of the problem in Setup. A permission set can be asso
 
 The trap is the silent version of the same failure. Some license-gated features do not hard-fail on assignment; they simply hide the feature for users who lack the supporting license. A user gets the permission set, the feature checkbox appear untouched, but the premium object or the gated field never becomes usable, because the user's license does not include it. The architect must check the user's license and the permission set license, not just whether the permission set is assigned, because an assigned permission set can still leave a feature hidden when the entitlement is missing underneath it.[^3]
 
-## Feature gating by license tier explains most "missing" features
+### Feature gating by license tier explains most "missing" features
 
 The third layer is feature gating, and it is the answer to the most common diagnostic the exam runs. When a feature like Experience Cloud, Shield encryption, or Field Audit Trail is unavailable for an org or for its users, that scenario is most likely a LICENSE limitation, not a sharing-configuration error. A criteria rule not sharing a record, OWD set to Public, or a page layout missing a field are all config or behavior issues with a config fix. An Enterprise-grade licensed feature being absent, though, is the signature of a missing license tier.[^7][^9]
 
@@ -76,7 +88,7 @@ Experience Cloud follows the tier pattern for external users. The external-user 
 
 Einstein and the premium objects are the same class. Einstein features are gated by license, and premium objects sit behind entitlement. When a sharing design needs a premium object or an Einstein capability, the org must hold that product, and the users who need it must hold the permission set license tied to it. A design that assumes these are universally available is assuming a license the org may not hold.[^2][^6]
 
-## User-license interplay: one user, one license, no out-granting
+### User-license interplay: one user, one license, no out-granting
 
 The fourth layer is the interplay between a user's single license and every permission mechanism. Each user has exactly one user license, and that user license establishes the baseline of what the user is entitled to. Profiles and permission sets refine that baseline, but they cannot replace it. Object and system permissions in a permission set must be compatible with the user's single assigned license, and feature gating blocks any grant that would exceed that license's capability.[^4]
 
@@ -88,7 +100,7 @@ The same principle shows up in proactive terms in the permission-set assignment 
 
 The exam's version of this trap is subtle. A candidate sees that a permission set, when checked alone, appears to grant a premium feature, and concludes the feature should work. It appears to grant it because the metadata describes it. But the user's license is the binding constraint, and the platform enforces that constraint at assignment and at runtime. The permission set is necessary to turn the feature on, but it is not sufficient; the user must hold the entitlement that licenses it.[^2][^3]
 
-## Capacity and add-on entitlements bound the rollout
+### Capacity and add-on entitlements bound the rollout
 
 The fifth layer is capacity. Add-on licenses, such as additional report subscriptions, additional file and data storage, or additional Experience Cloud logins, carry limits that constrain how broadly a sharing feature can be rolled out. A sharing mechanism may be licensed and permission-compatible, and still fail to reach the whole intended population because the org does not hold enough of the entitlement to cover them.[^5]
 
@@ -96,13 +108,61 @@ Consider the report-and-dashboard story from earlier. Customer Community Plus is
 
 File and data storage are the same kind of constraint. Platform licenses include a baseline of additional data storage, and add-on storage is purchased separately. A sharing design that pushes large files out to a broad external population must account for whether the org holds enough storage to satisfy them, because archiving-scale files will exhaust a small storage entitlement quickly. The architect's job is to count the capacity the intended rollout will consume and compare it to the entitlements the org holds, before promising a rollout the org has no entitlement to serve.[^6]
 
-## Design implication: validate licenses before you design
+### Design implication: validate licenses before you design
 
 The practical design implication is that validation comes before design, not after. An architect who proposes a feature the org's licenses do not include must flag it, not silently hope it appears, and must choose a license-compatible alternative. This is the exam's strongest behavioral signal: it wants you to read a requirement and a license set, spot the mismatch, and name the fix, rather than building the sharing rule and discovering the license problem after deploy.[^1][^2]
 
 The workflow is an inventory and a confirmation loop. First inventory who has which user licenses and what add-on entitlements the org holds that are relevant to the intended sharing features. Then confirm the proposed features, Shield, Experience, premium objects, Field Audit Trail, are covered by current licenses. Then check that any permission set carrying the feature is license-compatible for the target users, using the permission set's license field. If a feature is license-gated, identify a license-compatible alternative or document the license purchase. Finally, validate assignment by logging in as a representative user and confirming the feature works under their license.[^2][^3]
 
 That last step is worth emphasizing because it is the only verification that proves the design under real conditions. A permission set can pass inspection in the metadata and still fail for a specific user whose license does not support it. Logging in as a user with each distinct license type, and confirming the gated feature actually renders and functions for them, is how the architect catches a license mismatch that never surfaced in Setup. The Share Model, component by component, works only when every user's license supports the features that component grants them.[^3]
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Inventory user licenses and add-on entitlements">
+
+List every distinct user license type, user count, and relevant add-on entitlement such as storage, report subscriptions, and Experience Cloud logins.
+
+</Step>
+
+<Step title="Confirm required features against org edition and add-ons">
+
+Verify that Shield Platform Encryption, Field Audit Trail, Experience Cloud tiers, Einstein, and premium objects are licensed in the org.
+
+</Step>
+
+<Step title="Check permission-set license compatibility">
+
+Inspect each permission set's License field against target users and manually assign any required permission set license when License is set to None.
+
+</Step>
+
+<Step title="Resolve gaps or document the required purchase">
+
+Choose a license-compatible alternative or explicitly document the license or add-on purchase needed before building sharing configuration.
+
+</Step>
+
+<Step title="Validate by logging in as each license type">
+
+Log in as a representative user for every distinct license tier in scope and confirm the gated feature renders and works as designed.
+
+</Step>
+
+</Steps>
+
+
+**License layers and gating behavior**
+
+| License layer | What it governs | Failure symptom when missing | Architect action |
+| --- | --- | --- | --- |
+| Platform user license | Custom objects, API calls, baseline storage | Over-subscribed objects or API limits | Inventory tiers early (`Starter` vs `Plus`) |
+| Single user license | Object, system, and profile/PS ceiling | Incompatible grant blocked on assignment | Match permission sets to user license |
+| Permission set license (PSL) | Add-on feature entitlement per user | Assignment error or silently hidden feature | Set PS License field or assign PSL first |
+| Feature-gated tier | Shield, Field Audit Trail, Experience tiers | Feature absent in Setup or runtime | Flag license gap; buy tier or redesign |
+| Add-on entitlements | Logins, subscriptions, file/data storage | Rollout hits capacity ceiling | Size rollout against purchased count |
+
 
 ## Validating licenses before designing, step by step
 
@@ -134,13 +194,17 @@ Step four, resolve the gaps. Two honest options exist. Purchase enough Customer 
 
 Step five, validate. Log in as a representative base-Customer Community user and as a Plus user. The Plus pilot user sees the dashboard; the base user does not. The validation confirms the design holds under the license set only for Plus users, which forces the purchase-or-redesign decision in step four to be made explicitly. That is the entire i-2a loop working: inventory, confirm, check permission sets, resolve or document, and validate by logging in under each license type.[^3]
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 **Trap: treating a "missing" feature as a config problem.** When Experience Cloud, Shield encryption, Field Audit Trail, or premium objects are unavailable for an org or its users, the scenario is most likely a license-tier limitation, not a sharing-configuration error. The alternative answers, a criteria rule not sharing a record, OWD set to Public, or a page layout missing a field, are all config issues with a config fix. A licensed feature being absent is the signature of a closed license gate, and the fix is a license, not a toggle.[^7][^9]
 
 **Trap: ignoring the permission set's license requirement.** A permission set's feature requires the user's license to support it. Ignoring the permission set license causes assignment errors or silent feature absence, because the user must both hold the permission set license and have a permission set containing the feature permissions. Always check the permission set's License field against each target user's license before assigning, and remember that License set to None on a licensed feature still requires a manually-assigned permission set license.[^2][^3]
 
 **Trap: assuming a permission set can out-grant a user's license.** Each user has exactly one user license, and you cannot grant another user license's features via a permission set alone. Object and system permissions in a permission set must be compatible with the user's single assigned license, and feature gating blocks incompatible grants. The permission set refines the license; it does not override it. Design the sharing solution to the licenses the users actually hold, and flag the mismatch rather than letting the design silently fail at runtime.[^2][^3][^4]
+
+</Callout>
 
 ## Try it yourself
 
@@ -152,16 +216,28 @@ Next, check the org's editions and add-ons. Open Company Information in Setup an
 
 Keep requirement i-2a in one frame. Every sharing solution runs inside the licenses its org and users hold: platform license types set the ceiling of objects, features, and user counts the org has, and the solution cannot use features those licenses do not include. Permission-set licensing ties certain features to a user holding a specific license before a permission set can grant them, so confirm the permission set's license field matches each target user's license before assigning, because an incompatible grant errors or silently hides the feature. Experience, Shield Platform Encryption, Field Audit Trail, Einstein, and premium objects are all gated by license tier, so a "missing" sharing option is usually a license limitation, not a misconfiguration. Each user holds exactly one user license, and a permission set cannot out-grant it; object and system permissions in a permission set must be compatible with that single license. Add-on entitlements, in production, file and data storage, and Experience logins, are finite and bound how broadly a rollout scales. So validate licenses before designing: inventory user licenses and entitlements, confirm the proposed features are covered, check permission-set compatibility, resolve license-gated gaps or document the purchase, and validate by logging in as a representative user under each license type. Do those and the sharing solution you propose is one the org can actually run.[^1][^2][^3][^5][^8]
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Validate user licenses, platform limits, permission set licenses, and add-on entitlements before designing sharing rules or permission sets
+- Every user holds one user license, and no permission set can grant permissions or objects incompatible with that license
+- Permission-set-licensed features require both the permission set license and the permission set; unassigned PSLs cause assignment errors or silently hidden features
+- Missing enterprise capabilities such as Shield Platform Encryption, Field Audit Trail, or Customer Community Plus reporting are license-tier gates, not sharing misconfigurations
+
+</KeyTakeaways>
+
+
 ## What's next
 
 Tomorrow is lesson 35, License-Driven Design Scenarios: Which Sharing Features Require Which Licenses, requirement i-2b, which takes today's license vocabulary and turns it into the decisions the exam actually scores. Today you learned to read the license constraints: what platform and user licenses bind, how permission-set licensing and feature gating hide or block features, and why validation comes before design. Lesson 35 flips to the applied side and walks which specific sharing features, sharing rules, manual and Apex sharing, teams, Experience Cloud, Shield, and premium-object access, require which licenses, and how an architect maps a real set of conditions to the license-compatible sharing mechanism. Where today you diagnosed the limitation, lesson 35 hands you the scenario and asks you to produce the design, so bring the license inventory habit from this lesson and you will be ready to apply it to concrete sharing feature choices.
 
-[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
-[^2]: Salesforce, "Permission Set Licenses," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.users_permissionset_licenses_overview.htm&language=en_US&type=5>
-[^3]: Salesforce, "Manage Permission Set Assignments," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.perm_sets_manage_assignments.htm&type=5>
-[^4]: Salesforce, "User Licenses," Salesforce Help. <https://help.salesforce.com/s/articleView?id=sf.users_understanding_license_types.htm&language=en_US&type=5>
-[^5]: Salesforce, "Salesforce Platform License and Salesforce Platform Login License," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.users_license_types_PUL_PLL.htm&language=en_US&type=5>
-[^6]: Salesforce, "Standard User Licenses," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.users_license_types_available.htm&type=5>
-[^7]: Salesforce, "Platform Encryption Q&A," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.security_pe_platform_encryption_faq.htm&type=5>
-[^8]: Salesforce, "Experience Cloud User Licenses," Salesforce Help. <https://help.salesforce.com/s/articleView?id=sf.users_license_types_communities.htm&language=en_US&type=5>
-[^9]: Salesforce, "Field Audit Trail," Salesforce Help. <https://help.salesforce.com/s/articleView?id=xcloud.field_audit_trail.htm&language=en_US&type=5>
+[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)
+[^2]: Salesforce, "Permission Set Licenses," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.users_permissionset_licenses_overview.htm&language=en_US&type=5)
+[^3]: Salesforce, "Manage Permission Set Assignments," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.perm_sets_manage_assignments.htm&type=5)
+[^4]: Salesforce, "User Licenses," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=sf.users_understanding_license_types.htm&language=en_US&type=5)
+[^5]: Salesforce, "Salesforce Platform License and Salesforce Platform Login License," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.users_license_types_PUL_PLL.htm&language=en_US&type=5)
+[^6]: Salesforce, "Standard User Licenses," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.users_license_types_available.htm&type=5)
+[^7]: Salesforce, "Platform Encryption Q&A," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.security_pe_platform_encryption_faq.htm&type=5)
+[^8]: Salesforce, "Experience Cloud User Licenses," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=sf.users_license_types_communities.htm&language=en_US&type=5)
+[^9]: Salesforce, "Field Audit Trail," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.field_audit_trail.htm&language=en_US&type=5)
