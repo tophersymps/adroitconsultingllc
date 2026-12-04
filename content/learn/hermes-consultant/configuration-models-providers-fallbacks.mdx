@@ -16,7 +16,19 @@ Lesson 7 stood the agent up: isolated, verified at the base, and reachable throu
 
 The skills transfer to any agent platform, because they are not really about YAML. They are about three disciplines: naming the parts of a configuration that differ between environments, proving which settings the running agent actually honors, and building the agent to survive the failures it will meet in the field. Hermes Agent is the concrete example, but every one of these disciplines applies to whatever agent you deliver for someone else.
 
-## Define the terms before you configure anything
+<TLDR>
+
+- Keep the model (reasoning engine) and provider (serving infrastructure and credentials) separate so you can swap either without breaking the other
+- Split portable settings (`config.yaml`) from environment-specific secrets (`.env`) so configuration travels safely to client machines
+- Verify what the running agent actually honors, because command-line flags, config files, and `.env` follow a strict precedence chain
+- Configure credential pooling and a cross-provider fallback chain before handover, and disclose the prompt-cache cost of switching mid-outage
+
+</TLDR>
+
+
+## Deep Dive
+
+### Define the terms before you configure anything
 
 Two words get used as if they were the same thing, and treating them as interchangeable is the first way deployments go wrong. The model is the reasoning engine. It is the thing that decides the next token, and it is the largest driver of the quality of the answer, the latency you wait for, the cost you pay, and the style the client experiences. The provider is the service that actually runs that model for you and hands back its output. It owns the credentials, the endpoint, the uptime, and the bill.
 
@@ -24,7 +36,7 @@ They belong in separate parts of the configuration, and not as an accident of fi
 
 Hermes models this split directly. In the `model:` section of `config.yaml` you set the provider and the model as separate keys, so `default` names the model and `provider` names who serves it, and you can pick both interactively with `hermes model`.[^1][^2] Treat the split the way the tool does. When a client asks you what the agent "runs on," the honest answer names both halves, because the model is what the client experiences and the provider is what can fail.
 
-## Separate the secrets from the settings
+### Separate the secrets from the settings
 
 A clean configuration separates the parts that must stay the same from the parts that must differ. There are two kinds of values in any agent config, and mixing them is the second way deployments rot. Settings are the decisions that should travel with the project: which model, which provider, how the agent behaves, what its tools are. Secrets are the credentials that must never travel anywhere: the API keys, the bot tokens, the passwords that prove you are allowed to call the provider.
 
@@ -34,7 +46,7 @@ Hermes enforces the split by giving each its own home. Non-secret settings live 
 
 The consulting reason for the split is that it makes the configuration portable in the direction you actually need. When you hand an engagement to a second environment, or a second consultant, or a client's own infrastructure team, the settings should come with you and the secrets should not. The new environment supplies its own keys. If every secret is buried in the same file as every decision, then copying the configuration to a fresh machine also copies your credentials, and editing the configuration to fit a new machine risks breaking a secret you did not mean to touch. Separate the concerns and each machine stands up from the settings alone, with only the credentials it owns.
 
-## Prove which settings the running agent honors
+### Prove which settings the running agent honors
 
 Here is the discipline behind "it works on my machine," and why the phrase is a warning rather than a compliment. Every agent resolves its configuration through a chain of sources, and the value that ends up running is not necessarily the value you typed into the file you think of as the config. If you never verify what the running agent actually resolved, then "it works on my machine" can be true for a reason you do not understand, which means it will stop working in an environment where that reason is absent.
 
@@ -44,7 +56,7 @@ Hermes resolves settings in a defined order, highest priority first: command-lin
 
 The fix is verification, and it is the same verification discipline you have used since discovery. After you set a value, check what the running agent actually honors, rather than trusting that the edit took effect. Read the resolved configuration back. Confirm the active profile and the model in the startup banner. When a change does not seem to have landed, ask which of the precedence layers could be overriding it before you edit the same file again. The goal is not to memorize precedence rules. It is to develop the reflex that the behavior you observe is the only evidence that counts, and to trace it back to the source when it does not match what you intended.
 
-## Why "it works on my machine" is a consulting failure
+### Why "it works on my machine" is a consulting failure
 
 Step back from the tooling and name the actual failure. When a consultant says "it works on my machine," they are usually reporting that the agent behaves correctly in a single environment they control. That report is true and useless at once, because it says nothing about whether the agent will behave correctly in the environment where the client will depend on it. The machine difference is rarely the operating system. It is the unexamined configuration: the model that only exists on your account, the API key that only exists in your shell, the local model server that only runs because you started it, the fallback you never configured because your machine never hit the outage.
 
@@ -52,7 +64,7 @@ The transferable consulting habit is to treat the configuration as part of the d
 
 This is where the isolation you built in lesson 7 pays off. Each engagement runs in its own profile with its own `config.yaml` and its own `.env`, so the configuration that matters is captured per client rather than tangled with everything else you run.[^3] When an engagement ends or hands over, that profile is the complete, self-contained description of the system, ready to be backed up, archived, or recreated in the client's environment.
 
-## Build for the outage: the fallback chain
+### Build for the outage: the fallback chain
 
 Now the part most consultants skip, because it only becomes necessary after the work is "done." A client's agent runs unattended, on a gateway, at hours when nobody is watching, and providers fail in ways that are not the agent's fault. Rate limits hit when a subscription window fills. A provider returns a server error or goes down entirely. An auth token expires. When that happens to an agent with no fallback configured, the client's tool simply stops working, and the person who discovers it is not the person who built it.
 
@@ -66,13 +78,13 @@ None of this is free, and the honest consultant says so to the client. A provide
 
 The consulting discipline underneath is simple. When you hand over an agent, ask yourself what happens when the primary provider fails at 3am. If the honest answer is that the agent stops until a human fixes it, the configuration is not done. Resilience is a setting you choose, and choosing not to configure it is still a choice, just one you are making silently on the client's behalf.
 
-## Route expensive reasoning where it earns its keep
+### Route expensive reasoning where it earns its keep
 
 Models are not interchangeable, and they are not all priced the same. The same agent runs different work at different stakes, and a configuration that sends every request to the most expensive reasoning model is spending the client's money on tasks that did not need it. The cost-conscious consultant separates the heavy lifting from the routine.
 
 Hermes gives you a lever for this. Subagents and auxiliary tasks do not have to run on the same model as the main agent. By default delegation inherits the parent model and provider, but you can override it so that narrowly scoped subtasks route to a cheaper, faster model while your primary agent runs the expensive reasoning model that the hard questions deserve.[^5] This is cost engineering expressed as configuration, and it is exactly the kind of thing you discussed with the client in the ROI lesson. The price you quoted was built on assumptions about how the agent would be used, and the configuration is where you make those assumptions true, routing the expensive calls to the work that justifies them and the cheap calls to the work that does not.
 
-## Worked example: configuring for someone else's machine
+### Worked example: configuring for someone else's machine
 
 Bring the disciplines together on the engagement you have carried through this series. You scoped it, deployed it isolated, and it works on your machine. Now you are asked to run it in the client's environment, and "it works on my machine" is about to meet reality.
 
@@ -84,17 +96,52 @@ Third, harden. You configure a fallback chain with a second provider and model, 
 
 Fourth, hand over a description. You deliver the versioned configuration as part of the deliverable, with the settings separated from the secrets and the resilience choices documented. A second machine, or the client's team, can recreate the agent's behavior from the description alone. That is the difference between a config that runs on your machine and a config that runs wherever it is deployed.
 
-## The pitfalls to avoid
+### The build sequence in five steps
 
-**Welding model and provider together.** If you cannot swap the provider without changing the model, you cannot absorb an outage, and if you cannot swap the model without touching the provider, you cannot tune cost. Keep them separate so each serves its purpose.
+<Steps>
 
-**Burying secrets in settings.** A key that travels with the config is a credential you will eventually leak, and a config that cannot run without your personal keys is a config that will not run for the client. Secrets in `.env`, settings in `config.yaml`, never the two mixed.
+<Step title="Split model from provider">
 
-**Trusting the file instead of the running agent.** Precedence means the file you edited may not be the value that runs. Verify what the agent actually honors, and trace surprises back to the source before you edit the same setting again.
+Choose the reasoning model and serving provider as separate keys so you can swap providers for resilience or models for cost.
 
-**Delivering an agent with no fallback.** An agent that dies when its provider does is not dependable, and the person who finds that out at 3am will not thank you. Configure the chain, confirm it reaches the surfaces the client uses, and tell the client what it costs.
+</Step>
 
-**Configuring for your laptop instead of the handover.** If the working configuration lives only in your head, you delivered a demo. Version it, separate it, document it, and make it reproducible, or it never survives the move.
+<Step title="Separate settings from secrets">
+
+Keep portable behavior in `config.yaml` inside an isolated client profile and store credentials strictly in `.env`.
+
+</Step>
+
+<Step title="Verify resolved runtime settings">
+
+Inspect the startup banner and active profile to prove no higher-precedence flag or shell variable overrides your config file.
+
+</Step>
+
+<Step title="Wire resilience and cost routing">
+
+Configure credential pools, cross-provider `fallback_providers`, and cheaper auxiliary or subagent models, and disclose fallback cache costs.
+
+</Step>
+
+<Step title="Deliver a reproducible config">
+
+Version the non-secret settings and document required secrets so another machine stands up the same agent without your laptop.
+
+</Step>
+
+</Steps>
+
+
+**Configuration layers and responsibilities**
+
+| Layer or file | What lives there | Travels to client? |
+| --- | --- | --- |
+| CLI arguments | Per-invocation overrides (highest precedence) | No, only for explicit runs |
+| `config.yaml` | Model, provider, fallback chain, toolsets, behavior settings | Yes, versioned as part of deliverable |
+| `.env` | API keys, bot tokens, passwords | Never; each environment supplies its own |
+| Built-in defaults | Baseline values when nothing else is set | Built into Hermes runtime |
+
 
 ## Try it
 
@@ -106,6 +153,34 @@ Take the engagement you have been carrying and run the configuration discipline 
 4. Name the outage. What happens when the primary provider fails, and what fallback chain makes the agent survive it?
 
 If you can answer all four, you are configuring for the client's machine instead of your own. If the instinct is to open the settings and start typing before you can name the model and provider you intend to use, that is the builder reflex again, and it is the exact reflex this lesson exists to catch.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+**Welding model and provider together.** If you cannot swap the provider without changing the model, you cannot absorb an outage, and if you cannot swap the model without touching the provider, you cannot tune cost. Keep them separate so each serves its purpose.
+
+**Burying secrets in settings.** A key that travels with the config is a credential you will eventually leak, and a config that cannot run without your personal keys is a config that will not run for the client. Secrets in `.env`, settings in `config.yaml`, never the two mixed.
+
+**Trusting the file instead of the running agent.** Precedence means the file you edited may not be the value that runs. Verify what the agent actually honors, and trace surprises back to the source before you edit the same setting again.
+
+**Delivering an agent with no fallback.** An agent that dies when its provider does is not dependable, and the person who finds that out at 3am will not thank you. Configure the chain, confirm it reaches the surfaces the client uses, and tell the client what it costs.
+
+**Configuring for your laptop instead of the handover.** If the working configuration lives only in your head, you delivered a demo. Version it, separate it, document it, and make it reproducible, or it never survives the move.
+
+</Callout>
+
+
+## What a consultant should walk away with
+
+<KeyTakeaways>
+
+- Treat model and provider as separate configuration decisions so you can change uptime providers and cost tiers independently
+- Keep portable settings in `config.yaml` and credentials in `.env` inside per-engagement profiles so nothing depends on your laptop
+- Verify the resolved configuration in the running agent rather than assuming edits won the precedence chain
+- Build turn-scoped fallback chains and auxiliary model routing before handover, and tell the client what cache resets cost during outages
+
+</KeyTakeaways>
 
 ## What's next
 
