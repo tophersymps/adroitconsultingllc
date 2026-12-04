@@ -7,12 +7,14 @@
  * the point of the migration — but three tables are deliberately
  * server-write-only, because a client that can write them can forge progress:
  *
- *   | table             | policy shipped in supabase/migrations/neon/001_rls.sql |
- *   |-------------------|-------------------------------------------------------|
- *   | quiz_attempt      | "quiz_attempt deny client insert/update/delete"        |
- *   | quiz_run          | "quiz_run deny client insert"                          |
- *   | completion_events | "completion_events deny client insert"                 |
- *   | contact_inquiries | 009_contact_inquiries.sql (RLS enabled, zero policies) |
+ *   | table                 | policy shipped in supabase/migrations/neon/001_rls.sql |
+ *   |-----------------------|-------------------------------------------------------|
+ *   | quiz_attempt          | "quiz_attempt deny client insert/update/delete"       |
+ *   | quiz_run              | "quiz_run deny client insert"                         |
+ *   | completion_events     | "completion_events deny client insert"                |
+ *   | contact_inquiries     | 009_contact_inquiries.sql (RLS enabled, zero policies)|
+ *   | email_subscriptions   | 010_email_subscriptions.sql (RLS, zero policies)      |
+ *   | email_post_deliveries | 010_email_subscriptions.sql (RLS, zero policies)      |
  *
  * Their legitimate writers (the quiz routes and the completion log) are
  * server-side code that has already recomputed the value being written, so
@@ -74,6 +76,26 @@ export interface ContactInquiryWrite {
   service: string;
   timeline?: string | null;
   message?: string | null;
+}
+
+export interface EmailSubscriptionRow {
+  user_id: string;
+  email_new_posts: boolean;
+  unsubscribe_token: string;
+  updated_at: string;
+}
+
+export interface SubscribedRecipient {
+  user_id: string;
+  email: string;
+  name: string | null;
+  unsubscribe_token: string;
+}
+
+export interface PostEmailDeliveryWrite {
+  post_slug: string;
+  user_id: string;
+  resend_id?: string | null;
 }
 
 export interface WriteResult {
@@ -197,6 +219,121 @@ export async function insertContactInquiry(
         lead.timeline ?? null,
         lead.message ?? null,
       ],
+    );
+    return { error: null };
+  } catch (err) {
+    return { error: err as Error };
+  }
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Read a user's blog post email subscription state. */
+export async function getEmailSubscription(
+  userId: string,
+): Promise<{ data: EmailSubscriptionRow | null; error: Error | null }> {
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `SELECT user_id, email_new_posts, unsubscribe_token, updated_at
+       FROM public.email_subscriptions
+       WHERE user_id = $1::uuid`,
+      [userId],
+    )) as EmailSubscriptionRow[];
+    return { data: rows[0] ?? null, error: null };
+  } catch (err) {
+    return { data: null, error: err as Error };
+  }
+}
+
+/** Upsert a user's opt-in preference for new Field Notes emails. */
+export async function setEmailSubscription(
+  userId: string,
+  emailNewPosts: boolean,
+): Promise<{ data: EmailSubscriptionRow | null; error: Error | null }> {
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `INSERT INTO public.email_subscriptions (user_id, email_new_posts)
+       VALUES ($1::uuid, $2::boolean)
+       ON CONFLICT (user_id) DO UPDATE
+         SET email_new_posts = EXCLUDED.email_new_posts,
+             updated_at = now()
+       RETURNING user_id, email_new_posts, unsubscribe_token, updated_at`,
+      [userId, emailNewPosts],
+    )) as EmailSubscriptionRow[];
+    return { data: rows[0] ?? null, error: null };
+  } catch (err) {
+    return { data: null, error: err as Error };
+  }
+}
+
+/** One-click unsubscribe via tokenized link without requiring an active session. */
+export async function unsubscribeByToken(
+  token: string,
+): Promise<{ unsubscribed: boolean; error: Error | null }> {
+  const trimmed = token.trim();
+  if (!UUID_RE.test(trimmed)) {
+    return { unsubscribed: false, error: null };
+  }
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `UPDATE public.email_subscriptions
+       SET email_new_posts = false,
+           updated_at = now()
+       WHERE unsubscribe_token = $1::uuid
+       RETURNING user_id`,
+      [trimmed],
+    )) as Array<{ user_id: string }>;
+    return { unsubscribed: rows.length > 0, error: null };
+  } catch (err) {
+    return { unsubscribed: false, error: err as Error };
+  }
+}
+
+/** List verified active users opted into new-post emails who have not received `postSlug` yet. */
+export async function listSubscribedRecipientsForPost(
+  postSlug: string,
+): Promise<{ data: SubscribedRecipient[]; error: Error | null }> {
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `SELECT s.user_id, u.email, u.name, s.unsubscribe_token
+       FROM public.email_subscriptions s
+       JOIN public."user" u ON u.id = s.user_id
+       WHERE s.email_new_posts = true
+         AND u.email IS NOT NULL
+         AND u.emailverified = true
+         AND u.deleted_at IS NULL
+         AND u.frozen_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1
+           FROM public.email_post_deliveries d
+           WHERE d.post_slug = $1
+             AND d.user_id = s.user_id
+         )
+       ORDER BY s.created_at ASC`,
+      [postSlug],
+    )) as SubscribedRecipient[];
+    return { data: rows, error: null };
+  } catch (err) {
+    return { data: [], error: err as Error };
+  }
+}
+
+/** Record that a new-post email was sent so subsequent runs stay idempotent. */
+export async function recordPostEmailDelivery(
+  row: PostEmailDeliveryWrite,
+): Promise<WriteResult> {
+  try {
+    const sql = sqlClient();
+    await sql.query(
+      `INSERT INTO public.email_post_deliveries (post_slug, user_id, resend_id)
+       VALUES ($1, $2::uuid, $3)
+       ON CONFLICT (post_slug, user_id) DO NOTHING`,
+      [row.post_slug, row.user_id, row.resend_id ?? null],
     );
     return { error: null };
   } catch (err) {
