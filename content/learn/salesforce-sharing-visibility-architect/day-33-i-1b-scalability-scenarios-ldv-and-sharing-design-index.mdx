@@ -14,7 +14,19 @@ Lesson 32 taught you the arithmetic underneath every sharing choice: a share row
 
 The distinction from yesterday matters. Yesterday you recognized the problem, that a design multiplies rows or recalculates constantly. Today you produce the design that does not have that problem in the first place. The exam presents an org with millions of records and an access requirement, then asks which sharing solution scales. Every correct answer is built from the same small set of moves: tighten the OWD so the baseline creates no rows, satisfy access with a handful of broad criteria rules pointed at groups, keep those rules on stable fields, batch the ownership changes and schedule the recalcs, and keep the share table small enough that its indexes stay useful. Learn to apply those moves in order and the scenario questions stop being a guess and become a checklist.[^2]
 
-## Define the terms
+<TLDR>
+
+- On large data volumes, combine a restrictive OWD with a small number of broad criteria-based sharing rules pointed at public groups
+- Keep teams, manual shares, per-record Apex shares, and deep role hierarchies off high-volume objects because each multiplies rows per record
+- Avoid constant recalculation by anchoring criteria rules on stable fields, batching ownership changes, and using Defer Sharing Calculations during maintenance
+- Keep the share table lean so its indexes stay selective, monitor row trajectory after changes, and escalate via reduced granularity, partitioning, or bulk reconciled Apex
+
+</TLDR>
+
+
+## Deep Dive
+
+### Define the terms
 
 **Large data volume (LDV).** An org, object, or table that holds so many records that standard operations stop being instant and start being measured in how many rows the platform has to touch. The exact threshold is elastic, but for sharing design the practical meaning is the same everywhere: when an object holds tens of millions of records, every per-record decision multiplies into real cost, and a sharing design has to account for row volume before it accounts for individual features. LDV is the condition that turns every sharing mechanism from a checkbox into a row-counting exercise.[^2]
 
@@ -34,7 +46,7 @@ The distinction from yesterday matters. Yesterday you recognized the problem, th
 
 **Data partitioning.** Splitting one large population into separate objects, separate fields, or separate orgs, each with its own OWD and sharing model, so no single share table has to hold the whole strained population. It is the escalation answer when no amount of declarative tuning makes a genuinely huge, genuinely fine-grained requirement scale.[^2]
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 Requirement i-1b is a design objective, and the exam tests it with scenarios. The standard shape is an org at large data volume, an access requirement that sounds reasonable one record at a time, and four sharing designs, of which exactly one scales. The exam wants you to pick the design, and it rewards the judgment underneath: the coarser and broader you can make each grant, the smaller the table; the more stable the fields your rules depend on, the rarer the recalculation.
 
@@ -42,7 +54,7 @@ That judgment is not only for the exam. It is the difference between an architec
 
 So the question this lesson trains you to answer whenever a scenario mentions a large data volume: does this design keep the share table lean, and does it keep the platform from rebuilding it constantly? If both answers are yes, the design scales. If either is no, keep working until both are yes, or escalate to reconsider the requirement.
 
-## Design the sharing solution for large data volumes
+### Design the sharing solution for large data volumes
 
 The core LDV design is deceptively short, and the exam returns to it relentlessly. Prefer a restrictive OWD with a small number of broad, criteria-based rules to groups. That is the entire pattern in one sentence, and every correct large-data-volume answer on the exam is a variation of it. Let me unpack why each clause earns its place.
 
@@ -56,7 +68,7 @@ The design-intent rule is the same one from lesson 32, now applied: satisfy the 
 
 ![The LDV sharing design pattern: a restrictive OWD baseline creates no share rows, then a few broad criteria rules to groups produce coarse group-level share rows that scale with the matching-record count, not with the number of people or manual decisions](</diagrams/day-33-i-1b-scalability-scenarios-ldv-and-sharing-design-index/1-ldv-design-pattern.png>)
 
-## Avoid mechanisms that create per-record share rows on high-volume objects
+### Avoid mechanisms that create per-record share rows on high-volume objects
 
 The flip side of the design rule is the list of mechanisms to avoid, but the list is really one idea repeated: anything that writes a per-record grant on a high-volume object multiplies rows with every record. Teams, manual shares, Apex shares written per record, and deep hierarchies are the four offenders, and the exam wants you to recognize each by its row multiplier.
 
@@ -72,7 +84,7 @@ The exam trap here is the contrast. Faced with a large-data-volume object and a 
 
 ![Row multiplier by mechanism: teams, manual sharing, deep role hierarchies, and per-record Apex shares each multiply rows with every record, while criteria rules to groups keep the table near the matching-record count](</diagrams/day-33-i-1b-scalability-scenarios-ldv-and-sharing-design-index/2-row-multiplier-comparison.png>)
 
-## Recalc avoidance: keep criteria on stable fields, batch ownership, schedule the rebuild
+### Recalc avoidance: keep criteria on stable fields, batch ownership, schedule the rebuild
 
 Table size is one half of the scalability story; recalculation frequency is the other, and this lesson's design work includes the specific moves that keep the platform from rebuilding the table constantly. Recalc avoidance is not an optional optimization, on LDV it is the difference between a model you can change and a model that punishes every change with a slow, lock-heavy recompute. Recalculations happen when OWD, sharing rules, groups, roles, or ownership change, because the platform has to re-derive the affected share rows. The way to avoid the cost is to control when those triggers fire.[^3]
 
@@ -86,7 +98,7 @@ The cost you are avoiding is real. Recalculation on large data volumes is CPU an
 
 ![Three moves to avoid frequent recalculation: keep criteria rules on stable fields, batch ownership changes, and schedule large recalcs with Defer Sharing Calculations so the engine recomputes once instead of after every change](</diagrams/day-33-i-1b-scalability-scenarios-ldv-and-sharing-design-index/3-recalc-avoidance-moves.png>)
 
-## Indexing and the share table: keep it lean so the indexes keep working
+### Indexing and the share table: keep it lean so the indexes keep working
 
 The third pillar of this lesson is indexing, and the exam frames it as a warning you must internalize: a big, badly indexed sharing table degrades queries even when each individual grant looks reasonable. This is the subtle part of LDV design, because the failure is not visible in the data model as a wrong grant. Every grant is correct. The problem is that the table has grown so large that the mechanism the platform uses to enforce access stops being fast.
 
@@ -100,7 +112,7 @@ The practical read for the architect: index design is not an alternative to tabl
 
 ![Index usefulness depends on table size: a lean share table keeps the sharing-model join short and the indexes selective, while a bloated table makes the sharing join dominate even on indexed fields](</diagrams/day-33-i-1b-scalability-scenarios-ldv-and-sharing-design-index/4-index-lean-vs-bloated.png>)
 
-## Monitor: watch the share table grow after every change
+### Monitor: watch the share table grow after every change
 
 Design is not a one-time activity; it is a loop, and the loop needs a monitor. After any model change, of the OWD, a sharing rule, a group, or an ownership transfer, the architect watches whether the share table grew the way the design predicted. This is how a model that was correct at build time stays correct as the org grows, and it is how you catch a design that is multiplying more than intended before it becomes an incident.
 
@@ -108,7 +120,7 @@ Salesforce surfaces this through sharing-related reports and the Sharing tab. Th
 
 When you spot growth that does not match the design, find the mechanism that is multiplying before you tune anything else. A rule matching far more records than expected, a team structure that grew wider than the design assumed, a hierarchy deeper than anyone meant to build, a managed-share job that never deletes obsolete rows, each has a specific fix. The monitor tells you which one you have, and the design discipline tells you how to correct it, by narrowing the rule, disbanding the team, flattening the hierarchy, or scheduling the reconciliation. Monitor growth, explain the growth, and correct the mechanism that caused it.[^2]
 
-## The escalation path when a requirement cannot scale declaratively
+### The escalation path when a requirement cannot scale declaratively
 
 Every LDV design has a limit, and honoring that limit is part of the architect's job. When a requirement demands per-record granularity on a high-volume object, no amount of declarative tuning makes per-record access over a huge population fast. At that point the honest move is not to keep tuning the same mechanism, it is to reconsider what the requirement is really asking for, and the exam wants you to name the three options in order of preference.
 
@@ -121,6 +133,53 @@ The third is to move the access decision to Apex, where you control and reconcil
 The escalation path is arranged by preference: reduce granularity first, partition second, and reach for Apex managed sharing only when the requirement genuinely needs it and you can keep the row volume reconciled. Name the option before you promise a timeline, because only that choice moves the model from collapsing to servable.[^2]
 
 ![Escalation when a requirement cannot scale declaratively: reduce granularity first, partition the data second, and move the access decision to Apex managed sharing only when the requirement genuinely needs it and you can reconcile row volume](</diagrams/day-33-i-1b-scalability-scenarios-ldv-and-sharing-design-index/5-escalation-path.png>)
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Quantify record volume and grant multipliers">
+
+Count total records and calculate projected share rows for every candidate mechanism before selecting a sharing design.
+
+</Step>
+
+<Step title="Pair a restrictive OWD with broad group criteria rules">
+
+Set OWD to Private so the baseline creates zero rows, then cover exceptions with a few coarse criteria rules targeting public groups.
+
+</Step>
+
+<Step title="Anchor rules on stable fields and schedule recalculations">
+
+Use slowly changing classification fields in criteria rules, batch ownership transfers off-peak, and enable Defer Sharing Calculations for large maintenance operations.
+
+</Step>
+
+<Step title="Monitor share-table growth and index health">
+
+Track sharing reports, the Sharing tab, and System Overview after each model change so the table stays lean enough for share-table indexes to remain selective.
+
+</Step>
+
+<Step title="Escalate in order when declarative sharing cannot scale">
+
+Reduce granularity first, partition the data second, and use bulk, reconciled Apex managed sharing only when the requirement truly demands it.
+
+</Step>
+
+</Steps>
+
+
+**LDV sharing design levers and escalation order**
+
+| Design concern | Scalable choice | Anti-pattern to avoid | Operational control |
+| --- | --- | --- | --- |
+| Table growth | Restrictive OWD + broad group criteria rules | Record teams, manual shares, deep hierarchies | Monitor via sharing reports and System Overview |
+| Recalculation frequency | Stable criteria fields + batched ownership moves | Rules on churning workflow status fields | Defer Sharing Calculations + Async Deletion |
+| Query index efficiency | Lean share table so joins stay selective | Relying on indexes to rescue a bloated table | Keep row count near matching-record volume |
+| Unscalable granularity | 1) Reduce granularity, 2) partition, 3) bulk Apex | Per-record Apex inserts in unbatched loops | Scheduled reconciliation job for managed shares |
+
 
 ## Configuring a scalable LDV sharing design, step by step
 
@@ -150,13 +209,17 @@ Step four, monitor. After the rules deploy, watch the share table stay near the 
 
 Step five, escalation is not needed here because the requirement is coarse. But if the business later asks for per-record distinctions within a 15-million-record region, the answer is the escalation path: revisit the requirement to find the coarser boundary, partition the region into segments, or move the sharp sub-boundaries to Apex managed sharing with a reconciliation job. The coarse rule design is the scalable base, and every sharper demand is handled on top of it only where the volume allows.
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 **Trap: reaching for teams, manual shares, or a deep hierarchy on an LDV object.** All three create per-record share rows, a row per member, per grantee, or per ancestor for every record, and on a 50-million-record object they multiply to a table that collapses performance. The lean answer is always restrictive OWD plus a few broad criteria rules to groups, which the exam tests directly. When a scenario contrasts these on a large data volume, the criteria-rule design wins, and it is not close.[^2]
 
 **Trap: ignoring the hidden cost of constant recalculation from changing criteria fields.** A criteria rule on a field that churns during routine work re-runs on every change, and on LDV that is a standing tax on every save. Avoid expensive recalculation by basing rules on stable fields, batching ownership changes, and scheduling any necessary recalcs off-peak or batched, using Defer Sharing Calculations for large realignments. Do not promise a design that lets a frequently-changing field drive constant recomputes.[^3]
 
 **Trap: assuming a big share table is fine because the fields are indexed.** An index is only as useful as the table it points at. Queries must resolve sharing through the share table, so when it grows enormously, even indexed lookups slow down and the cost of the sharing join dominates. Table bloat weakens index efficiency and degrades performance even though every grant looks reasonable. Keep the table lean before the indexes stop working, and never treat an index as the rescue for bloat.[^4]
+
+</Callout>
 
 ## Try it yourself
 
@@ -170,11 +233,23 @@ Then model the index lesson. Build the same object with a small share table and 
 
 Keep requirement i-1b in one frame. On large data volumes, design the sharing solution as a restrictive OWD with a small number of broad, criteria-based rules to groups, because coarse group-level grants produce few share rows and keep the table near the matching-record count. Avoid anything that writes per-record rows on a high-volume object, teams, manual shares, Apex shares per record, and deep hierarchies, because each multiplies with every record. Avoid frequent recalculation by keeping criteria rules on stable fields, batching ownership changes, and scheduling large recalcs off-peak or batched with Defer Sharing Calculations. Keep the share table lean so its indexes stay useful, because a bloated table degrades even indexed queries when the sharing join dominates. Monitor the table's growth with the Sharing Overview and sharing-related reports after every change. And when a requirement cannot scale declaratively, reduce granularity, partition the data, or move the access decision to Apex managed sharing where you control and reconcile row volume. Do those and the sharing model scales with the data instead of against it.[^2][^3][^4]
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- On LDV objects, pair a restrictive OWD with a few broad criteria-based sharing rules pointed at public groups rather than per-record mechanisms
+- Avoid constant recalculation by basing criteria rules on stable fields, batching ownership transfers, and using Defer Sharing Calculations for large realignments
+- Indexing cannot rescue a bloated share table, because queries still pay the sharing-join cost across tens of millions of rows
+- When declarative sharing cannot scale to a fine-grained requirement, escalate in order: reduce granularity, partition the data, or use bulk reconciled Apex managed sharing
+
+</KeyTakeaways>
+
+
 ## What's next
 
 Tomorrow is lesson 34, License Limitations: Platform License Types, Permission-Set Licensing, and Feature Gating, requirement i-2a, which shifts the design question from rows to who is allowed to hold them at all. Today you learned to scale the sharing model over large data volumes; lesson 34 turns to the licensing constraints that decide which sharing features a given user can even use. Where today you asked how many share rows a design creates, lesson 34 asks what license type each user carries and which sharing mechanisms that license unlocks, how permission-set licensing and feature gating shape who gets which capability, and how an architect designs around license limits rather than assuming every user can use every feature. Bring the scalability judgment from this lesson, and lesson 34 makes the design complete by binding it to the licensing reality of the org.
 
-[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
-[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5>
-[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&language=en_US&type=5>
-[^4]: Salesforce, "Best Practices for Optimizing Sharing Performance," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_performance.htm&language=en_US&type=5>
+[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)
+[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5)
+[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&language=en_US&type=5)
+[^4]: Salesforce, "Best Practices for Optimizing Sharing Performance," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_performance.htm&language=en_US&type=5)

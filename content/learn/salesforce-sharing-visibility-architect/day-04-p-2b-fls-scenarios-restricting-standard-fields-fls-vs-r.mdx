@@ -16,6 +16,16 @@ Lesson 3 taught the mechanics: three field permission states, the FLS and layout
 
 The pattern behind almost every question in this objective is a single decision: is the requirement about seeing a field, about editing a field, or about which version of a process a user works in? Seeing and editing are FLS. Process presentation is record types and layouts. Mixing the two produces the answers exam writers build as distractors.
 
+<TLDR>
+
+- Separate the requirement first: "must not see" is Hidden in FLS, "must see but not edit" is Read-Only in FLS, and process or picklist variation is record types plus layouts.
+- Standard fields like Phone and Email support all three FLS states, while required or system fields (Name, Owner, audit fields) carry platform and duplicate-rule constraints.
+- Record types route picklists, business processes, and page layouts, never field security; removing a field from a layout never revokes an FLS edit grant.
+- Run a dependency check across reports, validation rules, matching rules, and integrations before hiding a field, and confirm no assigned permission set re-exposes it.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### What field-level security actually governs
@@ -95,7 +105,7 @@ Four layers answer four different questions, and keeping them separate is the co
 
 FLS changes are metadata changes applied per profile and per permission set. Every profile you maintain is a maintenance surface, which is the same argument for a minimum-access profile plus task-based permission sets that applies to object permissions, and it is why large orgs end up auditing field permissions with the field accessibility tools rather than by clicking through profiles. Setup's Field Accessibility views let you confirm, for a field, what each profile and record type combination gets. [^7] When a field permission question reaches you with a symptom rather than a cause, that view is the fastest path from symptom to grant.
 
-## Worked example: Phone read-only for support, editable for sales
+### Worked example: Phone read-only for support, editable for sales
 
 The requirement arrives as one sentence: support agents should read the customer phone number but never change it, and sales representatives must be able to correct it during a call.
 
@@ -106,6 +116,53 @@ The wrong answers first, because they are the ones the exam offers. Hiding Phone
 The right answer is the field permission difference. In the support profile, or better in a support permission set if the org follows the minimum-access pattern, Phone is set to read-only. In the sales profile or its permission set, Phone stays editable. [^1] Support reads the number from the record page, from list views, and from reports, and any attempt to save a change is refused at the field level. Sales edits normally. The audit trail is a single field permission on a single grant, and reversing the decision is one checkbox.
 
 Now extend it, because exam scenarios rarely stop at the easy version. Suppose compliance later asks that Phone be invisible to a partner portal population. That is a hidden state in the partner profile's field permissions, not a layout removal, and it must be combined with the record sharing that governs which accounts the partner sees at all. And suppose a report the partner community runs references Phone. That report will not show the column for those users, because reports read FLS. [^2] Two mechanisms, two different requirements, no substitution between them.
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Classify the requirement as visibility, editability, or process">
+
+Determine whether the scenario asks to hide a field, lock edits on a visible field, or vary picklists and layouts by business process.
+
+</Step>
+
+<Step title="Inspect standard-field and dependency constraints">
+
+Check whether the field is required or system-managed (such as Name or Owner) and audit reports, validation rules, matching rules, flows, and integrations before hiding it.
+
+</Step>
+
+<Step title="Set FLS and audit the additive union">
+
+Apply Hidden or Read-Only on the governing profile or permission set, and verify no other permission set in the user's union re-opens access.
+
+</Step>
+
+<Step title="Layer record types and page layouts for process differences">
+
+Where picklist values or page arrangements differ by deal or case type, populate the master picklist, create record types, and assign layouts per profile.
+
+</Step>
+
+<Step title="Verify with Field Accessibility and a restricted user login">
+
+Confirm the matrix in Setup Field Accessibility, then log in as an affected user to verify record pages, list views, reports, search, and blocked edits.
+
+</Step>
+
+</Steps>
+
+
+**FLS vs. page layouts vs. record types in scenario decisions**
+
+| Mechanism | Governs | Applies Across Reports and API? | Cannot Do |
+| --- | --- | --- | --- |
+| FLS (Hidden) | Visibility of a field across the object | Yes | Vary per record, or be subtracted by a permission set |
+| FLS (Read-Only) | Editability of a visible field | Yes | Hide a field from views, reports, or queries |
+| Page layout | Field placement on the record page (classic and Lightning) | No (UI only) | Revoke FLS edit access or hide fields from list views, reports, or APIs |
+| Record type | Picklist subsets, business process, and layout routing | No (presentation only) | Restrict record access or replace field-level security |
+
 
 ## Configuration Walkthrough
 
@@ -121,6 +178,8 @@ Run this in a sandbox as you read. The order matters, because the first step is 
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 Trap one: answering read-only when the requirement says must not see. Read-only leaves the field fully visible on record pages, list views, reports, and search. [^1][^2] If the option set contains read-only and hidden and the requirement is about visibility, read-only is a distractor with a technical justification.
 
 Trap two: believing a page layout controls field access. Removing a field from a layout changes the record page only. The field remains readable and, if FLS grants edit, writable through list view inline edit, reports, quick actions, and the API. [^1][^2] The durable fix is the field permission, and the layout edit is cosmetic.
@@ -135,6 +194,9 @@ Trap six: restricting a standard field without checking what depends on it. Hidi
 
 Trap seven: assuming every standard field supports all three field permission states. Some system fields are governed by platform behavior and permissions rather than by a hidden state, so for Owner and the audit fields the lever is usually the UI and the permission, not FLS. Confirm before recommending.
 
+</Callout>
+
+
 ## Try It
 
 Build the Phone scenario and watch which surfaces respect the change.
@@ -145,7 +207,19 @@ Next, test the layout illusion. Remove the Phone field from the page layout both
 
 Finish with the additive check. Give the read-only user a permission set that grants edit on Phone. The user can now edit it, because the effective field permission is the most permissive grant held. [^12] Then try the reverse, a permission set that hides a field the profile exposes. It does not work, and there is no configuration that makes it work. Two minutes of clicking, and the additive rule stops being an abstraction.
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Match the verb to the control: Read-Only locks edits on a visible field such as Phone, Hidden removes a field across all declarative surfaces and APIs, and record types govern process picklists and layouts.
+- Audit dependencies before hiding standard or custom fields, because hiding a field referenced by matching rules silently disables duplicate detection and hiding a field in validation rules traps users in unresolvable errors.
+- Never rely on page layout removal to revoke edit rights; an FLS edit grant remains reachable through inline edits, quick actions, reports, and the API.
+- Because FLS is object-wide and additive across profiles and permission sets, per-record field visibility needs a different model and per-group hiding requires removing the grant at the profile.
+
+</KeyTakeaways>
+
+
+## What's next
 
 You can now decide whether a requirement is about seeing a field, editing a field, or presenting a process, and you can defend the choice between a field permission, a page layout, and a record type when two of the three would appear to work. Lesson 5, UI-Level Hiding: Record Types, Page Layouts, Lightning Apps, Compact Layouts, Dynamic Forms (p-3a), takes the presentation half of that split and makes it a subject in its own right. It covers every surface that renders a field, why compact layouts and app navigation items leak data that a page layout removed, how dynamic forms extend record page variation beyond the classic layout and profile model, and the decision rule for when UI hiding is the right answer, the wrong answer, or only half an answer.
 

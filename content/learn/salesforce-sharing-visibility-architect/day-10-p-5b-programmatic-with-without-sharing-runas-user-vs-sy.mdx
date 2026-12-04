@@ -16,6 +16,16 @@ The question p-5b asks is deceptively short: given a scenario, recommend the rig
 
 The single most important correction to internalize before any of the mechanics: the class sharing keyword does not change who the running user is. It changes whether that user's record-level sharing rules are applied to the code's queries and DML. A without sharing class does not run as the system user, and a with sharing class does not run as the record owner. The running user stays the same in both cases. What changes is how much of that user's record access the platform honors. Hold onto that, because it is the root of most wrong answers in this objective. [^2]
 
+<TLDR>
+
+- `with sharing` applies the running user's record-level sharing (user mode), while `without sharing` bypasses record-level sharing (system mode) without changing the running user.
+- Class sharing keywords control record sharing only; neither `with sharing` nor `without sharing` grants or bypasses object CRUD or field-level security (FLS).
+- `System.runAs` changes the running user inside a unit test to verify sharing, CRUD, and FLS from that user's perspective, without granting permissions or enabling system mode.
+- Prefer declarative sharing first, and use Apex Managed Sharing with a custom `RowCause` only when access criteria are too complex or dynamic for sharing rules, paired with stale-share cleanup.
+
+</TLDR>
+
+
 ## Deep Dive
 
 ### with sharing and without sharing: what the keyword actually controls
@@ -92,7 +102,53 @@ The decision rule, stated plainly: prefer declarative first. Reach for Apex shar
 
 ![A decision flow showing declarative sharing first, then Apex Managed Sharing only when the access criteria are too complex or dynamic for a sharing rule, with the four share-row fields and the three limits of a record-only grant](</diagrams/day-10-p-5b-programmatic-with-without-sharing-runas-user-vs-sy/3-apex-sharing-decision.png>)
 
-## Worked example: a queueable that must act across ownership boundaries
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Decide the running user and sharing mode">
+
+Keep user-facing controllers, `@AuraEnabled` methods, and invocable actions `with sharing`, and reserve `without sharing` for platform contexts such as batch, scheduled, queueable, or integration handlers.
+
+</Step>
+
+<Step title="Write System.runAs security-matrix tests">
+
+Create test users with restricted profiles and wrap positive and negative visibility assertions inside `System.runAs(user)` to verify effective record, object, and field access.
+
+</Step>
+
+<Step title="Design Apex Managed Sharing when declarative fails">
+
+When criteria are too complex or dynamic for sharing rules, build a class that inserts `__Share` records with a custom `RowCause` and ensure the executing context holds `Modify All` on the object.
+
+</Step>
+
+<Step title="Implement stale-share cleanup and batching">
+
+Delete obsolete share rows whenever the underlying relationship changes, and wrap high-volume share recalculations in a governor-aware batch job.
+
+</Step>
+
+<Step title="Validate positive and negative visibility with runAs">
+
+Re-run `System.runAs` tests after share insertion and cleanup to confirm the target user gains access while unrelated users remain blocked.
+
+</Step>
+
+</Steps>
+
+**Programmatic sharing tools and boundaries**
+
+| Mechanism | Record Sharing Effect | CRUD / FLS Effect | Changes Running User | When to Use |
+| --- | --- | --- | --- | --- |
+| `with sharing` | Enforces user's record sharing (user mode) | None; must enforce separately | No | User-facing Apex controllers and services |
+| `without sharing` | Bypasses record sharing (system mode) | None; must enforce separately | No | Platform jobs (batch, queueable, scheduled) needing cross-owner access |
+| `inherited sharing` | Inherits caller's sharing mode | None; must enforce separately | No | Shared service-layer classes called from varied contexts |
+| `System.runAs` | Evaluates target user's sharing in tests | Evaluates target user's CRUD/FLS in tests | Yes (within test block) | Unit tests verifying security-matrix visibility |
+| Apex Managed Sharing | Inserts explicit `__Share` rows (`Read`/`Edit`/`All`) | None; target user still needs CRUD/FLS | No | Dynamic or multi-object criteria beyond declarative sharing rules |
+
+### Worked example: a queueable that must act across ownership boundaries
 
 Suppose a nightly job must re-score every Account in the org based on a custom scoring field, regardless of which user owns each account. The accounts are owned by reps across many divisions, and the job must modify all of them. This is the exact scenario quiz question one describes, and it is the clearest case for system mode.
 
@@ -127,11 +183,15 @@ The one thing to add before this ships is the field-security guard. The class is
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 Trap one: assuming without sharing changes the running user or bypasses CRUD/FLS. It does neither. It runs in system mode for record access, which ignores record sharing, but the running user stays the same, and object and field permissions still require explicit checks. It also cannot be used to give a regular user access to records; that requires Managed Sharing or permission-based access. [^2][^3]
 
 Trap two: expecting System.runAs to switch to system mode. It does not. runAs just changes the running user within the transaction for testing, so you can verify that user's effective access. It is restricted in certain contexts and does not grant permissions or disable sharing. [^4]
 
 Trap three: treating Apex Managed Sharing as a full-access grant. It only grants record access to specific users or groups. It does not grant object or field permissions, so the target user still needs the underlying CRUD and FLS, and it cannot restrict access. [^5][^6]
+
+</Callout>
 
 ## Try It
 
@@ -143,7 +203,18 @@ Second, test runAs. Write a unit test that creates a restricted user, inserts an
 
 Third, test Apex Managed Sharing. Write a method that inserts a Project__Share row with a custom RowCause for a reviewer user, then a runAs test that confirms the reviewer sees the project and an unrelated user does not. Then change the relationship and confirm the stale share row must be deleted manually, which is the cleanup lesson. That full cycle encodes the judgment the objective scores. [^4][^5]
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Class sharing keywords (`with sharing`, `without sharing`, `inherited sharing`) toggle record-level sharing only and never alter the running user or bypass CRUD and FLS checks.
+- Reserve `without sharing` for platform contexts (batch, scheduled, queueable, or integration jobs) and keep user-facing Apex `with sharing`, using `View All` permission sets when users simply need broad read access.
+- `System.runAs` verifies effective sharing, CRUD, and FLS for a specific test user without escalating privileges or disabling sharing enforcement.
+- Use Apex Managed Sharing with a custom `RowCause` only when declarative rules cannot express dynamic or complex criteria, and always pair share creation with stale-row cleanup.
+
+</KeyTakeaways>
+
+## What's next
 
 You can now explain what with sharing and without sharing do at runtime, how system mode and user mode differ for record access and for CRUD/FLS, how System.runAs verifies the security model from another user's perspective, and when Apex Managed Sharing is the right tool instead of a sharing rule. Lesson 11, Organization-Wide Defaults Fundamentals: The Matrix, Per-Object Defaults, and Public/Private/Controlled by Parent (r-1a), steps back from code to the foundation every sharing decision sits on. It teaches the OWD matrix, how each object's default is set independently, and the meaning of Public Read/Write, Public Read Only, Private, and Controlled by Parent, which is the floor that every other sharing mechanism, including the programmatic tools in this lesson, can only open wider. The programmatic levers you just learned operate on top of that floor, so lesson 11 is where the model they manipulate gets defined.
 
