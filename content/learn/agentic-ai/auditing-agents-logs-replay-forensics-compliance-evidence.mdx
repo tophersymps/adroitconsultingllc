@@ -14,7 +14,17 @@ Lesson 75 was about the moment the fire starts: notice the agent acted wrong, fr
 
 That is the difference between freezing evidence and auditing an agent. This lesson builds the audit system you should have had running before lesson 75 happened.
 
-## What auditing an agent actually means
+<TLDR>
+
+- Capture every LLM call, tool input and output, token count, latency, and decision trace verbatim under one trace ID per run using OpenTelemetry GenAI span conventions.
+- Use deterministic replay with recorded proxy stubs rather than rerunning at temperature zero, because GPU batching makes live re-execution non-reproducible.
+- Write traces to an append-only store outside the agent's control, compute integrity hashes at write time, and run forensic investigations on exported copies to satisfy NIST SP 800-86, GDPR Article 5(2), and EU AI Act Article 12.
+
+</TLDR>
+
+## Deep Dive
+
+### What auditing an agent actually means
 
 Start with the definition, because it does most of the work. The ClickHouse engineering team describes AI agent observability as the practice of capturing every step an autonomous agent takes, the LLM calls, the tool calls, the retrievals, the sub-agent spawns, as spans in a single trace, so engineers can reconstruct why the agent did what it did. [^1] Auditing is that same record read backward, on demand, as the answer to a specific question: what did this agent do with this input, and can you prove it.
 
@@ -22,7 +32,7 @@ That definition quietly explains why normal application logging lets you down. A
 
 So the audit record is not your application log with a prompt pasted in. It is a structured, complete, tamper-evident account of the agent's whole run, written to a store the agent cannot rewrite.
 
-## What the audit record must capture
+### What the audit record must capture
 
 The reliable way to design it is to start from the worst question someone will ask and record what answering it takes. A consumer is angry, a customer has filed a privacy complaint, a regulator wants documentation. The question is almost always some form of: what did the agent do, on what authority, with what input, through which tools, and what changed as a result. [^9]
 
@@ -34,7 +44,7 @@ There is a real tension with privacy that belongs in the design, not after it. O
 
 ![The audit record captures five fields per step: prompts and completions, tool inputs and outputs, token counts per call, latency per span, and the decision trace, plus two forensics properties that make it evidence: one run with one trace ID, and verbatim capture that is never sampled or truncated](</diagrams/auditing-agents-logs-replay-forensics-compliance-evidence/1-audit-record-capture.png>)
 
-## Trace structure: a span tree that names every step
+### Trace structure: a span tree that names every step
 
 Once you record the right things, you need a structure that makes them legible, both to humans and to the replay engine you will build. The emerging standard is the OpenTelemetry Semantic Conventions for Generative AI, which give the industry a shared vocabulary for naming GenAI operations. [^1] [^3] Under those conventions an agent run is a span tree. The agent invocation is the root span, and every LLM call, tool execution, retrieval, and sub-agent spawn is a child span joined into one tree by standard trace propagation. [^1]
 
@@ -44,7 +54,7 @@ The spans carry typed attributes that turn the shape into evidence. An `execute_
 
 ![An agent run is a span tree: an invoke_agent root span at 12.4 seconds with child chat spans for model planning and interpreting, execute_tool spans for lookup_order and get_refund_policy, a nested invoke_agent for a refund-calculator sub-agent with its own children, and a final chat span drafting the reply](</diagrams/auditing-agents-logs-replay-forensics-compliance-evidence/2-span-tree.png>)
 
-## Replay: turning the log into a reproducible witness
+### Replay: turning the log into a reproducible witness
 
 Recording everything solves half the problem. The other half is that an agent's behavior is not reproducible by rerunning it. The instinct to "just set temperature to zero" fails, and it fails for a reason that is worth understanding because it is structural, not a bug you can fix. Temperature only controls the token sampling step. The logits that feed that choice are the output of billions of floating point operations on a GPU, and they are not bit-identical run to run, partly because cloud providers bundle your request onto the same GPU as other people's and the exact batch you land in changes the intermediate results, and partly because a provider's fleet spans different GPU architectures with slightly different numerics. [^4] OpenAI's seed parameter improves reproducibility but does not guarantee it, and Anthropic's documentation says even temperature zero is not fully deterministic. [^4] In other words, a failing run usually cannot be reproduced by running the agent again, no matter how you configure it.
 
@@ -56,7 +66,7 @@ Replay is not just a debugging convenience. It is the unit of audit. The Trust3 
 
 ![Deterministic replay has two modes: record mode runs the agent normally and logs every external interaction, while replay mode feeds those logged interactions back in exact sequence through proxy stubs that return the recorded responses, with full replay and checkpoint replay as the two flavors](</diagrams/auditing-agents-logs-replay-forensics-compliance-evidence/3-deterministic-replay.png>)
 
-## Digital forensics: treating the log like evidence
+### Digital forensics: treating the log like evidence
 
 At some point the difference between good logging and audit-grade evidence becomes legal, and that is where digital forensics, the discipline built to preserve evidence from computers, has a direct method to hand to agent auditing. The NIST guide to integrating forensic techniques into incident response, SP 800-86, frames the work as a consistent four-step process: collection, examination, analysis, and reporting. [^5] For an agent, collection is the export of the trace tree under the incident's run IDs, examination is reading which steps happened and in what order, analysis is the reconstruction of cause, and reporting is the written account. That is the same arc lesson 75 gave you in the heat of the moment, now formalized as a discipline with admissibility in view.
 
@@ -66,7 +76,7 @@ Apply that to an agent run and the design becomes concrete. Hash each run's trac
 
 ![Digital forensics treats the log like evidence: NIST SP 800-86 frames the work as a four-step process of collection, examination, analysis, and reporting, supported by two load-bearing practices, the chain of custody and integrity hashing](</diagrams/auditing-agents-logs-replay-forensics-compliance-evidence/4-forensics-process.png>)
 
-## Compliance evidence: what regulators actually ask for
+### Compliance evidence: what regulators actually ask for
 
 Auditing is not only for your own debugging. It is the mechanism by which you demonstrate compliance, and two obligations in particular give the shape concrete teeth.
 
@@ -76,7 +86,7 @@ The obligation that applies far more broadly is the GDPR's accountability princi
 
 There is a useful connection back to lesson 75. Its incident runbook ran the regulatory clock in parallel, with the EU AI Act's serious-incident reporting duty and the GDPR breach-notification window both ticking from the moment of awareness. Turn the situation around and you see why the audit record is the prerequisite for those clocks to be timeable at all. You cannot report a serious incident within fifteen days, or assess whether a breach crosses a reporting threshold, unless you can reconstruct what happened from a record that already exists. [^6] The audit system is what makes regulatory deadlines achievable instead of aspirational.
 
-## Worked example: the order-support agent, three weeks later
+### Worked example: the order-support agent, three weeks later
 
 Take the order-support agent from lesson 75 and move forward. It was the system that started promising bereavement-fare customers a retroactive refund that did not exist, and quietly wrote a customer's account number into a shared debug log. The incident was contained, the prompt rolled back, the forty emails un-sent in the only way they could be, with a corrective follow-up. Case closed, except it is not, because three weeks later a customer files a privacy complaint and the data protection office writes to ask for documentation of what the agent did with personal data on the night of the incident, and proof that the record has not been altered.
 
@@ -88,7 +98,7 @@ What you hand back is a package: the trace tree of what the agent did, the integ
 
 ![The order-support agent hands back a four-part package three weeks later: the trace tree of what the agent did, the integrity hashes proving it is unaltered, the access log showing who touched it, and a replay that reproduces the run, which together answer the GDPR accountability question and the EU AI Act Article 12 traceability requirement](</diagrams/auditing-agents-logs-replay-forensics-compliance-evidence/5-compliance-package.png>)
 
-## Build the audit system before you need it
+### Build the audit system before you need it
 
 Everything above is design work best done while things are calm. The build order is small and specific.
 
@@ -101,7 +111,7 @@ Everything above is design work best done while things are calm. The build order
 7. Version the trace schema so old traces stay replayable as the format evolves. [^4]
 8. Set retention to the compliance windows that apply, then prove retention with the store, not a policy document. [^6] [^7]
 
-## The pattern to take away
+### The pattern to take away
 
 1. **Auditability is built at write time, not at investigation time.** If you did not record it verbatim, no forensic technique will recover it. [^1] [^4]
 2. **One run, one trace ID, and every step under it.** The chain you can reconstruct is bounded by the completeness of that record. [^9] [^2]
@@ -109,13 +119,76 @@ Everything above is design work best done while things are calm. The build order
 4. **The record is evidence only if you preserve it like evidence.** Hash at write, keep hashes out of band, work on copies, log access. [^5]
 5. **Compliance is the ability to demonstrate, and the trace is the demonstration.** Article 12 names the record-keeping shape; GDPR Article 5(2) names the obligation to prove what you did. [^6] [^7]
 
+### The audit evidence sequence in five steps
+
+<Steps>
+
+<Step title="Instrument at the infrastructure layer">
+
+Wrap LLM clients and tool interfaces with recording proxies outside agent code so no conditional branch can skip logging.
+
+</Step>
+
+<Step title="Bind one trace ID per run">
+
+Attach every model call, retrieval, tool execution, approval, and sub-agent hop to a single root trace using OpenTelemetry GenAI span conventions.
+
+</Step>
+
+<Step title="Capture verbatim payloads with PII control">
+
+Always record metadata and capture rendered prompts, tool schemas, arguments, results, and timestamps verbatim after SDK or collector redaction.
+
+</Step>
+
+<Step title="Seal records with out-of-band hashes">
+
+Write traces to an append-only store outside the agent's control, hash each trace at write time, and log every access to exported copies.
+
+</Step>
+
+<Step title="Reconstruct runs via deterministic replay">
+
+Replay flagged runs through recorded proxy stubs or saved step checkpoints to produce a byte-identical witness without touching live models or tools.
+
+</Step>
+
+</Steps>
+
+**Layers of an audit-grade agent evidence system**
+
+| Layer | Standard or mechanism | Primary guarantee |
+| --- | --- | --- |
+| Telemetry structure | OpenTelemetry GenAI `invoke_agent`, `chat`, and `execute_tool` spans | Complete span tree naming every call, argument, token count, and finish reason |
+| Reproducibility | Deterministic replay in record and stubbed replay modes | Byte-identical run reconstruction without live model calls or side effects |
+| Forensic integrity | NIST SP 800-86 chain of custody and write-time integrity hashes | Verifiable proof that exported copies match the original record bit for bit |
+| Regulatory compliance | EU AI Act Article 12 and GDPR Article 5(2) accountability | Continuous lifetime logging and provable documentation of personal data handling |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Relying on temperature zero for reproduction.** GPU batching and numerical differences across provider fleets prevent bit-identical reruns; only deterministic replay against recorded interactions provides a reproducible witness.
+- **Sampling or rolling up agent telemetry.** Aggregating or sampling traces strips away the raw prompt, retrieval, and tool payloads needed to diagnose semantic failures that still return HTTP 200.
+- **Logging unredacted personal data into audit stores.** Opting in to full prompt and tool payload capture without redacting PII at the SDK or collector creates a secondary privacy and compliance incident.
+- **Investigating live stores or letting agents modify logs.** Querying live log files or allowing an agent write access to its own audit trail breaks chain of custody; store hashes out of band and inspect read-only copies.
+
+</Callout>
+
 ## Try it
 
 Take one agent you have deployed and run the audit test before you change anything else. Ask it five questions a stranger would ask: what was the exact prompt and model version of a run from two weeks ago, what tool calls happened in that run, and with what arguments and results, can you reconstruct the run without calling the model again, is the log append-only and outside the agent's control, and can you prove nothing in it was altered since it was written. Answer honestly. If any of the five is no, you have found the gap, and it is the gap this lesson closes. Then build the smallest replay for that one agent: record a single run's external interactions, replay it with stub responses, and confirm you get the same run without a live call. Finally, test the integrity story: hash one trace, flip a single byte in a copy, and confirm the digest changes. That one pairing, replay works and integrity is provable, is the entire discipline, and it fits in an afternoon.
 
-## Summary
+## What an architect should walk away with
 
-An agent is not a service you can restart and hope, because its failures are semantic, its control flow is chosen at runtime, and its tool calls mutate real systems. [^1] The only way to answer what it did and why is auditing the record: capture, per step, the prompts, tool inputs and outputs, token counts, latency, and the decision trace, linked by one trace ID per run. [^9] [^1] Normalize the shape with the OpenTelemetry GenAI conventions, an `invoke_agent` root span with `chat` and `execute_tool` children that name each call. [^1] [^2] Because a run cannot be reproduced by rerunning it, temperature zero does not help, turn the record into a witness with deterministic replay: record every external interaction, then replay it through stubs that return the recorded responses. [^4] Preserve that record like digital evidence, with the chain of custody and integrity hashes NIST SP 800-86 prescribes, so it survives as proof. [^5] And use it to demonstrate compliance: Article 12 of the EU AI Act names the record-keeping shape for high-risk systems and GDPR Article 5(2) requires you to be able to demonstrate compliance, for which the unaltered trace is the answer. [^6] [^7] Lesson 75 taught you to freeze the evidence fast. This lesson taught you to build the record that makes that freeze worth anything a month later.
+<KeyTakeaways>
+
+- Design agent audit logs to capture runtime control flow and semantic failures verbatim under one trace ID per run using OpenTelemetry GenAI spans (`invoke_agent`, `chat`, `execute_tool`).
+- Replace unrepeatable live reruns with deterministic replay and hybrid checkpointing so any analyst can reconstruct a run byte-for-byte from recorded inputs, schemas, timestamps, and tool outputs.
+- Protect audit records like legal evidence using write-time integrity hashing, append-only stores outside agent control, and documented chain-of-custody exports on read-only copies.
+- Treat the unaltered trace package as the concrete artifact that satisfies EU AI Act Article 12 lifetime record-keeping and GDPR Article 5(2) accountability.
+
+</KeyTakeaways>
 
 ## What's next
 

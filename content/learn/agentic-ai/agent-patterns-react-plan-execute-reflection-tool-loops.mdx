@@ -10,13 +10,21 @@ readTime: "10 min read"
 tags: [LLMs, AI Agents, Architecture]
 ---
 
-# Lesson 23: Agent Patterns: ReAct, Plan-and-Execute, Reflection, and Tool Loops
-
 Lesson 22 showed you the agent loop in a hundred lines of Python. You saw that the loop is the easy part; the hard part is making it reliable. This lesson gives that loop its names. Every framework and every paper you will read describes one of a handful of patterns, and once you can name them you can recognize them, compare them, and pick the right one for a job instead of reaching for whatever your framework defaults to. The four patterns in this lesson are ReAct, plan-and-execute, reflection, and the tool loop they all sit on top of.
 
 Anthropic's engineering team frames the whole space in one sentence: agents "are typically just LLMs using tools based on environmental feedback in a loop." [^2] That loop is the constant. What varies is how the LLM reasons inside it, and that is what each pattern controls.
 
-## The tool loop: what they all share
+<TLDR>
+
+- Every named agent pattern sits on the same tool-loop skeleton: propose an action, execute it, observe the result, and branch on `should_continue`.
+- ReAct interleaves reasoning and acting step by step for unpredictable tasks, plan-and-execute separates upfront planning from cheaper step execution, and reflection scores and revises failed attempts.
+- Match the pattern to the failure mode and enforce hard stopping conditions, retry limits, and observation validation regardless of which pattern you choose.
+
+</TLDR>
+
+## Deep Dive
+
+### The tool loop: what they all share
 
 Before the named patterns, the common skeleton. The tool loop is the tight propose, execute, observe cycle you built in Lesson 22. The model proposes an action, your code runs it, the result comes back as context, and the model decides whether to act again or stop. LangGraph's canonical agent is this loop expressed as a state machine: an `llm_call` node that returns the model output, a `tool_node` that executes any tool calls, and a `should_continue` conditional edge that routes back to the tool node while the last message contains tool calls, and to END once it does not. [^6]
 
@@ -31,7 +39,7 @@ That `should_continue` branch is the heart of every pattern in this lesson. ReAc
 
 ![The tool loop as a state machine: an llm_call node returns the model output, a should_continue conditional edge routes to tool_node while the last message carries tool calls and to the end state once it does not, and the tool result returns to the model as context](</diagrams/agent-patterns-react-plan-execute-reflection-tool-loops/1-tool-loop-state-machine.png>)
 
-## ReAct: reason and act, interleaved
+### ReAct: reason and act, interleaved
 
 ReAct, from Shunyu Yao and colleagues at Princeton and Google Research, is the pattern that launched the modern agent era. The paper's core claim is that reasoning and acting have usually been studied separately, and that interleaving them creates a synergy: reasoning traces help the model induce, track, and update action plans and handle exceptions, while actions let it pull in external information to support the reasoning. [^1]
 
@@ -49,7 +57,7 @@ Each loop step interleaves a natural-language reasoning trace with one concrete 
 
 ReAct is the right default for open-ended, tool-heavy tasks where you cannot predict the path in advance and you want the model to adapt on every observation. Its cost is that it calls the LLM once per tool invocation, and it plans one step at a time, never forced to reason about the whole task. [^3]
 
-## Plan-and-execute: plan first, then act
+### Plan-and-execute: plan first, then act
 
 Plan-and-execute attacks ReAct's two weaknesses. Instead of re-consulting the model after every action, it separates the thinking from the doing into two components: a planner that prompts an LLM to generate a multi-step plan for the whole task, and executors that take the user query plus one step of the plan and invoke tools to complete that step. [^3] When execution finishes, the agent calls a re-planning prompt, which decides whether to produce a final response or a follow-up plan if the first one did not work. [^3]
 
@@ -75,7 +83,7 @@ The `#E2` references are the whole trick. The worker node assigns each task's ou
 
 Plan-and-execute is the right choice when a task decomposes into a known sequence of steps and you want to cut token cost and latency. Its weakness is the flip side of its strength: because it reasons ahead of the observations, a step that returns something entirely unexpected can invalidate the plan, which is why the re-planning step has to be real and not a formality. [^3]
 
-## Reflection: evaluate, then try again
+### Reflection: evaluate, then try again
 
 Reflection, formalized as Reflexion by Shinn and colleagues, adds a feedback loop on top of the acting pattern. The Reflexion framework turns the environment's feedback into language, stores it, and feeds it back so the agent improves on the next attempt. [^4] It is built from three pieces [^5]:
 
@@ -89,7 +97,7 @@ Reflection earns its complexity when an agent needs to learn from trial and erro
 
 ![ReAct, plan-and-execute, and reflection side by side: the thought-act-observation loop that adapts one step at a time, the planner-executor-replan split that runs against known steps, and the actor-evaluator-self-reflection cycle that scores a trajectory and retries, each with its cost in tokens, latency, and failure exposure](</diagrams/agent-patterns-react-plan-execute-reflection-tool-loops/2-pattern-shapes-compared.png>)
 
-## Worked example: the same task, three patterns
+### Worked example: the same task, three patterns
 
 Take a task an enterprise agent might actually get: "Research the last four quarterly revenue figures for Acme Corp and write a one-paragraph trend summary."
 
@@ -101,13 +109,62 @@ Reflection runs it as ReAct plus a review pass. The agent does the research, wri
 
 None of these is universally right. ReAct adapts best to unpredictable terrain; plan-and-execute is cheapest and fastest when the steps are known; reflection is the insurance policy when correctness on the first shot matters more than speed. [^3] [^5]
 
-## The pitfall to avoid
-
-Using one pattern for every job because it is your framework's default. ReAct-style agents are the default in most SDKs because they are the most general, but that generality is expensive: one LLM call per tool call, no upfront planning, and no way to catch a subtle mistake except to stumble on it. [^3] The other side of the trap is reflexively adding reflection to everything and paying double the tokens for tasks that were already fine on the first pass. Match the pattern to the failure mode. If the steps are predictable, plan-and-execute. If the task is open-ended and adaptive, ReAct. If the cost of a wrong answer is high and you can afford a retry, reflect. [^3] [^5]
-
 ![Choosing a pattern from the failure mode: predictable steps point to plan-and-execute, an open-ended unpredictable path points to ReAct, and an expensive wrong answer with an affordable retry points to reflection, with the loop discipline that every pattern still needs](</diagrams/agent-patterns-react-plan-execute-reflection-tool-loops/3-pattern-selection-path.png>)
 
-Also keep the loop honest regardless of pattern. Every one of these patterns still needs hard stopping conditions, retry classification, and validation at the observe stage, the discipline from Lessons 8 and 22. A ReAct agent with no iteration cap is a token-billing incident waiting to happen, and a planner that replans forever is the same bug wearing a nicer hat.
+### Selecting and hardening an agent pattern in five steps
+
+<Steps>
+
+<Step title="Start from the shared tool-loop skeleton">
+
+Implement the propose, execute, observe cycle with a `should_continue` branch that loops while `tool_calls` are present and stops when plain text is returned.[^6]
+
+</Step>
+
+<Step title="Pick ReAct for unpredictable terrain">
+
+Interleave Thought, Action, and Observation one step at a time when the path cannot be planned ahead and every observation may change the next action.[^1][^3]
+
+</Step>
+
+<Step title="Pick plan-and-execute for known step sequences">
+
+Split an upfront planner from lighter-weight executors (such as ReWOO variable substitution or LLMCompiler DAG scheduling) when steps are predictable and you want lower large-model spend and latency.[^3]
+
+</Step>
+
+<Step title="Add reflection when first-pass accuracy matters">
+
+Pair an Actor with an Evaluator and Self-Reflection model so failed trajectories generate verbal feedback in persistent memory for the next attempt when mistake cost justifies extra tokens.[^4][^5]
+
+</Step>
+
+<Step title="Enforce hard stopping and validation rules">
+
+Apply hard iteration caps, re-planning limits, retry classification, and observation validation to every pattern so neither ReAct nor a re-planning loop can spin indefinitely.
+
+</Step>
+
+</Steps>
+
+**Comparison of single-agent loop patterns**
+
+| Pattern | How it reasons and acts | Best fit and key trade-off |
+| --- | --- | --- |
+| ReAct | Interleaves reasoning traces and single actions step by step | Open-ended tasks needing per-step adaptation and diagnosable traces; costs one LLM call per tool call[^1][^3] |
+| Plan-and-execute | Planner generates multi-step plan upfront; executors run steps and re-plan if needed | Predictable workflows seeking lower token cost and latency; unexpected observations force genuine re-planning[^3] |
+| Reflection (Reflexion) | Actor produces trajectory, Evaluator scores it, Self-Reflection stores feedback for retry | High-stakes tasks where quality outweighs retry cost; depends on honest self-evaluation[^4][^5] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Defaulting to one pattern for every task.** Most SDKs default to ReAct, which burns an LLM call per tool call with no upfront planning when predictable workflows would run cheaper and faster with plan-and-execute.[^3]
+- **Adding reflection reflexively to low-stakes tasks.** Wrapping every job in an Evaluator and Self-Reflection loop doubles token cost and latency on tasks that were already reliable on the first pass.[^5]
+- **Treating re-planning as a formality in plan-and-execute.** Because planning happens before observations arrive, an unexpected tool result can invalidate the rest of the plan unless the re-planning pass genuinely revises remaining steps.[^3]
+- **Omitting hard stopping conditions on loops and re-planners.** A ReAct loop without an iteration cap or a planner that re-plans forever produces the same unbounded token-billing failure under different names.
+
+</Callout>
 
 ## Try it
 
@@ -115,6 +172,17 @@ Also keep the loop honest regardless of pattern. Every one of these patterns sti
 2. **Split planner and executor.** Write a two-node version: a planner that emits a numbered plan, and an executor that runs one step at a time using a cheaper model. Measure the token and latency difference against your ReAct version on the same task. [^3]
 3. **Add a reflection pass.** After the agent produces a final answer, run a second LLM call that evaluates it against the original instructions. Log the number of tasks that failed the first pass and got fixed on the second. That ratio is how you decide whether reflection is worth its cost. [^5]
 4. **Trace a failure through each pattern.** Give all three the same task that will fail on the first attempt, and note where each one recovers (or does not): ReAct adapts inline, plan-and-execute needs a replan, reflection catches it in review. [^3]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- All major single-agent patterns share the same tool-loop state machine (`llm_call`, `tool_node`, and `should_continue`) and differ in how the model reasons before acting.[^2][^6]
+- ReAct interleaves reasoning traces with individual tool actions for adaptive, open-ended tasks at the cost of one LLM call per action.[^1][^3]
+- Plan-and-execute cuts large-model calls and latency on predictable multi-step tasks by planning upfront and delegating execution to cheaper workers, backed by a real re-planning step.[^3]
+- Reflection (Reflexion) adds an Evaluator and Self-Reflection loop when first-pass accuracy justifies extra tokens, while every pattern still requires hard iteration caps, retry rules, and observation validation.[^4][^5]
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -14,7 +14,18 @@ Lesson 64 handed you the decision framework: when the gap is a durable behavior,
 
 So the practical order matters. Build the data first, because it is the single highest-leverage input. Spend the training efficiently, because full retraining is rarely justified. Prove the result with a measurement you trust before you let it near production. And know the traps that end projects, because most fine-tuning failures are not training failures at all. They are data and evaluation failures wearing a training costume.
 
-## The dataset is the model
+<TLDR>
+
+- Start with 50 to 100 clean, realistic, human-grounded JSONL chat examples rather than noisy bulk data, choosing SFT for format/classification or DPO for voice/tone.
+- Freeze base weights and train low-rank LoRA adapters (updating millions instead of billions of parameters) while tuning `r`, `target_modules`, and `lora_alpha`.
+- Carve an immutable held-out evaluation set first, track validation loss against training loss for overfitting, and require the tuned model to beat the base model on task metrics.
+- Keep general out-of-domain prompts in your eval set to catch catastrophic forgetting, and leave changing facts to retrieval rather than model weights.
+
+</TLDR>
+
+## Deep Dive
+
+### The dataset is the model
 
 There is a blunt rule that shows up across every serious guide to fine-tuning: the quality of the tuned model is bounded by the quality of the examples you give it. No amount of clever training can manufacture behavior that is not present in the data, and bad examples will teach bad behavior as reliably as good ones teach good behavior. OpenAI's supervised fine-tuning documentation puts the workflow as four parts: build a training dataset that defines what good looks like, upload it, run the job against a base model, then evaluate the result. [^1] The first step is the one that gets skipped in the rush to train, and it is the one that decides everything after it.
 
@@ -26,7 +37,7 @@ There is a second flavor worth naming because it appears in the same documentati
 
 ![Supervised fine-tuning learns to reproduce a single target response for a prompt, while direct preference optimization compares a good and a bad answer and learns which to prefer. SFT suits classification, format and instruction-following; DPO suits voice and tone. Start with roughly 50 to 100 clean examples.](</diagrams/fine-tuning-in-practice-datasets-lora-evaluation-pitfalls/1-sft-vs-dpo.png>)
 
-## The worked example: a support tone problem
+### The worked example: a support tone problem
 
 Run the dataset through a concrete case to make it visible. A company runs an agent that writes customer-facing support replies. The general model answers accurately but in a flat, mechanical voice that reads like a liability waiver. The team decides to fine-tune for tone and format. They collect real, manually reviewed examples from their support team, not generated ones, because a tone skill is exactly the kind of thing a weaker model reproduces badly. Each example follows the JSONL chat shape:
 
@@ -36,7 +47,7 @@ Run the dataset through a concrete case to make it visible. A company runs an ag
 
 They build about seventy of these across the common cases their agent actually sees, which is over the fifty-example starting line the documentation recommends. [^1] Before training they split off a held-out set of curated examples that never touch the training run, mirroring the Microsoft guidance to keep validation and final test examples out of the training set. [^2] This set is the immovable ruler they will use to measure change. They train, they evaluate against the ruler, and they decide on that basis, not on vibes.
 
-## LoRA: training a fraction of the model
+### LoRA: training a fraction of the model
 
 Full fine-tuning updates every parameter of the base model. For a large model that means training billions of values, which demands the kind of GPU and memory budget most teams do not have for a single adaptation task. Parameter-efficient fine-tuning exists precisely to break that requirement. Low-Rank Adaptation, LoRA, is the best-known member of that family, and its core idea is compact enough to hold in one sentence: you freeze the original model and train a small set of low-rank update matrices instead. [^3]
 
@@ -48,7 +59,7 @@ For an agent team, the practical upshot is that fine-tuning against your own dat
 
 ![LoRA keeps the base weight matrix W frozen and adds a trained low-rank product B times A, giving an adapted weight of W plus BA. At GPT-3 scale that drops trainable parameters from about 175 billion to about 18 million and cuts GPU memory by roughly two thirds.](</diagrams/fine-tuning-in-practice-datasets-lora-evaluation-pitfalls/2-lora-adapter.png>)
 
-## Evaluation: prove the change before you trust it
+### Evaluation: prove the change before you trust it
 
 The most expensive mistake in fine-tuning is judging the result by how the training went. Loss on the training set is nearly useless for that judgment, because a model can memorize the examples it was shown and look great on those exact prompts while failing the moment it sees something new. The vendor guidance is unambiguous on the sequence: set up evaluation first, and only invest in fine-tuning once you have a reliable way to determine whether the tuned model beats the base model. [^1] OpenAI phrases it directly as "good evals first," because without a measurement you cannot tell whether the training helped, hurt, or did nothing at all.
 
@@ -58,21 +69,7 @@ Two signals work together. The first is validation loss, computed on the held-ou
 
 ![A line chart shows training loss falling while validation loss rises once the model starts overfitting. Score the model on an immutable held-out set, and only trust the training if the tuned model beats the base model on your own task metric.](</diagrams/fine-tuning-in-practice-datasets-lora-evaluation-pitfalls/3-evaluation-overfitting.png>)
 
-## The pitfalls that kill fine-tuning projects
-
-The failure modes worth memorizing are mostly not about the gradient math. They are about data, measurement, and scope.
-
-Overfitting on a small dataset is the classic. When the set is tiny, the model memorizes its narrow examples and generalizes poorly to anything the examples did not cover. [^5] The mitigations line up with the tooling in this lesson: use a parameter-efficient method like LoRA so there is less capacity to overfit, apply regularization such as dropout, and if you augment with synthetic data, stress-test that data against adversarial prompts to confirm it actually helps generalization rather than distorting it. [^5] More epochs, paradoxically, deepen the problem, which is why Microsoft flags that extra passes give the model more chances to learn but also increase overfitting. [^2]
-
-Data leakage is quieter and destructive. If any validation or test example sneaks into the training set, your eval numbers look artificially great while the real-world performance is worse, because the model has seen the answer to your test before. [^2][^5] The fix is process, not cleverness: carve the held-out set first, then never let it touch the training pipeline. Near-duplicate training examples are a subtler version of the same disease. Fireworks recommends hashing and semantic-similarity checks to strip duplicates, because redundant data skews gradient updates and inflates the effective sample size. [^5]
-
-Catastrophic forgetting shows up when you adapt a general model into a narrow specialist. The model can lose part of its broad capability while it learns the specialist behavior, and that loss is quiet until something in the general case breaks. It is the same trap lesson 64 flagged for fine-tuning generally, and it is more likely the more aggressively you train. [^6] The defense is evaluation beyond your happy path: include general, out-of-domain prompts in your held-out set so you catch the regression instead of shipping it.
-
-The scope trap is the one that wastes the most money. Fine-tuning is a poor way to add facts, because anything the model learns at training time freezes at that moment, and only another training run updates it. [^6] A team that fine-tunes to teach the model the contents of a document set is using the expensive tool for a job retrieval does for free, and every new document forces a retrain. If your failure is stale knowledge, that is a retrieval problem from lesson 64, not a fine-tuning problem.
-
-There is also a platform reality worth knowing. Hosted fine-tuning services run safety and moderation checks on trained models, and a model that fails enough evaluated examples in a safety category can be blocked from deployment by the platform. [^1] That is not a reason to avoid fine-tuning. It is a reason to run your own evaluations too, because the platform's checks cover its safety rules, not your use case. [^1]
-
-## The pattern to take away
+### The pattern to take away
 
 The whole practical workflow reduces to a numbered sequence you can run against any behavior gap.
 
@@ -85,17 +82,80 @@ The whole practical workflow reduces to a numbered sequence you can run against 
 
 If any step comes back empty, the answer is to go back, not to train harder. No dataset that defines good, no eval that proves change, and no amount of compute will rescue the project.
 
+### Running a practical fine-tuning workflow in five steps
+
+<Steps>
+
+<Step title="Define the target behavior and format">
+
+State the exact voice, output schema, or narrow domain skill in one testable sentence before collecting any training examples.
+
+</Step>
+
+<Step title="Curate 50 to 100 clean JSONL pairs">
+
+Author realistic production-shaped conversations with human ground truth, picking SFT for format or classification and DPO for preference over tone or voice.
+
+</Step>
+
+<Step title="Lock an immutable held-out evaluation set">
+
+Split validation, task-specific test cases, and out-of-domain general prompts before training, and strip near-duplicates so eval data never leaks into training.
+
+</Step>
+
+<Step title="Train a LoRA adapter on a frozen base">
+
+Inject low-rank `A` and `B` update matrices rather than retraining billions of parameters, and tune rank `r`, `target_modules`, and `lora_alpha`.
+
+</Step>
+
+<Step title="Compare tuned vs. base on task metrics">
+
+Watch validation loss against training loss for overfitting, verify platform safety checks, and deploy only if the tuned model beats the base model on your task metric.
+
+</Step>
+
+</Steps>
+
+**Fine-tuning methods and evaluation signals compared**
+
+| Dimension | Option A | Option B | Key trade-off |
+| --- | --- | --- | --- |
+| Training objective | Supervised fine-tuning (SFT) | Direct preference optimization (DPO) | SFT fits classification and formatting, DPO sharpens tone and emphasis via good vs. bad pairs |
+| Parameter update | Full fine-tuning | Low-Rank Adaptation (LoRA) | Full training updates billions of weights, LoRA freezes base weights and cuts GPU memory by roughly two thirds |
+| Primary eval check | Training loss | Validation loss plus task metric | Training loss only shows memorization, held-out validation and task metrics prove real generalization |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Overfitting on a small dataset.** With tiny datasets or too many epochs, models memorize narrow examples instead of generalizing; mitigate with LoRA, dropout regularization, and adversarial checks on synthetic augmentations.[^2][^5]
+- **Data leakage and near-duplicate contamination.** Letting validation or test items sneak into training inflates scores artificially, and near-duplicate training rows skew gradients until stripped with hashing and semantic checks.[^2][^5]
+- **Catastrophic forgetting of general capability.** Adapting aggressively for a narrow skill silently degrades general behavior unless out-of-domain prompts sit in your held-out evaluation set.[^6]
+- **Using fine-tuning to store changing facts.** Weights freeze knowledge at training time and require retraining per update, whereas retrieval updates documents without touching weights.[^6]
+- **Ignoring platform safety and custom evaluations.** Hosted platforms block models that fail moderation checks, and platform safety passes do not verify your own product rubric.[^1]
+
+</Callout>
+
 ## Try it
 
 Take a behavior problem you actually have and run it through the loop on paper, no training needed yet. Write the one-sentence definition of the behavior. Draft ten prompt-and-output pairs by hand, using real inputs you have seen, and mark which ones are hard ground truth versus easy format work. Now decide two things about the plan: what held-out set would you trust as a ruler, and which of the failure modes above is the one most likely to hurt you first given how you would source data? Write two or three sentences each, then compare your held-out and pitfall answers against the worked example in this lesson. The value is not producing a training job. It is finding out whether you could even define success precisely enough to measure it, because that is the gate everything else depends on.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat fine-tuning as a data and evaluation discipline: 50 to 100 clean, human-grounded JSONL examples outperform large noisy dumps, using SFT for formatting/classification and DPO for voice/tone.
+- Use LoRA to freeze the base model and train compact low-rank update matrices, reducing trainable parameters from billions to millions and cutting GPU memory by roughly two thirds.
+- Lock an immutable held-out evaluation set before training, watch validation loss for overfitting, and ship only when the tuned model outperforms the base model on your actual task metric.
+- Guard against data leakage, near-duplicates, and catastrophic forgetting with out-of-domain eval prompts, and route changing factual knowledge through retrieval rather than model weights.
+
+</KeyTakeaways>
+
 ## What's next
 
 This lesson covered how to practice fine-tuning on text: shaping a teaching dataset, adapting a model cheaply with LoRA, and proving the result with evaluation. The next lesson turns the agent's senses beyond text. Lesson 66 covers multimodal agents, the systems that read vision, listen to audio, and pull structure out of documents. If this lesson made you comfortable tuning how a model reasons about structured text, the multimodal material is where the input stops being just tokens and starts being images, sound, and raw files.
-
-## Summary
-
-Fine-tuning in practice is a data and evaluation discipline more than a training exercise. The dataset sets the ceiling on what the model can learn, and a small set of fifty to a hundred realistic, human-grounded examples beats a large pile of noisy ones, formatted as JSONL chat messages. [^1] LoRA makes the adaptation affordable by freezing the base model and training low-rank update matrices instead of billions of parameters, dropping GPT-3-scale training from 175 billion trainable parameters to about 18 million and cutting GPU memory by roughly two thirds. [^3] Evaluation must come first: an immutable held-out set, representative of deployment, scored against both validation loss and your own task metric, with the tuned model compared to the base model so you can prove the change. [^1][^2][^5] The pitfalls are mostly data and scope failures: overfitting on small sets, data leakage from eval examples contaminating training, catastrophic forgetting of general capability, and using fine-tuning to add facts it cannot keep current, which is a retrieval job from lesson 64. [^2][^5][^6]
 
 [^1]: OpenAI, "Supervised fine-tuning," OpenAI API documentation. https://developers.openai.com/api/docs/guides/supervised-fine-tuning
 [^2]: "Fine-tune a model with supervised fine-tuning in Microsoft Foundry," Microsoft Learn. https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/fine-tuning

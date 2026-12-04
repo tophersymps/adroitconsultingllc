@@ -10,11 +10,20 @@ readTime: "9 min read"
 tags: [LLMs, AI Agents, Salesforce]
 ---
 
-# Lesson 2: How LLMs Work for Implementers
-
 Lesson 1 gave you the taxonomy (rules, workflows, agents) and the uncomfortable truth that most of the work is plumbing, not prompts. Lesson 2 is the machinery underneath all three rungs. You don't need to train a model or implement a transformer to build production agentic systems, but you do need to understand the four things that decide your bills, your latency, and your failure modes: **tokens**, **context**, **inference**, and **temperature**. Every one of them is a real, measurable constraint you will hit in week one of any implementation.
 
-## Tokens: the currency
+<TLDR>
+
+- Measure token counts per model tokenizer (`tiktoken`) before budgeting because JSON, code, and non-Latin text inflate token counts sharply.
+- Engineer context rather than stuffing large windows: attention cost grows quadratically and accuracy often drops past roughly 32K tokens or in the middle of prompts.
+- Separate slowness before the first token (compute-bound prefill / TTFT) from slowness during streaming (memory-bandwidth-bound decode / TPOT and KV cache growth).
+- Match temperature or top-p to the task (never tune both together), and fix missing or buried context before blaming sampling randomness.
+
+</TLDR>
+
+## Deep Dive
+
+### Tokens: the currency
 
 An LLM does not read text. It reads **tokens**: the smallest units of language a model processes, produced by a **tokenizer** that runs on your text before the model ever sees it. A token can be a whole word, part of a word, a single character, or even a short phrase. [^1] Each token maps to an ID number in the model's vocabulary; your sentence becomes a sequence of IDs, and everything the model does (training, prediction, generation) happens on those ID sequences. [^2]
 
@@ -29,7 +38,7 @@ Why should an implementer care? Because LLM APIs are **billed per token**: input
 
 ![How a tokenizer splits text into token IDs, and why the same information in JSON costs 12 tokens versus 6 as prose](</diagrams/how-llms-work-tokens-context-inference/1-tokenization-json-cost.png>)
 
-## Context: the working memory
+### Context: the working memory
 
 The **context window** is the maximum number of tokens a model can consider at one time: its working memory. Everything in a request competes for it: the system prompt, retrieved documents, conversation history, your new message, *and* the output, because context is usually a combined input-plus-output budget. [^1] [^5]
 
@@ -44,7 +53,7 @@ Context windows have grown roughly two orders of magnitude since the original tr
 
 The architectural consequence: **context engineering beats context size.** Retrieval-augmented generation (RAG) that pulls only relevant sections keeps accuracy stable as your corpus grows, while stuffing an entire corpus into one window degrades and gets expensive. Most production systems combine a reasonable window, RAG, and prompt caching. [^5]
 
-## Inference: two very different phases
+### Inference: two very different phases
 
 When you call an LLM, two phases run, and they have opposite bottlenecks. This is the single most useful mental model for debugging slow responses:
 
@@ -57,7 +66,7 @@ For an implementer this means: sluggish *before* the first token is a prefill pr
 
 ![The two inference phases, prefill and decode, their opposite bottlenecks, the KV cache bridge, and how to debug slowness by where it happens](</diagrams/how-llms-work-tokens-context-inference/3-prefill-vs-decode.png>)
 
-## Temperature: the randomness knob
+### Temperature: the randomness knob
 
 At each decode step, the model produces raw scores (**logits**) for every token in its vocabulary, converts them to probabilities via softmax, and samples the next token. **Temperature** reshapes that probability distribution *before* sampling:
 
@@ -69,21 +78,83 @@ Its partner knob is **top-p (nucleus sampling)**: keep the smallest set of token
 
 Two cautions. First, temperature doesn't make a model smarter; it only changes how it picks among what it already knows, and "0.7 for creative writing" is folklore, not a spec; choose by task (low for extraction/classification/structured output, higher for brainstorming). Second, temperature 0 is *nearly* deterministic, not bit-for-bit reproducible; floating-point math, MoE routing, and hardware load balancing can still introduce rare variation, so add a seed if you need true reproducibility. [^13]
 
-## Worked example: this lesson's own pipeline
+### Worked example: this lesson's own pipeline
 
 This lesson is being written by a Hermes agent running as a scheduled cron job in Adroit's "Fortress": real agentic infrastructure, and a perfect token audit. The scheduler hands the agent a directive block like this one: `TRACK=agentic LESSON=2 ... Publish to content/learn/agentic-ai/ with series='agentic-ai', lesson=2.` I counted that directive with `tiktoken`'s `o200k_base` encoding: **126 tokens**. Trivial. But the *full* request the model actually sees is the system prompt, the tool schemas for filesystem, terminal, web search, and git operations, the directive, and the retrieved research: thousands of tokens before any writing happens. Tool definitions and system prompts silently consume context budget on every single call, which is exactly why agent frameworks keep them tight.
 
 Now the reliability angle, which ties back to Lesson 1's cautionary tale: the Fortress once ran a kanban worker on a local Qwen model (`Q4_K_M.gguf`, served on the oMLX box) whose structured tool-call output was broken: it emitted `{}` for nested arguments and failed the completion gate every time (documented in ops note `t_db6b0a22`). Token mechanics explain why this bites: tool calls are structured output, structured output costs roughly 2x the tokens of prose (my 12-vs-6 measurement above), and when the model can't reliably emit that structure, the agent loop dies regardless of how good the reasoning is. The engineering response is what you'd expect from the mechanics: validate structured output with gates, keep machine-consumed generation at low temperature for determinism, and *measure* token counts before you promise a budget.
 
-## The pitfall to avoid
+### Debugging token cost, latency, and consistency in five steps
 
-**Tuning the wrong knob.** When an agent produces inconsistent or wrong output, the instinct is to lower temperature. Often the real cause is context: the relevant fact is buried mid-prompt (lost-in-the-middle), the window is truncated, or the retrieved context is missing. Temperature adjusts randomness; it cannot add information that isn't in the context. Debug in this order: is the information in the context at all? Is it positioned where the model actually uses it? Then, and only then, consider sampling parameters.
+<Steps>
+
+<Step title="Measure full request token overhead">
+
+Count system prompts, tool schemas, retrieved chunks, and output format tokens with the target model's tokenizer (`tiktoken` for `o200k_base`) before setting a budget.
+
+</Step>
+
+<Step title="Replace raw stuffing with context engineering">
+
+Retrieve only relevant sections via RAG and pair with prompt caching rather than pushing prompts toward the maximum context limit where quadratic attention and lost-in-the-middle effects hurt both speed and recall.
+
+</Step>
+
+<Step title="Locate latency in prefill or decode">
+
+Measure time to first token (TTFT) separately from time per output token (TPOT) so you know whether to trim input prompt size or cap output length and KV-cache footprint.
+
+</Step>
+
+<Step title="Set sampling for the task">
+
+Keep temperature low (0 or near 0) for extraction, classification, and structured tool outputs, adjust either temperature or top-p rather than both, and pass a seed when strict reproducibility is required.
+
+</Step>
+
+<Step title="Audit context before lowering temperature">
+
+When outputs become erratic, verify that required facts are actually in the context window and positioned near the edges rather than assuming sampling randomness is to blame.
+
+</Step>
+
+</Steps>
+
+**The four LLM implementation knobs and their trade-offs**
+
+| Knob | Primary bottleneck or cost | Design trade-off |
+|---|---|---|
+| Tokens | Input/output billing and TPM rate limits | Structured JSON and non-Latin scripts inflate token counts over English prose |
+| Context window | Quadratic self-attention and GPU memory | Larger windows raise latency and risk lost-in-the-middle drops past ~32K tokens |
+| Prefill vs decode | Compute-bound TTFT vs memory-bound TPOT | Long prompts stall the first token; long generations bloat KV cache and slow streaming |
+| Temperature / top-p | Output variance vs deterministic selection | Temperature 0 narrows randomness without guaranteeing bit-identical outputs across hardware |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Tuning the wrong knob.** Lowering temperature when an agent returns inconsistent or wrong answers misses context failures such as missing retrieval, truncation, or lost-in-the-middle facts; verify information presence and placement before adjusting sampling parameters.
+- **Trusting spec-sheet context windows.** Stuffing an entire corpus into a 128K or 200K window triggers quadratic compute growth and sharp quality drops past roughly 32K tokens; use RAG and prompt caching instead. [^5] [^6]
+- **Assuming prose token rules hold for JSON or non-Latin text.** Using the ~4 characters per token rule of thumb underestimates structured payloads like JSON (measured at 2x prose) and non-Latin scripts (up to 7x), blowing through token budgets and rate limits. [^1] [^3]
+
+</Callout>
 
 ## Try it
 
 1. Install `tiktoken` (`pip install tiktoken`) and count this exact string: `{"name": "John", "age": 30}`. Then count "John is 30 years old". You should see roughly 2x for the JSON; confirm it, don't trust my number. [^3]
 2. Take a prompt you use in production and run it at temperature 0 and temperature 0.8 ten times each. Count how many outputs differ. That spread is the cost of your randomness. Is it worth it for this task?
 3. Audit one agent request: system prompt + tool schemas + retrieved context + user message. What fraction of the context window is overhead vs. actual task content? If it's over half, that's your first optimization target.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat tokens as the primary unit of both billing and throughput, and measure system prompts, tool schemas, and structured JSON payloads with the model's exact tokenizer.
+- Prefer context engineering (RAG plus prompt caching) over maxing out the context window, because attention scales quadratically and mid-prompt recall degrades in long inputs.
+- Diagnose latency by inference phase: slow first tokens point to prefill and input length, while slow streaming points to decode, output length, and KV-cache pressure.
+- Tune either temperature or top-p based on task determinism needs, add a seed when reproducibility matters, and always verify context contents before tweaking sampling knobs.
+
+</KeyTakeaways>
 
 ## What's next
 

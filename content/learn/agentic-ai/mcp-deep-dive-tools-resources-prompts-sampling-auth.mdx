@@ -10,15 +10,24 @@ readTime: "12 min read"
 tags: [LLMs, AI Agents, MCP, Tool Integration, OAuth]
 ---
 
-# Lesson 31: MCP Deep Dive: Tools, Resources, Prompts, and Auth
-
 Lesson 30 got you a working server: two tools, a stdio transport, and the satisfaction of watching a model call a function you wrote. That is the hello-world. The parts you will actually tune in production are the ones this lesson covers. Tools, resources, and prompts are the three things a server can expose, and each one has a design discipline that separates a server a model uses well from a server a model fumbles with. Authorization is what decides who is allowed to call the server at all. Sampling, the feature that once let a server reason without holding its own model credentials, is deprecated as of the 2026-07-28 spec revision: SEP-2577 moved inference out of the protocol toward direct LLM provider API integration. You still need to know it, because servers built before that revision use it and you may take one over.
 
 This lesson walks the four production features, then traces the deprecated sampling path so you can maintain servers that still use it, and ties it all into one server you can build and secure end to end.
 
+<TLDR>
+
+- Choose the right MCP primitive by who controls it: tools are invoked by the model, resources are attached by the application, and prompts are selected by the user.
+- Treat a tool's name, description, and JSON Schema as the entire interface between the model and your code, and require human confirmation for risky or write operations.
+- Protect remote HTTP MCP servers with OAuth 2.1 as resource servers: issue a `401` metadata challenge, enforce PKCE, bind tokens with the RFC 8707 `resource` parameter, and never forward client tokens downstream.
+- Do not adopt sampling for new servers since SEP-2577 deprecated it in the 2026-07-28 spec revision; integrate directly with an LLM provider API instead.
+
+</TLDR>
+
+## Deep Dive
+
 ![Comparison of the four MCP primitives: the model calls tools, the application attaches resources, the user selects prompts, and a deprecated sampling method lets the server borrow the client's model](</diagrams/mcp-deep-dive-tools-resources-prompts-sampling-auth/1-who-controls-what.png>)
 
-## Tools: the model-controlled primitive
+### Tools: the model-controlled primitive
 
 A tool is a function the model decides to call. The server defines what tools exist, the model discovers them, decides when one fits, and invokes it. That is the whole contract, and it is worth stating plainly because it inverts the way you are used to wiring functions. In a normal application you call the function. In MCP the model calls it, and your job is to make the model call the right one at the right time. [^1]
 
@@ -30,7 +39,7 @@ The wire flow is short. The client asks for the available tools with `tools/list
 
 The security rule from lesson 30 still holds, and the spec makes it explicit: tools are arbitrary code execution, and there should always be a human in the loop with the ability to deny a tool invocation. The host should show which tools are exposed, show a clear indicator when one is invoked, and present a confirmation prompt for operations. [^1] A tool that can write to a production database is a button the model can press. Design the server so that button requires approval.
 
-## Resources: the application-controlled context
+### Resources: the application-controlled context
 
 Where a tool is an action the model takes, a resource is data the model reads. The two are controlled differently, and that difference is the whole point. The model decides to call a tool. The application decides which resources to put in front of the model. [^2]
 
@@ -42,7 +51,7 @@ Resources also support change notifications, which is what makes them useful for
 
 The design discipline for resources is restraint. A resource is context, and context has a cost: everything you attach to a model's context window competes for space. Returning an entire multi-megabyte log file as a resource is a way to blow up a context window. Return what the model actually needs, and for large data use a template with parameters so the model reads a slice, not the whole thing. [^2]
 
-## Prompts: the user-controlled template
+### Prompts: the user-controlled template
 
 Prompts are the third server primitive and the one most people read wrong. A tool is invoked by the model. A resource is attached by the application. A prompt is selected by the user. It is a template the human picks from a menu, fills in, and drops into the conversation. [^3]
 
@@ -54,7 +63,7 @@ The flow is two methods. The client lists available prompts with `prompts/list`,
 
 The common pitfall is confusing prompts with tools. A tool is invoked by the model as part of its reasoning. A prompt is selected by the user to start or guide an interaction. If you want the model to be able to trigger a workflow on its own, that is a tool. If you want a human to be able to kick off a well-tested workflow, that is a prompt. [^3]
 
-## Sampling: a deprecated way to borrow the client's model
+### Sampling: a deprecated way to borrow the client's model
 
 The first three primitives all flow from client to server. Sampling flips the direction. It lets a server ask the client to run an LLM completion on its behalf, and return the result. [^4]
 
@@ -70,7 +79,7 @@ Sampling also supports tool use. A server can include a tools array in its sampl
 
 The security rule mirrors the others: there should always be a human in the loop with the ability to deny a sampling request. [^4] And the design rule, for servers that still route inference through sampling, is to never assume they can call models directly. The whole point is that the server routes inference through the client's model access, so a server that hard-codes its own model calls defeats the mechanism.
 
-## Authorization: who is allowed to call the server
+### Authorization: who is allowed to call the server
 
 Everything so far assumes the server answers anyone who connects. Over stdio, that is fine, because the server runs locally and takes its credentials from the environment. Over HTTP, a remote server has to prove who is calling before it answers. MCP's answer is OAuth 2.1, with the server cast as a resource server. [^5]
 
@@ -86,7 +95,7 @@ Two details separate a secure deployment from a broken one. First, the client se
 
 The practical rules are the ones you would expect from any secure service: use short-lived access tokens, always validate tokens, enforce HTTPS in production, use least-privilege scopes rather than catch-all ones, never log credentials, and pin to a single issuer unless you are explicitly multi-tenant. [^5]
 
-## Worked example: a project-intel server
+### Worked example: a project-intel server
 
 All the pieces come together in one server. Build a `project-intel` server that gives a model everything it needs to work on a codebase, and secure it so only authorized callers can use it.
 
@@ -104,17 +113,62 @@ That is the protocol in one server: a tool the model calls, a resource the appli
 
 ![The project-intel server exposes a query_issues tool, a config://project/schema resource, and a code_review prompt, then gates them behind OAuth 2.1; inherited sampling summarizes inside query_issues](</diagrams/mcp-deep-dive-tools-resources-prompts-sampling-auth/3-project-intel-server.png>)
 
-## The pitfalls to avoid
+### The decision sequence in five steps
 
-The first is writing tool descriptions and schemas as an afterthought. The model decides when to call a tool from the name, description, and schema you write. Treat those three as the product, because they are the entire interface between the model and your system. A vague description produces a model that calls the wrong tool or the right tool with the wrong arguments. [^1]
+<Steps>
 
-The second is treating resources as free. Every resource you attach is context, and context has a cost. Expose what the model needs, use URI templates for large or unbounded data, and resist the urge to dump whole tables into a resource. [^2]
+<Step title="Assign each capability to the right control plane">
 
-The third is confusing prompts with tools. If you want the model to trigger a workflow autonomously, that is a tool. If you want a human to select a workflow, that is a prompt. Getting this wrong means either a workflow the model fires off without consent or a capability the user can never reach. [^3]
+Put model-initiated actions in tools (`tools/list`, `tools/call`), application-attached read context in resources (`resources/list`, `resources/read`), and human-triggered instruction templates in prompts (`prompts/list`, `prompts/get`).
 
-The fourth is designing a server that assumes it can call models directly when sampling is available. Sampling exists so a server can reason without its own credentials. A server that hard-codes its own model calls defeats the mechanism and reintroduces the API-key management sampling was designed to remove. [^4]
+</Step>
 
-The fifth is shipping a remote server with no authorization, or with a broken one. A remote MCP server that can run tools is a genuinely dangerous thing to leave unauthenticated. Use OAuth 2.1, bind tokens to the server with the resource parameter, use least-privilege scopes, and never pass a client's token downstream. [^5]
+<Step title="Engineer tool metadata as the model API">
+
+Use service-plus-action command names, descriptions that state purpose and return shape, and JSON Schemas with clear property hints and required fields so the model picks the right tool and arguments.
+
+</Step>
+
+<Step title="Bound resource context and subscribe to updates">
+
+Assign stable custom URIs, use URI templates for large or unbounded datasets, and support `resources/subscribe` plus `listChanged` notifications instead of dumping megabytes into context.
+
+</Step>
+
+<Step title="Use direct provider APIs for new inference">
+
+Call your LLM provider API directly in new servers because sampling (`sampling/createMessage`) was deprecated under SEP-2577 in the 2026-07-28 spec revision, and keep sampling only when maintaining legacy servers.
+
+</Step>
+
+<Step title="Lock down remote HTTP servers with OAuth 2.1">
+
+Respond to unauthenticated calls with `401` and Protected Resource Metadata, enforce PKCE and RFC 8707 `resource` binding, validate signature, expiry, audience, and scopes, and use a separate downstream token.
+
+</Step>
+
+</Steps>
+
+**MCP server primitives and capabilities compared**
+
+| Primitive or mechanism | Who controls invocation | Primary protocol methods | Key production rule |
+| --- | --- | --- | --- |
+| Tools | Model | `tools/list`, `tools/call` | Gate write or risky actions behind human approval and scope filtering |
+| Resources | Application | `resources/list`, `resources/read`, `resources/subscribe` | Use URI templates to return slices rather than overflowing context |
+| Prompts | User | `prompts/list`, `prompts/get` | Expose reusable workflows with clear argument descriptions for humans |
+| Sampling (deprecated) | Server via client | `sampling/createMessage` | Legacy only after 2026-07-28 SEP-2577; new servers call LLM APIs directly |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Writing tool descriptions and schemas as an afterthought.** The model decides when to call a tool from the name, description, and schema you write, so treat those three as the product because a vague description makes the model call the wrong tool or pass the wrong arguments. [^1]
+- **Treating resources as free.** Every resource you attach consumes context window budget, so expose only what the model needs, use URI templates for large or unbounded data, and resist dumping whole tables into a resource. [^2]
+- **Confusing prompts with tools.** Use a tool when the model should trigger a workflow autonomously and a prompt when a human should select it, or you end up with either unconsented model actions or capabilities users cannot reach. [^3]
+- **Assuming a sampling-based server can call models directly.** In inherited servers that still use sampling to avoid managing their own credentials, hard-coding direct model calls defeats the mechanism and reintroduces the API-key management sampling removed. [^4]
+- **Shipping a remote server with no authorization or broken token handling.** Protect remote HTTP tool servers with OAuth 2.1, bind tokens with the RFC 8707 `resource` parameter, enforce least-privilege scopes, and never forward a client's token downstream to avoid the confused deputy problem. [^5]
+
+</Callout>
 
 ![Five MCP design pitfalls each paired with the rule that fixes them, from treating tool descriptions as the product to never shipping an unauthenticated remote server](</diagrams/mcp-deep-dive-tools-resources-prompts-sampling-auth/4-pitfalls.png>)
 
@@ -127,6 +181,17 @@ The fifth is shipping a remote server with no authorization, or with a broken on
 3. **Trace an inherited sampling call.** If you take over a server that already uses sampling, trace how it works: pick a tool that returns raw data and see how it summarizes that data through `sampling/createMessage` instead of returning it verbatim, with `intelligencePriority` set high. Confirm the server returns a summary without holding its own model key. [^4]
 
 4. **Protect the server.** Deploy it over HTTP and stand up an authorization server. Confirm an unauthenticated request gets a `401` with a metadata pointer, and that a valid token with the right scope reaches the tool while a token for the wrong audience is rejected. [^5]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Separate MCP responsibilities by control: models invoke tools, applications attach resources, and users explicitly select prompts.
+- Treat tool names, descriptions, and JSON Schemas as your primary API design surface, while filtering exposed tools by caller scopes and keeping human approval on dangerous operations.
+- Bound resource payloads with custom URI schemes, URI templates, and `resources/subscribe` updates so context stays compact and fresh.
+- Secure remote HTTP servers with OAuth 2.1, PKCE, RFC 8707 `resource` token binding, and separate downstream OAuth client tokens, and migrate away from deprecated sampling (`SEP-2577`) to direct LLM provider APIs.
+
+</KeyTakeaways>
 
 ## What's next
 

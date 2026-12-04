@@ -10,17 +10,25 @@ readTime: "14 min read"
 tags: [LLMs, AI Agents, Scaling, Queues, Worker Pools, Architecture]
 ---
 
-# Lesson 55: Scaling Agent Workloads: Horizontal Scaling, Queues, and Worker Pools
-
 Lesson 54 made one agent fast: a latency budget, streaming to hide generation behind reading time, batching to amortize overhead. That work is about a single request. This lesson is about the day you have ten requests, then a hundred, then a thousand, and a single process stops keeping up no matter how well you tuned it. The answer is not to make one worker faster. It is to add more workers, and to arrange the system so adding them is a knob instead of a rewrite.
 
 The core weakness of the single-process agent script is that it does everything in one place. It calls the model, runs tools, holds state, and waits for each step. When a network timeout happens, the whole workflow pauses. When model latency spikes, everything queues behind it. When demand grows, you cannot scale just the part that is busy, because the parts are not separated. [^1]
 
 Production agent systems fix that by splitting the work into layers that scale and fail independently. The useful split for this lesson is three pieces: an orchestrator that decides what work exists, a queue that holds the work until something is ready to take it, and a pool of workers that pull work off the queue and execute it. Each piece can grow without rebuilding the others. [^1]
 
+<TLDR>
+
+- Split single-process agent scripts into an orchestrator, a queue, and a stateless worker pool so each layer scales and fails independently.
+- Store task context in an external data store rather than worker memory, then pull in-process I/O concurrency before scaling out horizontally.
+- Drive worker pool autoscaling from queue depth and queue wait time, and enforce both a maximum pool size and a task-level provider rate limit.
+
+</TLDR>
+
+## Deep Dive
+
 ![Three layers that scale and fail independently: the orchestrator writes a task to the queue and moves on, and a stateless worker pulls it off the queue when it has capacity, so the producer and the workers never talk directly](</diagrams/scaling-agent-workloads-horizontal-scaling-queues-worker-pools/1-three-layer-split.png>)
 
-## Horizontal scaling: more copies, not a bigger one
+### Horizontal scaling: more copies, not a bigger one
 
 Vertical scaling means giving one process more CPU, memory, or connections. It works up to the limit of a single machine and then it stops. Horizontal scaling means running more copies of the worker and spreading work across them. You are not making the worker faster. You are making it exist more times.
 
@@ -30,7 +38,7 @@ Two points matter for agents specifically. First, an agent worker is mostly I/O 
 
 ![Vertical vs horizontal scaling: vertical adds CPU, memory, or connections to one process and stops at the limit of a single machine, while horizontal runs more copies of a stateless worker for near-linear gains](</diagrams/scaling-agent-workloads-horizontal-scaling-queues-worker-pools/2-vertical-vs-horizontal.png>)
 
-## The queue: what decouples producers from workers
+### The queue: what decouples producers from workers
 
 A queue is the connector that makes horizontal scaling a knob. Without it, the thing that creates work has to call the thing that does the work directly, which means the two must exist and respond at the same time. A queue sits between them. A producer writes a task to the queue and moves on. A worker pulls a task from the queue when it has capacity and processes it. Neither one has to know when the other is alive. [^1] [^2]
 
@@ -44,7 +52,7 @@ It isolates failures. If a worker crashes, the task it was doing becomes visible
 
 It lets throughput rise by adding consumers, not by redesigning. For a queue you scale throughput by adding more instance of producers and consumers, with essentially linear gains, no queue-side change required. [^2]
 
-## Worker pools: how many, and when
+### Worker pools: how many, and when
 
 A worker pool is the set of processes that consume the queue. The practical design question is not "one or many" but "how many, and how do you decide." The pool needs a concurrency target and a scaling policy, and both should come from the queue measurements, not from a guess.
 
@@ -56,7 +64,7 @@ A good starting point for sizing threads in one worker instance is throughput ti
 
 The other constraint to build in is the provider rate limit from Lesson 53 and the cost control from Lesson 27. A worker pool that scales up forever will happily hammer a model endpoint past its quota or blow through a budget. Pool level rate limiting caps how many executions happen in a window across all workers. One common shape is a task level rate limit, for example 100 executions per 60 second window, so the pool never exceeds what the downstream service and your budget allow. [^3]
 
-## Worked example: scaling a document processing agent
+### Worked example: scaling a document processing agent
 
 Bring the pieces together with a concrete example. A document analysis agent takes an uploaded PDF, extracts text, classifies it, and summarizes it. The single process version does all of that in memory and falls over when ten files arrive at once.
 
@@ -70,11 +78,71 @@ Step four: scale by the queue, within limits. The autoscaler watches queue depth
 
 The result is an agent that processes a trickle and a surge with the same code. The change was not rewriting the worker. It was separating the worker from the producer with a queue and pointing the worker count at the queue's measurements.
 
-## Choosing tools
+### Choosing tools
 
 The pattern is language agnostic and the tooling is mature. On the managed side, a message queue service handles the storage, delivery, and burst absorption for you, and documents the horizontal scaling rules directly. [^2] On the self-hosted side, a distributed task queue gives a worker model with scheduling and result handling, and Celery, the current stable version as of this writing being 5.6, describes itself as a task queue focused on real time processing while also supporting task scheduling. [^4] In the Node ecosystem, a worker library with a concurrency factor lets one process run jobs in parallel, and running several workers in separate processes adds availability on top. [^5]
 
 For agents already built on an orchestrator, the orchestrator plus a queue plus a worker pool is a reference architecture used in production agent systems, with implementation notes for each layer. [^1] You do not need all of it at once. Lesson the speed of adoption to the workload: a queue and two worker processes handle a steady trickle, autoscaling and an orchestrator earn their cost when demand is genuinely variable.
+
+### The scaling loop in practice
+
+A single process agent stops being enough the day demand outruns it. Horizontal scaling adds capacity by running more copies of a stateless worker, and it pays off in near linear gains because the worker mostly waits on I/O. A queue decouples the producer from the workers so bursts become backlog instead of failure, and the queue's depth and wait time become the honest signal for how many workers to run. A worker pool sized by those measurements and capped by your rate limits and budget turns scaling from a rebuild into a knob. You tune the worker, then you count the workers, then you let the queue tell you the number.
+
+### The scaling decision sequence in five steps
+
+<Steps>
+
+<Step title="Externalize task state">
+
+Move conversation, extraction, and intermediate task state out of worker memory into a shared database or store keyed by task ID so any worker can execute any step.
+
+</Step>
+
+<Step title="Decouple producers with a queue">
+
+Have upload or request handlers write discrete task messages to a queue and return immediately so demand spikes accumulate as backlog instead of dropping requests.
+
+</Step>
+
+<Step title="Pull in-process concurrency first">
+
+Because agent workers spend most of their time waiting on I/O from model and tool calls, configure concurrent tasks per worker process before adding machines.
+
+</Step>
+
+<Step title="Autoscale the worker pool on queue signals">
+
+Track queue depth, queue wait time, and completion rate; add workers when depth and wait time climb past a few seconds, and scale down when the queue stays empty.
+
+</Step>
+
+<Step title="Enforce pool and provider caps">
+
+Set a maximum pool size alongside a task-level rate limit across all workers so a burst never exceeds provider quotas or your token budget.
+
+</Step>
+
+</Steps>
+
+**Scaling mechanisms and their operational role**
+
+| Mechanism | Primary problem solved | Key sizing signal or rule |
+| --- | --- | --- |
+| Externalized state store | Single-worker memory affinity | Key all task state by ID so any worker copy can resume or finish work |
+| Message queue | Tight producer-worker coupling and bursts | Buffer spikes, isolate consumer crashes, and expose queue depth and wait time |
+| In-process concurrency | Idle I/O wait inside each worker | Use more concurrent threads or tasks than CPU cores for I/O-bound model calls |
+| Horizontal worker pool | Single-machine throughput ceiling | Scale workers up on growing depth and wait time; enforce max pool and rate caps |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Keeping task state in worker memory.** Horizontal scaling fails if a task's context lives inside one process; any worker must be able to pick up the task from an external store. [^1]
+- **Coupling producers directly to workers.** Calling workers synchronously without a queue turns traffic bursts into producer timeouts and dropped requests instead of queued backlog. [^1] [^2]
+- **Sizing I/O-bound workers like CPU jobs.** Matching thread count to CPU cores wastes capacity because agent workers spend most of their wall clock waiting on model and tool calls. [^3]
+- **Autoscaling without pool or rate caps.** An uncapped worker pool will happily exceed downstream model provider quotas and blow through your token budget during a burst. [^3]
+
+</Callout>
 
 ## Try it
 
@@ -82,9 +150,16 @@ For agents already built on an orchestrator, the orchestrator plus a queue plus 
 2. Model the metrics. Sketch a queue chart and a worker count chart for your workload. Mark where you would add a worker (queue depth growing, wait time past a few seconds), where you would remove one (queue empty, workers idle), and the two caps you would set: a max pool size and a rate limit against your model provider.
 3. Audit a real system's burst behavior. Take any agent or job system you run and ask what happens under a 10x burst: does work queue and smooth, or does the producer block and fail? Write the one change that would make the burst a queue depth instead of an outage.
 
-## Summary
+## What an architect should walk away with
 
-A single process agent stops being enough the day demand outruns it. Horizontal scaling adds capacity by running more copies of a stateless worker, and it pays off in near linear gains because the worker mostly waits on I/O. A queue decouples the producer from the workers so bursts become backlog instead of failure, and the queue's depth and wait time become the honest signal for how many workers to run. A worker pool sized by those measurements and capped by your rate limits and budget turns scaling from a rebuild into a knob. You tune the worker, then you count the workers, then you let the queue tell you the number.
+<KeyTakeaways>
+
+- Split monolithic agent scripts into an orchestrator, a durable queue, and stateless worker pools backed by externalized task state.
+- Exploit in-process concurrency first for I/O-bound model and tool calls, then scale horizontally across worker copies for near-linear throughput gains.
+- Use queue depth, queue wait time, and completion rate, rather than guesses, to drive autoscaling decisions up and down.
+- Always pair horizontal autoscaling with a maximum pool size and a pool-wide task rate limit to protect downstream provider quotas and budgets.
+
+</KeyTakeaways>
 
 ## What's next
 

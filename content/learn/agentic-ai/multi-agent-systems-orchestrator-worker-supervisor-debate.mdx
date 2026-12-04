@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [LLMs, AI Agents]
 ---
 
-# Lesson 24: Multi-Agent Systems: Orchestrator-Worker, Supervisor, and Debate
-
 Lesson 23 gave you the single-agent patterns: ReAct, plan-and-execute, reflection. Each of those still runs one agent talking to a set of tools. This lesson changes the unit of design. Instead of one loop, you get several loops that have to coordinate, and the interesting questions stop being about reasoning and start being about control. Who decides what each agent does? How do results flow back? How do you stop two agents from working at cross purposes?
 
 Before you reach for any of these patterns, hold the simplest fact in mind. Anthropic's engineers say the most successful implementations they have seen use simple, composable patterns rather than complex frameworks, and that you should find the simplest solution possible and only increase complexity when needed. [^1] Multi-agent systems are a way to increase complexity. They are worth it only when a single agent genuinely cannot do the job. The rest of this lesson is about the three shapes that complexity takes, and how to tell when you need them.
 
-## When one agent stops being enough
+<TLDR>
+
+- Keep a single agent until you hit a concrete limit: context bloat, team ownership boundaries, tool-selection degradation, or parallelizable independent subtasks.
+- Use **orchestrator-worker** when subtasks depend on the input and can run in parallel before a final merge; use **supervisor** when a single coordinator must route round by round across specialized roles via handoffs.
+- Reserve **debate** for high-stakes single judgments where cross-examination outweighs multi-call token cost and latency.
+- Bound every worker and coordinator with stopping conditions, token budgets, trace audits for routing diversity, and external evals to catch shared-model blind spots.
+
+</TLDR>
+
+## Deep Dive
+
+### When one agent stops being enough
 
 The LangChain team frames the decision cleanly. When developers say they need multi-agent, they are usually after one or more of three capabilities. [^3]
 
@@ -26,7 +35,7 @@ The LangChain team frames the decision cleanly. When developers say they need mu
 
 Multi-agent also earns its keep when one agent has too many tools and starts making bad choices about which to use, or when a task needs deep specialized knowledge with long prompts and domain-specific tools that no single agent can hold well. [^3] The flip side is just as important: a single agent with the right tools and prompt can often match a multi-agent design, and it is always simpler to debug. Reach for the coordinated system only when you have identified a real cost that one agent is paying. [^3]
 
-## The orchestrator-worker pattern
+### The orchestrator-worker pattern
 
 The orchestrator-worker pattern is a central LLM that dynamically breaks a task down, delegates each piece to worker LLMs, and synthesizes their results. [^1] The word to hold onto is "dynamically." The subtasks are not predefined; the orchestrator decides what they are after it sees the specific input, which is what separates this pattern from plain parallelization where the split is fixed in code. [^1]
 
@@ -53,7 +62,7 @@ def synthesize(state):
 
 The orchestrator is the only agent that sees the whole goal. Each worker sees only its slice, which is exactly the point: workers stay focused and their context stays small, while the orchestrator pays for the broader view. The cost is that the orchestrator becomes a single point of failure and a routing bottleneck, and every subtask's result has to flow back through it to be synthesized. [^3]
 
-## The supervisor pattern
+### The supervisor pattern
 
 The supervisor pattern is orchestrator-worker with a sharper division of control. A central supervisor agent coordinates specialized worker agents, and it communicates with them through handoffs: structured messages that name the next worker to take control. [^4] [^5] Where an orchestrator decomposes a task and dispatches all the pieces, a supervisor routes work round by round. It decides which specialist should act next, hands off, the specialist does its part and hands back, and the supervisor decides what comes after, until it decides the work is done. [^4]
 
@@ -63,7 +72,7 @@ The supervisor earns its keep when the work is genuinely separable into speciali
 
 The distinction between the two patterns is a matter of emphasis, not a hard line. Orchestrator-worker emphasizes decomposition: one task becomes many subtasks, often run in parallel, then merged. Supervisor emphasizes routing: one coordinator repeatedly decides which specialist acts next and passes control with a handoff. A supervisor with parallel worker dispatch and an orchestrator with sequential steps blur into each other. What matters is that you can name which control shape you built, because the debugging story follows the shape.
 
-## The debate pattern
+### The debate pattern
 
 Debate is the odd one out, because it is not about dividing labor. It is about redundancy. In multi-agent debate, multiple model instances each propose an answer and then argue over several rounds, reading each other's responses and reasoning, until they arrive at a common final answer. [^2] Du and colleagues, who proposed this in 2023, frame it as a society of minds: instead of one model trying to verify its own output, several instances cross-examine each other. [^2]
 
@@ -88,7 +97,7 @@ The cost is easy to state: you are paying for several full model calls, and mult
 
 Debate also has a structural trap. The instances are all running the same underlying model, so they share its biases. If the model has a systematic error, the whole committee may converge on that error in agreement, and agreement feels like confirmation. Watch for the committee that always lands on the same wrong number: that is not consensus, that is a shared hallucination.
 
-## Worked example: one task, three coordination shapes
+### Worked example: one task, three coordination shapes
 
 Take a task an enterprise system might actually get: "Assess whether Acme Corp is a safe vendor to onboard, using the last four quarters of financial data and its recent security history, and return a one-paragraph decision."
 
@@ -102,15 +111,60 @@ The debate version ignores the division of labor entirely and attacks the judgme
 
 None of these is universally correct. Orchestrator-worker wins when the subtasks are discoverable and parallelizable. Supervisor wins when you need flexible round-by-round routing and a single accountable coordinator. Debate wins when a single high-stakes judgment needs to be right the first time. [^2] [^3]
 
-## The pitfalls to avoid
+### The decision sequence in five steps
 
-The first pitfall is reaching for multi-agent because it sounds impressive. Every additional agent is an additional thing to trace, an additional source of nondeterminism, and an additional bill. If a single agent with the right tools can do the job, build that, and only add coordination when you can point to the specific cost a single agent was paying. [^3] This is the same advice Anthropic gives: start simple, and increase complexity only when needed. [^1]
+<Steps>
 
-The second pitfall is a coordinator that does not coordinate. A supervisor that routes everything to one worker, or an orchestrator that emits a task list but never checks whether the workers actually did their parts, is a single agent wearing a costume. Audit your traces for routing diversity, the discipline from Lesson 13 on observability, and confirm the coordinator is actually making decisions and not just forwarding.
+<Step title="Verify a single agent is actually hitting a wall">
 
-The third pitfall is shared-model confirmation. In debate, and in any system where multiple agents run the same base model, the committee inherits the model's blind spots. Agreement is not correctness, especially when every member shares the same bias. Use debate for high-stakes judgments, not as a general quality booster, and keep an external eval on the other side of it.
+Confirm you have a concrete problem such as context overflow, too many tools causing selection errors, separate team ownership, or parallelizable work before adding multi-agent overhead.
 
-The fourth pitfall is forgetting the single-agent discipline from the last few lessons. Every worker in a multi-agent system still needs stopping conditions, validation, and a bounded token budget. A supervisor that can hand off forever is a token-billing incident, and a debate that never converges is the same bug with better manners. The coordination layer does not remove the loop discipline; it multiplies it by the number of agents.
+</Step>
+
+<Step title="Choose the coordination shape that matches the work">
+
+Pick orchestrator-worker for dynamic parallel decomposition, supervisor for sequential handoffs among specialized roles, or debate for high-stakes judgment where cross-examination matters.
+
+</Step>
+
+<Step title="Scope each worker's context and tools narrowly">
+
+Give each specialist only the domain prompt and tools it needs while letting the orchestrator or supervisor hold the overall goal.
+
+</Step>
+
+<Step title="Enforce stopping conditions and token budgets">
+
+Put hard iteration caps, handoff limits, convergence bounds, and validation checks on both the coordinator and every worker.
+
+</Step>
+
+<Step title="Audit traces for routing diversity and accuracy">
+
+Inspect execution traces to confirm the coordinator distributes work instead of defaulting to one favorite worker, and evaluate debate outputs against external benchmarks.
+
+</Step>
+
+</Steps>
+
+**Multi-agent coordination patterns compared**
+
+| Pattern | Control mechanism | Primary strength | Key trade-off |
+| --- | --- | --- | --- |
+| Orchestrator-worker | Central LLM decomposes subtasks dynamically and merges results | Parallel execution and small worker contexts for unpredictable splits | Orchestrator is a single point of failure and synthesis bottleneck |
+| Supervisor | Central coordinator routes round by round via handoffs | Flexible specialist routing under one accountable coordinator | Sequential round trips add latency and risk over-routing to one specialist |
+| Debate | Multiple instances propose and critique across rounds | Catches individual blind spots on high-stakes reasoning and factuality | Multiplies token cost and latency, and same-model instances share biases |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Reaching for multi-agent as a status symbol.** Every extra agent adds tracing complexity, nondeterminism, and token cost, so build a single agent first and add coordination only when you can point to a concrete bottleneck. [^1] [^3]
+- **Shipping a coordinator that does not coordinate.** A supervisor that routes every request to one favorite worker, or an orchestrator that never verifies worker outputs, adds overhead without coordination; audit traces for routing diversity.
+- **Mistaking shared-model agreement for correctness in debate.** Multiple instances of the same base model inherit the same blind spots and can converge on a shared hallucination, so pair debate with external evals and reserve it for high-stakes judgments.
+- **Forgetting single-agent loop discipline.** Unbounded handoffs in a supervisor or non-converging debate rounds turn into runaway token bills, so give every worker and coordinator stopping conditions, validation, and a bounded token budget.
+
+</Callout>
 
 ![Four multi-agent pitfalls and the guard for each: multi-agent as a status symbol, a coordinator that does not coordinate, shared-model confirmation, and a coordination layer with no stopping condition](</diagrams/multi-agent-systems-orchestrator-worker-supervisor-debate/3-failure-modes-and-guards.png>)
 
@@ -123,6 +177,17 @@ The fourth pitfall is forgetting the single-agent discipline from the last few l
 3. **Build a supervisor with handoffs.** In LangGraph, use `create_supervisor` to wrap two specialized agents as tools and route a request between them. Log every handoff and confirm the supervisor actually distributes work across both specialists instead of favoring one. [^4]
 
 4. **Run a two-round debate on a factual question.** Give two instances the same question, let them answer, then feed each one the other's answer and ask for a revised position. Count how often the second round changes or hardens an answer, and whether the change is toward correctness. [^2]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Start with a single agent and introduce multi-agent coordination only when context size, tool count, team boundaries, or parallelization create a measurable bottleneck.
+- Pick orchestrator-worker for dynamic subtask decomposition and parallel execution, supervisor for round-by-round handoffs across distinct specialists, and debate for high-stakes single decisions where cross-examination outweighs token cost.
+- Treat the coordinator as a potential chokepoint: trace handoffs and task splits to verify work is actually distributed rather than routed to a single worker.
+- Multiply loop safety with agent count by enforcing stopping conditions, token budgets, output validation, and external evals on every participating agent.
+
+</KeyTakeaways>
 
 ## What's next
 

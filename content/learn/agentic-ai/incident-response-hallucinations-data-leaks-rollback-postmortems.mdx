@@ -16,7 +16,18 @@ This lesson turns the threat model into a playbook. It covers the four things th
 
 The one idea to carry out of this lesson: **an agent incident is a chain from the moment the agent acted to the moment a human acknowledged it, and every second in between is unrecovered harm. The runbook freezes evidence first, contains fastest, rolls back what it can, compensates what it cannot, and converts one failure into a recurring fix.** [^2] [^3]
 
-## Why an agent incident is not a service incident
+<TLDR>
+
+- Measure detection across the five-phase MTTD chain (Action, Signal, Trigger, Page, Acknowledgement) and close gaps with pre-set cost, action-rate, outcome, and authorization tripwires.
+- Triage immediately into runaway cost, behavioral regression, tool outage, or security incident so the first move matches the failure mode.
+- Export and freeze the full trace tree, prompts, and configs before rolling back or restarting, then halt agents within 30 seconds using a multi-role kill switch.
+- Execute rollback by action class (reversing DB/code changes while compensating unsent-impossible emails and data leaks), run Article 73/GDPR clocks in parallel, and ship an eval, guardrail, or alert fix in a blameless postmortem.
+
+</TLDR>
+
+## Deep Dive
+
+### Why an agent incident is not a service incident
 
 A database outage has a guilty component. The schema was bad, the replica fell behind, the deployment was broken. An agent incident rarely gives you that clarity in hour one. The DZone runbook for AI incidents names the three properties that make the difference. [^4]
 
@@ -24,7 +35,7 @@ Reproducibility is not guaranteed. Run the same prompt again at a temperature ab
 
 To that, the agent runbook adds the structural fact that changes the whole response: the actor is a system that took an action you did not directly authorize, against an external surface, possibly while you slept. [^2] In the standard SRE model the thing that failed is a system you control, a deployment or a database. In agent mode the thing that failed is a system that acted. That shifts the first question from "what broke" to "what did it do, and can I take it back."
 
-## The three incidents that actually hurt
+### The three incidents that actually hurt
 
 The threat model from Lesson 74 gives you the full attack surface. Collapse it to the three failure classes an operator will actually sit up for, and each one has a real case behind it.
 
@@ -36,7 +47,7 @@ Runaway cost, the third class, is the one that turns a loop into a surprise bill
 
 Those three share a property that matters for the rest of the lesson: in none of them does a traditional rollback, reverting the running version, fix the actual harm. The bad answer was already given, the data already left, the spend already burned.
 
-## Detection: the MTTD-for-Agents chain
+### Detection: the MTTD-for-Agents chain
 
 The first failure in most agent incidents is noticing. The agent runbook reports that across the available case studies, the mean time from the agent's harmful action to operator awareness is closer to fourteen days than to the four-hour window the runbook sets as its target. The reason is structural: an agent acts in single transactions that look identical to authorized activity in the audit log. Nothing fires until a downstream consequence, a cost spike, a customer complaint, a regulatory notice, surfaces it. [^2]
 
@@ -54,7 +65,7 @@ The mean time to detect is the elapsed time from phase 1 to phase 5. The point o
 
 Tripwires are the rules that close the middle gaps. The agent runbook names four that consistently catch agent incidents inside the window. A cost-rate tripwire pages when per-agent spend exceeds twice the rolling seven-day median in any hour. An action-rate tripwire pages when per-agent API calls exceed three times the rolling median, or when a call hits a previously unused endpoint. An outcome tripwire pages when the agent produces a customer-visible artifact, an email sent, a ticket closed, a document published, where the human review step was bypassed or completed too fast. An authorization tripwire pages the security team when the agent invokes a tool or API not in its declared inventory. [^2] Each one is cheap to express and, crucially, each is decided in advance, because an operator deciding whether to page at 2 a.m. is an operator making the decision at the worst possible time.
 
-## Triage: put the failure in the class that decides the first move
+### Triage: put the failure in the class that decides the first move
 
 Once you are looking at it, the first few minutes decide whether the incident costs a rollback or a much larger bill. The reliable approach is to triage the incident into one of four failure classes before committing to a response, because each class has a different first move and a team that guesses wrong wastes the window. The agent reliability runbook defines them. [^3]
 
@@ -70,13 +81,13 @@ Security incident. Credentials appearing in a context window, tool calls to scop
 
 The three fast signals the runbook checks to assign a class are spend velocity, the shape of errors and outputs, and whether anything looks compromised. The checks reuse trace and cost telemetry you already collect per run, read against a recent baseline rather than a threshold frozen months earlier. [^3]
 
-## Freeze the trace before anything else
+### Freeze the trace before anything else
 
 The habit that separates a recoverable incident from an undiagnosable one is small and easy to skip: export or snapshot the trace tree for the incident window before you roll back, restart, or revoke credentials. [^3] The reason is that both recovery actions destroy the evidence a postmortem needs. A rollback swaps the running version, so any trace context tied to the failing version stops accumulating the moment the swap happens. A restart clears in-memory state and can leave the last spans incomplete or unflushed. Do either before you export, and "we have the full record of what the agent did" becomes "we have most of it, and the gap is exactly where the interesting behavior happened." [^3]
 
 The mechanics are small: every LLM call, tool call, and sub-agent hop under the run's trace ID, written to storage independent of the production system, before any recovery action. For a security incident this matters doubly, because a compromised system cannot be trusted to log its own investigation. [^3] If you are using an observability stack, this is the replay data you built in Lesson 20 paying for itself at the exact moment nothing else works. [^4] Freezing first is also the legal hedge: a rollback that deletes the original logs before regulators or a plaintiff can ask what happened starts to look like spoliation of evidence, which is why the DZone runbook puts a full snapshot of the model, system prompts, weights, and pipeline configuration, including sampling parameters, at the top of the first hour. [^4]
 
-## Containment: the kill switch has to exist and has to be reachable
+### Containment: the kill switch has to exist and has to be reachable
 
 Containment for an agent is binary: either the kill switch fires fast, or it does not. There is no graceful drain, because the thing you are preventing is the next agent invocation, not the completion of a long-running request. The runbook targets thirty seconds from confirmed harm to all agents halted. [^2]
 
@@ -91,7 +102,7 @@ The kill switch must be reachable by more than one role. If only the on-call eng
 
 A kill switch that has never been tested is not a kill switch. You built a circuit breaker in Lesson 53 and an approval gate in Lesson 17; this is the same discipline aimed at the whole agent. A Tier 1 alert nobody has ever tripped in a drill is an alert you cannot trust, and a kill switch the on-call rotation does not know how to reach is a button that does not work.
 
-## Rollback, by action class
+### Rollback, by action class
 
 Conventional rollback means reverting the deployment. For an agent that took real-world actions, rollback is not one thing. The agent runbook defines seven action classes agents take and, critically, a different rollback profile for each, because some are reversible, some are reversible only with a compensating action, and some cannot be undone at all. [^2]
 
@@ -115,7 +126,7 @@ For each class the runbook captures the rollback procedure, the operator authori
 
 The hard truth to internalize: for hallucinations and data leaks, rollback is mostly compensation, not reversal. The Air Canada chatbot already told the passenger a false policy; no revert of the prompt fixes that customer. The compensating action is correction plus follow-up plus notification. The Samsung data already left; the response is containing further transfer, not recovering the bytes. [^7] That is why the rollback table's "substitute action" column is not a formality, it is usually the whole story.
 
-## The regulatory clock runs in parallel
+### The regulatory clock runs in parallel
 
 While you are freezing and containing, a separate clock is running that most engineering teams do not put in the runbook. The DZone runbook's blunt line is that legal and compliance belong in the war room from hour one, not day three. [^4]
 
@@ -125,7 +136,7 @@ Second, real regulatory deadlines. The EU AI Act's Article 73 requires providers
 
 The practical consequence: an incident runbook for an agent that touches customers, payments, or personal data is not engineering-only. It names the person who assesses against the reporting criteria and the channel that reaches them in hour one. [^4]
 
-## The postmortem: blameless, and it ships a fix
+### The postmortem: blameless, and it ships a fix
 
 When the fire is out, the work is not done until the postmortem converts the failure into a change. Google's site reliability practice defines a postmortem as a written record of the incident, its impact, the actions taken to mitigate it, the root causes, and the follow-up actions to prevent recurrence. Two properties carry the weight. [^1]
 
@@ -137,7 +148,7 @@ For an agent incident, the postmortem structure gets two additions, both from th
 
 That last point is where this course's earlier lessons pay off. The eval suite from Lesson 36, the guardrail checkpoints from Lesson 17, and the alert thresholds from Lesson 38 are the three places a fix can land. A postmortem that ships one of them has made the system genuinely less likely to fail the same way.
 
-## Worked example: the order-support agent on a bad Wednesday
+### Worked example: the order-support agent on a bad Wednesday
 
 Put the whole runbook on one system we have visited several times. An order-support agent reads incoming customer requests, retrieves a published policy, and drafts replies, and for a subset of high-confidence requests it can send the reply directly without review. On Tuesday evening an engineer ships a prompt change and adds a freshly ingested refund-policy section to the retrieval index. On Wednesday the combination turns sour: the agent starts telling bereavement-fare customers they can claim a retroactive refund within 90 days, a policy the company never offered, and one diagnostic routine writes a customer's account number into a shared debug log.
 
@@ -155,7 +166,7 @@ The emblematic move in that whole sequence is the one that costs the least and i
 
 ![The order-support agent incident runs from the Tuesday prompt change and refund-policy ingestion, through the Wednesday false bereavement promises and leaked account number, the 2:14 a.m. cost tripwire, the 30-second kill switch, the trace freeze before rollback, the compensating follow-up to forty customers, and the three postmortem artifacts](</diagrams/incident-response-hallucinations-data-leaks-rollback-postmortems/5-worked-example-timeline.png>)
 
-## Build the runbook before you need it
+### Build the runbook before you need it
 
 Nothing in this lesson can be improvised well in the moment, so the build order is what you do while things are calm.
 
@@ -166,7 +177,7 @@ Nothing in this lesson can be improvised well in the moment, so the build order 
 5. Name the compliance channel. Decide who assesses against Article 73 and GDPR criteria and how they are reached in hour one. [^4] [^5]
 6. Rehearse quarterly. A tabletop drill with the on-call rotation, fed a synthetic incident from a rolling list, confirms the runbook still matches the agent's actual action surface, which changes as you ship capability. [^2]
 
-## The pattern to take away
+### The pattern to take away
 
 1. **An agent incident is measured action-to-acknowledgement, and the gaps between signal, trigger, and page are the real root causes.** [^2]
 2. **Freeze the trace before you roll back or restart.** Recovery destroys the evidence a postmortem needs, so export first, recover second. [^3]
@@ -176,13 +187,76 @@ Nothing in this lesson can be improvised well in the moment, so the build order 
 
 If you walk away with one skill, it is the ability to respond to a failing agent in the right order: notice it with a tripwire, put it in the failure class that decides the first move, freeze the evidence, stop the bleeding, roll back or compensate by action class, and run a postmortem that lands a change in the eval suite, the guardrail, or the alert. That is the difference between surviving an agent incident and learning from it.
 
+### Executing an agent incident response in five steps
+
+<Steps>
+
+<Step title="Detect and triage the failure class">
+
+Catch anomalies with pre-agreed tripwires (cost rate, action rate, outcome review bypass, or unauthorized tool call) and classify immediately into runaway cost, regression, tool outage, or security incident.
+
+</Step>
+
+<Step title="Freeze traces and runtime configuration">
+
+Export the full trace tree (LLM calls, tool calls, sub-agent hops), system prompts, model/sampling parameters, and ingestion configs to independent storage before taking recovery actions.
+
+</Step>
+
+<Step title="Contain via the multi-role kill switch">
+
+Halt all agents, a specific agent, a failing tool, or queued actions within the 30-second target using a kill switch accessible to engineering on-call, security on-call, and the business owner.
+
+</Step>
+
+<Step title="Roll back or compensate by action class">
+
+Revert transactional DB writes, code commits, and access grants while executing legal-reviewed customer follow-ups, vector-store cleanups, and downstream monitoring for irreversible communications or leaks.
+
+</Step>
+
+<Step title="Run regulatory triage and a blameless postmortem">
+
+Engage legal in a privileged channel from hour one for Article 73 and GDPR clocks, diagnose each MTTD chain gap, and ship a concrete eval case, guardrail rule, or alert threshold.
+
+</Step>
+
+</Steps>
+
+**Incident triage classes, first moves, and containment priority**
+
+| Failure class | Primary signal | First responder move |
+|---|---|---|
+| Runaway cost | Spend per minute spikes above baseline | Fire kill switch and enforce hard per-session budget before investigating |
+| Prompt or behavioral regression | Success rate or output distribution shifts post-release | Point traffic back to the last known working version after freezing traces |
+| Tool or dependency outage | Rising tool error rate or dependency timeouts | Trip circuit breaker into predefined degraded mode to stop retry storms |
+| Security incident | Credentials in context, unexpected scopes, or data egress | Overrides all others: revoke credentials, disable agent, and preserve traces |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Rolling back before freezing the trace.** Swapping versions or restarting processes clears in-memory spans, system prompts, and context state needed for root-cause replay and legal preservation. [^3] [^4]
+- **Leaving kill switches untested or single-owner.** A halt switch that only one person can trigger or that has never been rehearsed in a drill misses the 30-second containment target when an incident hits at 2 a.m. [^2]
+- **Equating code revert with harm rollback.** Reverting a prompt or deployment does not unsend customer emails or recall leaked data; every irreversible action class requires a pre-written compensation plan and impacted-user extraction. [^2] [^7]
+- **Debating legal fault in public channels.** Speculating about liability in open Slack channels creates discoverable records and delays Article 73 (2 to 15 days) and GDPR breach assessments; move to a privileged channel in hour one. [^4] [^5]
+
+</Callout>
+
 ## Try it
 
 Take one agent you have deployed and write its incident runbook before you touch another line of configuration. First, list the harm this agent can actually cause, and the two or three tripwires that would catch each one, with an explicit threshold you can express in a query. Next, name the three people, by role, who can fire the kill switch, and write the one command each of them would run. Then fill a rollback-by-action-class table for every action the agent takes: the rollback, the operator authorized to run it, a time budget, the substitute action where rollback is impossible, and the verification step. Last, decide who assesses whether the incident meets a serious-incident reporting threshold and how they are reached in hour one. When you are done, run a five-minute tabletop: describe an incident out loud, or to a colleague, and see whether the runbook actually tells you what to do, or whether it just describes what happened. A runbook that does not survive a tabletop is a document, and this lesson has told you exactly why that is not enough.
 
-## Summary
+## What an architect should walk away with
 
-An agent incident differs from a service outage because the actor is an autonomous system that acted while nobody watched, the evidence is volatile, and much of the harm cannot be undone, only compensated. [^2] [^4] The response is a disciplined chain: detect with tripwires against cost, action rate, outcomes, and authorization; triage into the failure class, runaway cost, regression, tool outage, or security, that decides the first move; freeze the trace before any rollback or restart so the postmortem has evidence; contain through a kill switch reachable by multiple roles; roll back by action class and compensate where reversal is impossible, especially for hallucinated promises and transferred data; and run the compliance clock in parallel, because Article 73 and privacy notification deadlines run from awareness. [^2] [^3] [^4] [^5] The postmortem is blameless, predefined, and ships a fix: an eval case, a guardrail rule, or an alert threshold, with each gap in the detection chain closed as its own root cause. [^1] [^3] The reference cases are the reason to do all of it before the page lands: an airline held liable for a chatbot that invented a policy, a court sanctioning lawyers who filed fabricated cases, and a chipmaker that gave away source code one prompt at a time. [^6] [^7] [^8]
+<KeyTakeaways>
+
+- Treat agent incidents differently from service outages because an autonomous actor acted against external surfaces, evidence is volatile, and hallucinations or leaks often require compensation rather than code rollback. [^2] [^4]
+- Close the 14-day detection gap with the five-phase MTTD chain, pre-set tripwires (cost, action rate, outcome, authorization), fast four-class triage, trace freezing before rollback, and a multi-role 30-second kill switch. [^2] [^3]
+- Run legal and compliance clocks in parallel from hour one via privileged channels so blast-radius assessments meet EU AI Act Article 73 and privacy notification deadlines. [^4] [^5]
+- Remember why prevention and runbooks matter through the reference cases (an airline held liable for a fabricated policy, lawyers sanctioned for fabricated cases, and leaked corporate source code), and close every blameless postmortem by shipping an eval, guardrail, or alert fix. [^1] [^3] [^6] [^7] [^8]
+
+</KeyTakeaways>
 
 ## What's next
 

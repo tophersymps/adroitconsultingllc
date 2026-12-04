@@ -10,13 +10,21 @@ readTime: "9 min read"
 tags: [LLMs, AI Agents, Performance]
 ---
 
-# Lesson 5: Tokens, Context Windows, and Cost Engineering for Agent Workloads
-
 Lesson 2 taught you what tokens and context windows are; Lesson 3 showed you the loop that spends them. This lesson is about the *economics*, because agents don't just use tokens; they burn them. Anthropic's production data: agents typically use about **4x more tokens than chat interactions**, and multi-agent systems about **15x more**. [^1] Anthropic's blunt framing from *Building Effective Agents*: "Agentic systems often trade latency and cost for better task performance." [^2]
 
 So cost engineering is not a finance exercise bolted on at the end. It is the discipline that decides whether your agent is economically viable at all, and it sits in the same place every other reliability discipline does: the context window.
 
-## Where the cost actually comes from
+<TLDR>
+
+- Agents burn roughly 4x more tokens than standard chat (and ~15x in multi-agent systems) because every loop iteration resends the system prompt, tool schemas, conversation history, and accumulated tool outputs.
+- Output tokens are the higher-rate bill you cannot cache ($15/MTok vs. $3/MTok input on Claude Sonnet 4.6), so cost engineering focuses on controlling input tokens via four levers: budget, compress, cache, and route.
+- Follow the static-first, variable-last prompt layout so prompt caching hits the shared prefix (0.1x input price on Anthropic, automatic at 1024+ tokens on OpenAI), and never optimize blind without step-level token observability.
+
+</TLDR>
+
+## Deep Dive
+
+### Where the cost actually comes from
 
 Recall the loop from Lesson 3: each iteration is an LLM call, and each call carries the system prompt, tool definitions, conversation history, and the outputs of every tool call so far. **Context accumulates across every call.** A 50-step workflow at 20K tokens per call is 1M tokens total, and tool outputs "can be massive and add up faster than anything else." [^3]
 
@@ -31,7 +39,7 @@ One more compounding factor: structured output costs more tokens than prose; Les
 
 ![Input tokens cost $3 per million on Sonnet 4.6 and are the only bill you can engineer, while output tokens cost $15 per million, a 5x spread, and cannot be cached or meaningfully compressed](</diagrams/tokens-context-cost-engineering-agents/1-two-bills.png>)
 
-## Lever 1: Budget before you build
+### Lever 1: Budget before you build
 
 You wouldn't ship a web service without monitoring memory. Don't ship an agent without a token budget. Comet's guidance is to account for every source of context up front: system prompts (typically 500–2,000 tokens), user input sized at worst case, tool outputs, conversation history, and retrieved documents. [^3]
 
@@ -43,7 +51,7 @@ The metrics that matter:
 
 The upside of spending is real: in Anthropic's analysis, token usage alone explained 80% of the performance variance on the BrowseComp browsing-agent evaluation; spending tokens *is* how agents buy capability. [^1] The job is spending them where they buy the most.
 
-## Lever 2: Compress to find the smallest set of high-signal tokens
+### Lever 2: Compress to find the smallest set of high-signal tokens
 
 Anthropic's core principle: good context engineering means finding "the smallest possible set of high-signal tokens that maximize the likelihood of some desired outcome." [^5]
 
@@ -58,7 +66,7 @@ Compression priorities, from Comet's production guidance:
 
 Sub-agent architectures are compression too: each subagent explores with tens of thousands of tokens inside its own clean window and returns only a condensed summary; Anthropic's Research system distills subagent work to roughly 1,000–2,000 tokens back to the lead. [^5]
 
-## Lever 3: Cache (the cheapest tokens are the ones you've already paid for)
+### Lever 3: Cache (the cheapest tokens are the ones you've already paid for)
 
 Every agent call re-sends the same static prefix: system prompt, tool definitions, few-shot examples. **Prompt caching** reuses that prefix across calls instead of reprocessing it.
 
@@ -68,13 +76,13 @@ Every agent call re-sends the same static prefix: system prompt, tool definition
 
 The structural rule is the same from both providers: **static-first, variable-last.** If your user-specific data sits before your system prompt, it breaks the shared prefix and kills cache hits. [^6]
 
-## Lever 4: Route to the right model for the right step
+### Lever 4: Route to the right model for the right step
 
 Model choice is a first-class cost lever. Anthropic's routing workflow is explicit: route easy, common questions to a small cheap model and hard, unusual ones to a more capable model. [^2] And the multi-agent research post found model choice matters more than raw budget: upgrading to Claude Sonnet 4 was "a larger performance gain than doubling the token budget" on the previous generation. [^1]
 
 ![The four cost levers: budget before you build, compress to the smallest set of high-signal tokens, cache the static prefix at 0.1x the input price, and route easy questions to a small cheap model](</diagrams/tokens-context-cost-engineering-agents/2-four-levers.png>)
 
-## Worked example: the Fortress 10-agent pipeline
+### Worked example: the Fortress 10-agent pipeline
 
 The Fortress runs a real 10-stage delivery pipeline (BA → Architect → DevOps → Designer → Developer → Accessibility → Security → Performance → QA → Deploy), where an orchestrator routes each task to a specialist agent and every stage hands a structured deliverable to the next. [Source: Fortress of Solitude kanban roster, internal] Let's put a price on one task, using Claude Sonnet 4.6 pricing from the docs above ($3/MTok input, $15/MTok output, $0.30/MTok cache read). [^4]
 
@@ -88,15 +96,71 @@ Assume each stage makes one LLM call with a 30K-token input: a 20K static prefix
 
 That's a 36% cut: $0.54 per task. At 200 tasks a month, **$300 → $192, about $108 saved on this one pipeline**, before any compression or routing. Note two honest caveats: this assumes steady traffic that keeps cache entries alive (the 5-minute TTL refreshes free on hits, but a cold start pays a 1.25x write), and real usage is messier than one-call-per-stage. The Fortress already routes models deliberately: local inference for routine stages, cloud models for creative and implementation work, and a two-task split (cheap discovery, premium execution) that holds the expensive step near $0.60, with every agent carrying a token budget and a model tier. [Source: Fortress of Solitude kanban roster, internal]
 
-## The pitfall to avoid
+### Applying the four cost levers in order
 
-**Optimizing cost blind, or not at all, because context failures are silent.** Agents don't error out when context degrades; they "happily continue working with partial context and produce confident but incorrect results." [^3] Cascading failures compound: when early tool results drop out, later steps make decisions without them, and each mistake builds on the last. [^3] So observability comes first: track tokens per step, distance to the limit, and cost per workflow execution, *then* optimize. And resist the reflex to just buy a bigger window: "context engineering beats context maximization," and long-context models show sharp performance drops past ~32K tokens in Redis's testing. [^7]
+<Steps>
+
+<Step title="Budget every context source upfront">
+
+Account for system prompts (500 to 2,000 tokens), worst-case user input, tool outputs, history, and retrieved docs while tracking tokens per step and distance to the 80% window threshold.
+
+</Step>
+
+<Step title="Compress stale context aggressively">
+
+Keep original user intent and the last 2 to 3 tool results in full detail, summarize or drop older tool outputs and intermediate reasoning, and use compaction or subagent distillation when approaching the limit.
+
+</Step>
+
+<Step title="Structure prompts for prefix caching">
+
+Place static system instructions, tool schemas, and few-shot examples first and variable task context last so providers reuse the cached prefix instead of billing full input rates.
+
+</Step>
+
+<Step title="Route each step by difficulty">
+
+Assign routine stages to small or local models and reserve frontier cloud models for complex reasoning and execution, enforcing per-agent token budgets and model tiers.
+
+</Step>
+
+</Steps>
+
+**Comparing the four cost-engineering levers for agent loops**
+
+| Lever | Primary target | Grounded mechanism and effect |
+| --- | --- | --- |
+| Budget | Per-step and edge-case spend | Tracks tokens per step, 80%+ window proximity, and per-workflow cost |
+| Compress | Growing loop history | Compaction and subagent summaries distill tens of thousands of tokens to 1,000 to 2,000 |
+| Cache | Repeated static prefixes | Anthropic reads drop to 0.1x ($0.30/MTok vs. $3); OpenAI caches at 1,024+ tokens |
+| Route | Per-stage model cost | Sends easy steps to cheap/local models and hard steps to capable cloud tiers |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Optimizing cost blind before instrumenting step-level observability.** Context degradation is silent: agents do not error out, they continue working with partial context and produce confident but incorrect results, so measure tokens per step, distance to the window limit, and cost per workflow type before cutting context. [^3]
+- **Letting early tool outputs drop out silently.** When early tool results fall out of context, later loop steps make decisions without them and cascading failures compound across the run. [^3]
+- **Buying a larger context window instead of engineering context.** Context engineering beats context maximization, and long-context models show sharp performance drops past ~32K tokens in Redis's testing. [^7]
+
+</Callout>
 
 ## Try it
 
 1. **Audit one real agent request.** Count tokens with `tiktoken` (OpenAI's tokenizer, `o200k_base`): system prompt + tool schemas + retrieved context + user message. What fraction is static overhead vs. task content? Over half is your first optimization target. [^8]
 2. **Price your loop.** Take a 10-step workflow, look up your provider's current input/output/cache-read prices, and run the worked-example math above with your real token counts. You now have a per-execution number to defend in any architecture review.
 3. **Enable caching and measure.** Add `cache_control` (Anthropic) or rely on automatic caching with a `prompt_cache_key` (OpenAI), then log cached vs. uncached tokens over 20 runs. Verify the discount you actually got; don't trust the marketing.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Agent loops multiply token spend (roughly 4x chat and 15x for multi-agent) because every iteration resends the growing context window.
+- Engineering focus belongs on input tokens (budgeting, compression, static-first prompt caching, and model routing) because output tokens carry the higher per-token price and cannot be cached.
+- Compaction, preserving the last 2 to 3 tool outputs, and subagent summarization keep active context small without losing original user intent.
+- Step-level token observability must precede optimization because context loss causes silent, compounding reasoning errors rather than explicit crashes.
+
+</KeyTakeaways>
 
 ## What's next
 

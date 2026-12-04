@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [LLMs, AI Agents, Salesforce]
 ---
 
-# Lesson 16: Multi-Turn Agents: Sessions, State, and Resuming Conversations
-
 Lesson 3 gave you the agent loop and Lesson 15 gave you the discipline of keeping that loop's context small and coherent. This lesson answers the question the loop hides: how does an agent remember anything *between* turns? The answer is that it does not, on its own. A large language model is stateless by construction. Send it a message, get a reply, and the model retains nothing for the next call. Everything you think of as the agent "remembering" a conversation is the application layer working to keep the model honest about what happened before. [^1] [^4]
 
 That is the mental model for this whole lesson: **multi-turn behavior is not a property of the model, it is a property of the system you build around it.** An agent that carries a conversation across turns is one that stores state somewhere, reattaches the right slice of it to each new call, and can pick that state back up after the process dies. Nail those three and you have a stateful agent. Miss any of them and you have a chatbot that forgets mid-sentence, which users read as the agent being confused, which reads as a failed product.
 
-## What a multi-turn conversation actually is
+<TLDR>
+
+- Treat multi-turn memory as application state rather than model behavior: pair a stable `thread_id` (session identity) with persisted state (content) so restarts resume cleanly.
+- Separate thread-scoped checkpoints (episodic conversation continuity and fault recovery) from cross-thread stores (durable user facts and preferences).
+- Keep the state schema lean: store external references instead of large payloads, use append-only reducers for lists, keep routing fields primitive, and treat ~50 KB per checkpoint as a bloat tripwire.
+- Pick a persistence backend (`SqliteSaver`, `PostgresSaver`, or AOF-backed Redis) that matches your restart and concurrency reality, and add retention policies plus state-curated context to prevent the multi-turn consistency drop.
+
+</TLDR>
+
+## Deep Dive
+
+### What a multi-turn conversation actually is
 
 A single-turn interaction is a self-contained exchange: query in, answer out, done. A multi-turn conversation is any sequence of two or more such exchanges where the meaning of each message depends on what was said in earlier ones. [^1] That dependency is the entire problem. When a customer says "can you change that to the blue one?", the word "that" and "the blue one" only mean something because of an earlier turn that established which order, which item, and which color options exist. The model cannot resolve that reference unless the earlier context is present in the call.
 
@@ -24,7 +33,7 @@ Decagon's framing is worth keeping: a multi-turn system is solving a *state-trac
 
 The real-world weight of this is concrete. Decagon reports that enterprise AI support platforms average 4.2 turns per resolved session, and that sessions involving a transaction, like a refund or an account change, run 6 to 8 turns. Single-turn interactions make up only 20 to 25% of volume, mostly simple FAQ lookups. [^1] So a system that cannot handle multi-turn correctly is structurally unable to serve most real requests. This is not a nice-to-have you bolt on later. It is the core competency.
 
-## Stateless model, stateful application
+### Stateless model, stateful application
 
 The cleanest way to see where state lives is to remember what the API call actually is. Each request to an LLM is standalone. The model has no memory of the call before it, and no way to know about a previous turn unless you include it. [^1] [^4] This forces a sharp architectural rule that the Maxim team spells out: the responsibility for memory and state management sits entirely in the application layer. [^4] You, the builder, own the state.
 
@@ -40,7 +49,7 @@ Three terms anchor the rest of the lesson, and they are easy to conflate, so kee
 
 The distinction that matters is between the session and the *state it carries*. A session is the identity. State is the content. You can restart a session only if you have both, and most failure modes come from having the identity without the content.
 
-## Sessions and threads: identity that lets you resume
+### Sessions and threads: identity that lets you resume
 
 The single most practical tool for multi-turn agents is the session identifier, usually called a `thread_id` or session ID. It is a stable key that ties every turn of one conversation together, and it is the mechanism that makes resumption possible at all.
 
@@ -55,7 +64,7 @@ That split maps almost exactly onto the memory taxonomy from Lesson 14. The chec
 
 The critical realization is what a checkpointer enables beyond simple recall. LangGraph's docs list it directly: continue a conversation, resume after an interruption, recover from a failure, and remember across interactions. [^2] A checkpoint is a snapshot of the graph's entire state at a point in time. Because you can reload that snapshot, you can resume exactly where you left off, and in advanced cases re-run from an earlier point with modified state. [^3] That is what turns a fragile one-shot call into a durable, resumable unit of work.
 
-## The state schema is the real design
+### The state schema is the real design
 
 If the session is the container and the checkpointer is the mechanism, the state schema is the actual product design. It is the decision about what a session remembers, and getting it wrong is where production systems quietly fail.
 
@@ -69,7 +78,7 @@ Three patterns from that writeup are worth internalizing [^3]:
 
 There is also a practical sizing test that catches most over-engineering: serialize your state object with `json.dumps(state)` and check the byte count. If a single checkpoint exceeds roughly 50KB, something belongs in an external store. [^3] That number is a heuristic, not a law, but it is a useful tripwire for the "put everything in state" instinct.
 
-## The checkpointer backend: a decision people get wrong first
+### The checkpointer backend: a decision people get wrong first
 
 The persistence layer choice is, per ActiveWizards, the one LangGraph teams get wrong first. [^3] The classic failure: ship to production on `MemorySaver`, watch a pod restart kill twenty in-flight agent threads, then spend the next sprint reverse-engineering a database schema. [^3] The in-memory saver is perfect for local dev and unit tests, and it loses everything the moment the process restarts. [^2] [^3]
 
@@ -83,7 +92,7 @@ The backend tiers, summarized [^3]:
 
 The through-line is the same every time: pick the durability that matches your restart and concurrency reality, and measure before you commit. The other recurring operational issue is that checkpoints grow unboundedly over long conversations, so you need a retention policy, often a cron job that deletes checkpoints older than N days. [^2]
 
-## Consistency: the thing that actually degrades
+### Consistency: the thing that actually degrades
 
 Sessions and state give you the machinery. The reason you need the machinery is that multi-turn consistency is genuinely fragile. Maxim reports that leading LLMs show significantly lower performance in multi-turn settings than single-turn, with an average drop of 39% across generation tasks in one study. [^4] That is a huge number, and it is worth pausing on: the same model that answers a single question cleanly loses a third of its generation quality once you string it into a conversation.
 
@@ -96,7 +105,7 @@ The failure mode underneath that drop has a name. Models often make premature as
 
 The architectural remedies for these are the ones already covered in this lesson and the last few: session management systems that carry state across interactions, memory systems that augment the context window with retrieved history, and state machines that define the valid conversation states and transitions so the agent cannot jump into an invalid state. [^4] On the context side, selective injection and hierarchical summarization keep the window relevant rather than bloated. [^4]
 
-## Worked example: how the Fortress resumes a conversation
+### Worked example: how the Fortress resumes a conversation
 
 This is not abstract at Adroit. Hermes, the framework that runs the Fortress, is itself a multi-turn agent, and its design is a clean, small instance of everything in this lesson. [^5]
 
@@ -108,13 +117,60 @@ The failure discipline is the same one ActiveWizards warns about, inverted. Beca
 
 The lesson to carry out of this: a production multi-turn agent does not need a heavy framework to get state right. It needs a durable store for the thread, a bounded curated store for durable facts, and a mechanism to reach into past sessions when context runs out. Hermes does all three with two small files and one SQLite database.
 
-## The pitfall to avoid
+### The decision sequence in five steps
 
-The most common failure is conflating "session" with "state" and assuming that opening a session is the same as remembering the conversation. It is not. A session ID with no persisted state behind it resumes into a blank slate, which is exactly as confusing to a user as starting over. The equivalent mistake on the other side is treating the checkpointer as a place to dump everything, then watching latency and storage climb as every node snapshots megabytes of content. [^3]
+<Steps>
 
-The second failure is not sizing the durability to your restart reality. If your agent runs in containers that restart, an in-memory saver is not a shortcut, it is a data-loss incident waiting for a deploy. [^3] Choose the backend that survives the failure mode you actually have, and put a retention policy on the checkpoints before they grow without bound. [^2]
+<Step title="Bind every turn to a stable thread_id">
 
-The third is subtler and comes from the 39% number: assuming that because a model is good at single turns, it will be good at conversations. It will not, unless you give it the state to lean on and keep that state coherent. The model is the easiest part of a multi-turn system. The state schema, the persistence layer, and the curate-don't-replay discipline are the hard parts, and they are all your code.
+Assign a persistent session or `thread_id` per conversation so the application layer can look up prior state before each stateless LLM call.
+
+</Step>
+
+<Step title="Design a lean state schema with references and reducers">
+
+Keep only primitive routing fields and accumulated artifacts in state, store external keys instead of full documents, use append-only reducers on lists, and watch for checkpoints exceeding ~50 KB.
+
+</Step>
+
+<Step title="Split thread checkpoints from cross-thread memory">
+
+Use a checkpointer for thread-scoped episodic snapshots and recovery, and use a separate store for durable user preferences and semantic facts that survive across threads.
+
+</Step>
+
+<Step title="Match the checkpointer backend to restart and scale">
+
+Use `MemorySaver` only for local dev and tests, `SqliteSaver` for single-process low-concurrency servers, `PostgresSaver` with async pooling for multi-process containers, or AOF-backed Redis for sub-10ms budgets, and enforce retention policies.
+
+</Step>
+
+<Step title="Curate context and enforce state transitions">
+
+Inject selective history or hierarchical summaries instead of replaying unbounded logs so contextual continuity, factual consistency, task progression, and persona do not degrade over long conversations.
+
+</Step>
+
+</Steps>
+
+**Checkpointer backend options compared**
+
+| Backend | Deployment fit | Durability and concurrency | Key trade-off |
+| --- | --- | --- | --- |
+| `MemorySaver` | Local dev and unit tests | Lost on process restart | Never safe for production |
+| `SqliteSaver` | Single-process, low-concurrency server | File-backed ACID writes | Write locks serialize concurrent threads and block horizontal scaling |
+| `PostgresSaver` | Multi-process or containerized apps | ACID, queryable, scales with pooling | Requires async connection pooling to avoid stalling the event loop |
+| Redis-backed | Sub-10ms latency workflows | Fast in-memory checkpointing | Needs AOF persistence configured or restarts lose state |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Conflating session identity with persisted state.** A `thread_id` without saved state behind it resumes into a blank slate, while dumping megabytes of raw documents into the checkpointer drives up serialization latency and storage. [^3]
+- **Sizing persistence durability to dev instead of production.** Shipping `MemorySaver` into containers that restart turns every deploy or pod recycle into an in-flight data-loss incident; match the backend to your restart reality and set retention policies. [^2] [^3]
+- **Assuming single-turn model skill carries over to conversations.** Leading LLMs showed an average 39% performance drop in multi-turn generation in one study because early assumptions cascade; protect continuity with curated state, selective injection, and valid state transitions. [^4]
+
+</Callout>
 
 ![Three ways a multi-turn agent fails: treating a session as if it were state, sizing durability to the wrong restart reality, and assuming single-turn skill transfers to conversations.](</diagrams/multi-turn-agents-sessions-state-resuming-conversations/3-three-failure-modes.png>)
 
@@ -123,6 +179,17 @@ The third is subtler and comes from the 39% number: assuming that because a mode
 1. **Trace a session ID.** Pick an agent you have built or used. What is its thread identifier? Where does it live in the request? What happens to a conversation when that ID changes or is lost? Write down the answer, and you will likely find the first multi-turn bug in your system.
 2. **Design a state schema.** Take a customer-support agent and write its state as a `TypedDict`: the routing fields (current step, retry count), the accumulated artifacts (messages, collected facts), and the external references (order IDs, document keys) instead of content. Then run `json.dumps` on a realistic sample and check the byte count against the 50KB heuristic. [^3]
 3. **Kill it and resume it.** Build the smallest LangGraph agent you can with a persistent checkpointer, run a few turns, restart the process, and pass the same `thread_id` again. The graph should continue where it left off. Then repeat with `MemorySaver` and watch the state vanish on restart. That contrast is the whole durability lesson in one exercise. [^2] [^3]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Multi-turn continuity is an application-layer system: LLMs are stateless per call, so your code owns session identity (`thread_id`), state persistence, and context assembly.
+- Use thread-scoped checkpointers for conversation continuity and fault recovery alongside cross-thread stores for durable user facts, keeping state schemas minimal with external references, reducers, and primitive routing fields.
+- Choose a persistent checkpointer backend (`SqliteSaver`, `PostgresSaver`, or AOF-backed Redis) matched to your concurrency and restart requirements, and apply checkpoint retention policies.
+- Guard against multi-turn quality degradation by curating and summarizing history instead of replaying unbounded logs, and by enforcing valid conversation state transitions.
+
+</KeyTakeaways>
 
 ## What's next
 

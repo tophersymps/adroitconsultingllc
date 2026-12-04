@@ -10,11 +10,22 @@ readTime: "14 min read"
 tags: [LLMs, AI Agents, Security]
 ---
 
-# Lesson 25: Human-in-the-Loop, Approvals, Interrupts, Escalation, and Kill Switches
-
 Lessons 17 and 18 built guardrails that sit at the boundary. They check what enters the agent and what leaves it, and they fail the agent closed on structured output. That is the static half of safety. This lesson is the dynamic half: what happens while the agent is running, mid-loop, against a system where a wrong action costs real money. A guardrail tells you an action was bad after the fact, or blocks it by pattern. A human-in-the-loop control layer decides, in the moment, whether a person needs to be the one making a call.
 
 Here is the one idea to carry out of this lesson: **human-in-the-loop is not a checkbox. It is a designed contract with four control primitives, approvals that gate one action before it runs, interrupts that pause the entire loop at a chosen point and resume it later, escalation that hands a decision off to a person, and a kill switch that stops a runaway system before it does damage.** Each one needs a trigger that decides when it fires, a way to hold state while it is in effect, and a designed behavior when the human does not respond. Miss any of those three and the control does not protect you.
+
+<TLDR>
+
+- Enforce human-in-the-loop controls in the runtime rather than prompts, matching control scope to risk: approvals for single actions, interrupts for multi-step pauses, escalation for gray decisions, and kill switches for runaways.
+- Keep approval friction proportional to blast radius (`needs_approval` predicates, `PreToolUse` hooks) so routine reads run free and human attention stays focused.
+- Back dynamic `interrupt()` calls with durable checkpointers (`PostgresSaver` or `SqliteSaver`) keyed by thread ID so paused runs hold storage rather than compute.
+- Pair human review with deterministic loop budgets and fleet-wide kill switches that halt execution externally without the agent's cooperation.
+
+</TLDR>
+
+## Deep Dive
+
+### Core control primitives
 
 The terms, defined up front:
 
@@ -25,7 +36,7 @@ The terms, defined up front:
 - **Kill switch** is a deterministic stop that halts the run entirely when it exceeds a safety budget, independent of whether the agent wants to keep going.
 - **Checkpointer** is the storage layer that saves the agent's state at a point so an interrupt can be resumed after an arbitrary delay. It is what turns a pause into a durable, resumable stop. [^3]
 
-## Why control is a separate problem from guardrails
+### Why control is a separate problem from guardrails
 
 A guardrail is a filter. It inspects a value that already exists, an input message or an output string, and admits or blocks it. A control is a decision about process. It sits in the loop and asks whether the agent is even allowed to continue to a certain point, and it does that while the loop is live. The distinction matters because the two fail in different ways. A guardrail that misses a bad value lets one bad output through. A control layer that fails, or that was never built, lets an agent keep acting, repeatedly, until an entire system is changed and nobody stopped it in time.
 
@@ -35,7 +46,7 @@ The controls are ranked by scope, and that ranking is the mental model for the w
 
 ![Four controls ranked by scope: approval gates one action, interrupt gates a point in the run, escalation hands off a decision, and kill switch gates the whole run](</diagrams/human-in-the-loop-approvals-interrupts-escalation-kill-switches/1-four-controls-by-scope.png>)
 
-## Approvals: gating one action
+### Approvals: gating one action
 
 The most common control is the approval. When the model proposes a tool call, the runtime checks whether that call is in a class that requires a person before it executes. The check belongs in the runtime, not in a system prompt. A prompt that says "ask before you delete things" is a preference the model may follow. An approval flag on the tool is a mechanism the runtime enforces. That is the same distinction this track has drawn all the way through: model-level guidance shifts, deterministic gates hold. [^5]
 
@@ -43,7 +54,7 @@ The granularity of an approval matters more than people expect. Approving every 
 
 The same shape shows up across every serious agent runtime, which is a strong signal that it is the right abstraction. The Vercel AI SDK has a `needsApproval` property on tools, and it supports a dynamic predicate, so a payment tool can require approval only when the amount is large. [^6] Claude Code implements it as permission modes: `default` asks for permission, `plan` refuses to write without approval, `bypassPermissions` skips the prompt entirely, and `dontAsk` never prompts and denies instead. [^2] And Claude Code's hooks let you make these decisions deterministically: a `PreToolUse` hook receives the proposed tool call as JSON before execution, and it can allow it, block it, or defer to the normal permission flow. When several hooks disagree, the most restrictive decision wins. A hook can deny a destructive bash command even in a mode that normally skips prompts, because the hook fires before the permission check. [^1] That precedence, restrictive wins, is the same idea as default deny from the guardrail lessons, applied to tool calls instead of text.
 
-## Interrupts: pausing the whole run
+### Interrupts: pausing the whole run
 
 An approval gates one action. An interrupt gates the run at a point. When the agent reaches an interrupt it calls from inside a node, the system saves the current graph state to a checkpointer and stops, waiting indefinitely for a human to resume it. The resume is not a restart. The agent picks up from the exact checkpoint with the human's response injected, and the run continues as if it had paused for a breath. [^3]
 
@@ -55,7 +66,7 @@ The second property is persistence. Because the state is held in a checkpointer,
 
 ![The interrupt lifecycle: a node calls interrupt, the state is saved to a checkpointer, the run halts, and a resume under the same thread ID continues from the checkpoint](</diagrams/human-in-the-loop-approvals-interrupts-escalation-kill-switches/2-interrupt-lifecycle.png>)
 
-## Escalation: handing the decision off
+### Escalation: handing the decision off
 
 An approval and an interrupt both assume a person is watching and will respond. Escalation handles the harder case: the agent has reached something it should not decide at all, so the correct action is not to pause and wait, but to route the whole decision to a person with the context they need to make it. The difference is subtle and worth stating plainly. An interrupt asks "may I continue?" and expects a yes or no, or a small edit. An escalation asks "this is outside what I should decide, here is what I found, you take it from here." [^4]
 
@@ -63,7 +74,7 @@ The design that makes escalation safe is the same one that makes every other con
 
 Escalation and interrupt are the two points where this track's earlier lessons pay off. The escalation hands off to a person, and the person is the supervisor that multi-agent lesson 24 described, except the supervisor is human. The interrupt needs the persistence of a thread ID from lesson 16, because you cannot resume a run you cannot address back to a session. Control, coordination, and state are not separate subjects. They are the same system viewed from different angles.
 
-## Kill switches: stopping the runaway
+### Kill switches: stopping the runaway
 
 None of the first three controls helps if the agent is already out of control in a way that no single action could fix. That is the job of the kill switch: a deterministic stop that fires independently of the agent's judgment. It is not a tool the agent chooses to call. It is a cap the system enforces.
 
@@ -75,7 +86,7 @@ The reason the kill switch must be deterministic is the same reason approvals mu
 
 ![Choosing a control: one risky action calls for an approval, a long multi-step run for an interrupt, a decision the agent should not make for escalation, a run with no natural end for a kill switch](</diagrams/human-in-the-loop-approvals-interrupts-escalation-kill-switches/3-which-control-decision-tree.png>)
 
-## Worked example: a support agent that touches production state
+### Worked example: a support agent that touches production state
 
 Let me put all four controls in one concrete system. You are building a support agent that reads a customer's account, and it can take one risky action: it can issue a refund, cancel an order, or send an email to the customer. Those actions reach production. Everything else it does is read-only.
 
@@ -91,7 +102,7 @@ Notice what the four controls do together. The approvals make the single dangero
 
 ![One support agent's actions mapped to their controls: reads run free, a cancellation pauses for approval, a multi-step refund pauses on an interrupt, a disputed charge escalates, a looping run stops on the loop budget](</diagrams/human-in-the-loop-approvals-interrupts-escalation-kill-switches/4-support-agent-worked-example.png>)
 
-## The Fortress angle: this already runs here
+### The Fortress angle: this already runs here
 
 This is not hypothetical at Adroit. The Fortress runs an agent, Kelex, that applies exactly this kind of control to its own infrastructure, and the local-model stack it runs on is a setup we have written about in our field notes. [^10]
 
@@ -99,13 +110,60 @@ The approvals map to the write-safe guard. A cron session running Kelex runs wit
 
 The escalation maps to how the Fortress routes hard problems. Kelex is documented as the single point of escalation for the whole system. When a profile is stuck, a pipeline fails, or a daily run hits a blocker, the work escalates to Kelex to figure out why and fix it, instead of an agent guessing at an answer. It is a designed handoff with context, not a random "I gave up." And the verification gate is a deterministic kill switch on bad output: `verify-lessons.py` hard-fails a lesson that contains an em dash or a banned AI-slop phrase, and a lesson with a hard issue must not be committed. That is a loop budget on the content loop, enforcing a standard externally rather than trusting the writer to self-police. Control layers are not an abstraction this track is teaching. They are the pattern the Fortress already runs on.
 
-## The pitfall to avoid
+### Designing human-in-the-loop controls in five steps
 
-The most common mistake is designing control for the happy path and forgetting the three states a control has to handle: what happens when the human approves, what happens when the human rejects, and what happens when the human does not respond. Most teams nail the first and hand-wave the rest. But the reject case is where a denial strategy matters, and the no-response case is where a designed timeout or a fail-closed default keeps the system from hanging forever. A `needs_approval=True` tool with no handling for a silent operator is a tool that can pause a production queue and hold it hostage. Design the timeout and the default before you ship the gate.
+<Steps>
 
-The second mistake is approval fatigue. When every single action requires confirmation, the human starts clicking approve without reading, and the control becomes decorative. The fix is to be honest about granularity: reads run free, benign writes run free, and only the genuinely risky class pauses. The operator who approves ten things a day reads each one. The operator who approves a hundred stops reading. The whole system is only as safe as the human is attentive, so do not burn that attention on actions that do not need it.
+<Step title="Classify actions by blast radius">
 
-The third mistake is treating "we have a human review" as a substitute for the kill switch. A review gate that pauses and waits is not a stop. If the agent that is waiting is the same agent that would keep going given a chance, and if there is no external budget that ends the run on its own, you still have no protection against the runaway. Approvals and interrupts give you steering. A kill switch gives you the guarantee. You need both, and you cannot pretend one is the other. [^7] [^8]
+Separate read-only operations that run freely from state-mutating writes, deletions, and external messages that require runtime gates.
+
+</Step>
+
+<Step title="Attach runtime approval predicates">
+
+Enforce `needs_approval`, `needsApproval`, or `PreToolUse` hooks in code (with restrictive-wins precedence) rather than relying on system prompt reminders.
+
+</Step>
+
+<Step title="Place durable interrupts on multi-step risk">
+
+Insert conditional `interrupt()` checkpoints inside risky branches and persist graph state with `PostgresSaver` or `SqliteSaver` keyed by thread ID so paused runs survive restarts.
+
+</Step>
+
+<Step title="Package full context for escalations">
+
+When an agent hits an out-of-policy or ambiguous case, halt and route the execution trace, loaded state, and exact decision needed to a human supervisor.
+
+</Step>
+
+<Step title="Enforce external kill switches and timeouts">
+
+Cap every run with deterministic loop budgets, resource tripwires, fleet-wide stop commands, and fail-closed defaults when an operator never responds.
+
+</Step>
+
+</Steps>
+
+**Control primitives compared by scope and failure behavior**
+
+| Control primitive | Scope gated | Persistence and runtime mechanism | Default on no-response or breach |
+|---|---|---|---|
+| Approval | Single tool call | Runtime `needs_approval` flag, predicate, or `PreToolUse` hook | Action stays blocked (fails closed) |
+| Interrupt | Entire graph run at a node | `interrupt()` plus durable checkpointer (`PostgresSaver`) and thread ID | Parks state in storage indefinitely until `Command(resume=...)` |
+| Escalation | Out-of-scope decision | Designed handoff payload with trace, state, and clear question | Agent stops attempting to adjudicate and transfers ownership |
+| Kill switch | Run or entire agent fleet | Loop budgets, spend/resource tripwires, or fleet-stop command | Hard termination independent of model reasoning |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Designing only for the approved happy path.** Omitting rejection handling and no-response timeouts lets a silent operator leave a `needs_approval=True` queue hanging forever instead of failing closed.
+- **Triggering approval fatigue.** Prompting humans on every routine read or benign write burns operator attention until reviewers blindly approve dangerous calls; gate only risky actions.
+- **Confusing human review with a kill switch.** Pausing for review does not stop an unbudgeted runaway loop; combine steering gates (approvals and interrupts) with external deterministic loop caps and fleet stops. [^7] [^8]
+
+</Callout>
 
 ## Try it
 
@@ -114,6 +172,17 @@ The third mistake is treating "we have a human review" as a substitute for the k
 2. **Build an interrupt and resume it.** In LangGraph, add an `interrupt()` call inside one node of a graph, enable a checkpointer, and run the graph until it pauses. [^3] Resume it under the same thread ID with a `Command(resume=...)` and confirm the run picks up from the checkpoint instead of restarting. Then answer this: what would break if you resumed it under a different thread ID? It would start from a different conversation and lose the paused state, which is why the thread ID is the address of the resumable run. [^3] [^9]
 
 3. **Design a loop budget.** Take the longest-running agent you have and add a hard cap on how many tool calls or loop iterations it may make before it stops and returns what it has, plus its trace. [^7] Run it on a task that previously looped and confirm it now stops at the budget. That cap is your kill switch. Answer: where should it live so that a model cannot talk its way past it? It has to live outside the model, in the runtime that enforces the loop, which is exactly the point of a deterministic kill switch. [^8]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Implement approvals, interrupts, escalation, and kill switches as deterministic runtime contracts, never as prompt suggestions.
+- Match control granularity to blast radius using dynamic predicates (`needs_approval`, `PreToolUse` hooks) so operators stay alert for genuine risks.
+- Persist interrupted runs in durable checkpointers (`PostgresSaver` or `SqliteSaver`) by thread ID and define explicit reject and timeout behaviors.
+- Always back interactive controls with external loop budgets, resource tripwires, and a fleet-wide kill switch that halts runs without the agent's cooperation.
+
+</KeyTakeaways>
 
 ## What's next
 

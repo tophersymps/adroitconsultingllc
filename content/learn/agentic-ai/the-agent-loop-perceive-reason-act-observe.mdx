@@ -10,17 +10,25 @@ readTime: "9 min read"
 tags: [LLMs, AI Agents, Salesforce]
 ---
 
-# Lesson 3: The Agent Loop: Perceive, Reason, Act, Observe
-
 Lesson 1 gave you the taxonomy (rules, workflows, agents) and the definition that matters: an agent is a system where the LLM dynamically directs its own process and tool usage. Lesson 2 gave you the machinery underneath: tokens, context, inference, temperature. This lesson connects the two. The difference between a chatbot and an agent is **one while loop**, and once you can see that loop, you can see where your code lives in it. That's the single most useful mental model for building agentic systems that survive production.
 
-## The difference is one while loop
+<TLDR>
+
+- Every major agent framework runs the same `while not done` execution cycle: perceive, reason, plan, act, observe, and feed each observation back into context until a stopping condition fires.
+- The `while` loop itself belongs to the runtime; your engineering code lives in the five inputs and boundaries the loop touches (tool schemas, state representation, stopping criteria, logging/telemetry, and persistent memory).
+- Always enforce hard stopping conditions (max iterations, no-progress detection, token/cost budgets) and validate tool observations, because per-step errors compound geometrically (`0.9^10` drops to 35% end-to-end accuracy across ten steps).
+
+</TLDR>
+
+## Deep Dive
+
+### The difference is one while loop
 
 A chatbot is single-pass: user message in, response out, done. Oracle's 2026 explainer makes the architectural point bluntly: a chatbot "is built to respond. An agent is built to act," and the gap between them is not a smarter model, it's an iterative execution cycle: at each iteration the agent assembles context, invokes the LLM to reason and select an action, executes that action, observes the outcome, and feeds the observation back into the next iteration, repeating until the task is complete or a stopping condition is reached. [^1] The reason every major AI company converged on the same pattern (OpenAI's agent loop, Anthropic's agent loop, Google's ReAct orchestration, Microsoft's think-act-learn, LangChain's agent executor) is that it's the same architecture wearing different names. [^1]
 
 Anthropic's engineering team describes the resulting system in one sentence: agents "are typically just LLMs using tools based on environmental feedback in a loop." [^2]
 
-## The five stages
+### The five stages
 
 Oracle decomposes the loop into five stages [^1], and AWS's prescriptive guidance maps the same cycle onto three named modules [^3]:
 
@@ -34,7 +42,7 @@ The Hugging Face Agents Course teaches the same cycle as **Thought → Action �
 
 ![Side-by-side comparison of a single-pass chatbot and the five-stage agent loop: perceive, reason, plan, act, observe, with each observation fed back into the next iteration until a stopping condition fires](</diagrams/the-agent-loop-perceive-reason-act-observe/1-five-stage-loop.png>)
 
-## The loop in code, and where *your* code lives
+### The loop in code, and where *your* code lives
 
 Here is the entire pattern, reduced to six lines by Oracle [^1]:
 
@@ -65,7 +73,7 @@ Lilian Weng's widely-cited formula, **Agent = LLM + Memory + Planning + Tool Use
 
 The canonical reasoning pattern inside the loop is **ReAct**: reasoning interleaved with acting, from the Princeton/Google Research paper (Yao et al., 2022). The model doesn't just pick a tool; it reasons about why the tool is appropriate, executes, processes the result, and reasons again. The paper's authors reported a 34% improvement on ALFWorld and 10% on WebShop over prior methods: measurable evidence that reason-act-observe beats single-pass answering on multi-step tasks. [^1] [^6]
 
-## Worked example: this lesson's own loop
+### Worked example: this lesson's own loop
 
 This lesson is being written by a Hermes agent running as a scheduled cron job in Adroit's "Fortress," and the loop is running right now, live:
 
@@ -78,11 +86,61 @@ Now map that against the five implementation requirements and you see exactly wh
 
 The cautionary tale from Lessons 1 and 2 applies at the **observe** stage. In one documented Fortress run, a local Qwen model (`Q4_K_M.gguf` on the oMLX box) emitted `{}` for nested tool-call arguments, so every observation returned was a parse failure and the completion gate rejected the run on every attempt (ops note `t_db6b0a22`). The reasoning was fine; the loop died at the act→observe boundary because the model couldn't emit valid structured tool calls. That's why production agents validate observations with gates instead of trusting the model: the loop is only as reliable as its least reliable stage.
 
-## The pitfall to avoid
+### Tracing one iteration of the five-stage loop
 
-**Deploying the loop without hard stopping conditions.** Oracle's real-world example is the cautionary tale: an agent deployed to scrape a website whose structure changed, so its scraping tool returned empty results, and since the prompt said "retry until data is retrieved," it called the broken tool 400 times in five minutes before a platform rate limit stopped it. A maximum iteration limit of three would have prevented the failure entirely. [^1] The cost side compounds: agents consume roughly 4x more tokens than standard chat, and multi-agent systems push that to approximately 15x, so runaway loops aren't just a reliability bug; they're a billing incident. [^1]
+<Steps>
 
-Two more failure modes worth naming. First, errors compound across iterations: a Carnegie Mellon multi-step benchmark cited by Atlan shows an agent with 90% per-step accuracy achieves only 35% end-to-end accuracy across ten steps (0.9^10 ≈ 0.35), so every improvement in per-step quality pays off geometrically. [^7] Second, most enterprise failures originate at the **perceive** stage, before reasoning even starts: if the agent's input context is incomplete or wrong, reasoning and acting compound the error rather than catching it. [^7] Debug the loop in order: what did the agent perceive, what did it do, what came back. Not "the model is dumb."
+<Step title="Perceive the incoming state">
+
+Transform the incoming user message, API response, error, or prior action result into structured context that anchors the current turn.
+
+</Step>
+
+<Step title="Reason over context and tools">
+
+Invoke the LLM on the assembled `messages` list to weigh available tool schemas, memory, and goals before choosing the next action.
+
+</Step>
+
+<Step title="Plan subtasks when required">
+
+Decompose complex objectives into subtasks before acting, or move directly to execution when the task requires only a single step.
+
+</Step>
+
+<Step title="Act on the selected tool">
+
+Execute the chosen tool call, API request, database query, or code action when the model returns tool calls, or exit if a final answer is returned.
+
+</Step>
+
+<Step title="Observe and check stopping rules">
+
+Inspect whether the tool output succeeded, append the observation to state, and evaluate stopping criteria before looping back to perceive.
+
+</Step>
+
+</Steps>
+
+**Where your engineering code lives across the five loop requirements**
+
+| Requirement | What your code defines | Risk if neglected |
+| --- | --- | --- |
+| Tools and schemas | Function names, descriptions, and JSON Schema parameters | Model selects wrong tools or emits invalid arguments |
+| State representation | How conversation history and tool outputs fill `messages` | Context drifts or drops intermediate observations |
+| Stopping criteria | Max iterations, no-progress detection, and token/cost budgets | Runaway loops burn tokens and hit rate limits |
+| Logging and telemetry | Structured traces of reasoning, tool arguments, and outputs | Failures at perceive or observe cannot be diagnosed |
+| Memory layer | Persistent knowledge carried across sessions | Agent repeats work and loses cross-session context |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Deploying the loop without hard stopping conditions.** In Oracle's cautionary example, a scraper agent whose target site changed received empty results and, instructed to "retry until data is retrieved," called the broken tool 400 times in five minutes before a platform rate limit stopped it. A max-iteration limit of three would have prevented the incident, and because agents consume roughly 4x more tokens than standard chat (around 15x in multi-agent setups), runaway loops quickly become billing incidents. [^1]
+- **Ignoring compounding per-step error rates.** A Carnegie Mellon multi-step benchmark cited by Atlan shows that an agent with 90% per-step accuracy achieves only 35% end-to-end accuracy across ten steps (`0.9^10` ≈ 0.35), so small reliability gaps at any stage degrade the whole run geometrically. [^7]
+- **Blaming model reasoning before inspecting the perceive stage.** Most enterprise failures originate at the perceive stage before reasoning even starts: incomplete or incorrect input context causes reasoning and acting to compound the error, so debug in order from what the agent perceived, to what it did, to what came back. [^7]
+
+</Callout>
 
 ![Three agent loop failure modes side by side: a runaway loop that called a broken tool 400 times in five minutes, error compounding from 90 percent per-step accuracy to 35 percent end-to-end across ten steps, and failures that originate at the perceive stage before reasoning starts](</diagrams/the-agent-loop-perceive-reason-act-observe/3-failure-modes.png>)
 
@@ -91,6 +149,17 @@ Two more failure modes worth naming. First, errors compound across iterations: a
 1. Take the six-line pseudocode above and trace one real agent run in your head, or better, in a framework: if you use a framework with streaming (OpenAI Agents SDK, LangChain), enable streaming and log each `[ACT]` tool call and `[OBSERVE]` result as the loop runs, like Oracle's notebook does. Count the iterations. [^1]
 2. Give the agent a task that will fail on the first attempt ("read a file that doesn't exist, then summarize what you know") and watch how it recovers (or doesn't). That failure path is the observe stage doing its job.
 3. For the agent you just traced, write down the five implementation requirements as applied to it: what are your tools and schemas? where does state live? what are the stopping criteria? what gets logged? where is persistent memory? If you can't answer all five, you haven't finished designing the loop.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- An agent differs from a single-pass chatbot by one iterative `while` loop that repeats perceive, reason, plan, act, and observe until a stopping condition fires.
+- Frameworks own the loop runner; your engineering code owns tool schemas, state representation, stopping criteria, logging/telemetry, and persistent memory.
+- Validate tool outputs at the act-to-observe boundary and enforce hard iteration, no-progress, and budget caps to prevent runaway 400-call failures.
+- Debug agent runs in loop order starting at perceive, because bad input context and per-step errors compound across multi-step trajectories.
+
+</KeyTakeaways>
 
 ## What's next
 

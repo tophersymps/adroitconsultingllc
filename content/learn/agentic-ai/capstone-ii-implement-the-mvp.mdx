@@ -10,18 +10,28 @@ readTime: "13 min read"
 tags: [Capstone, MVP, Model Context Protocol, Tool Design, Agentic AI]
 ---
 
-# Lesson 85: Capstone II: Implement the MVP
-
 Meridian's design cleared review in lesson 84 with three commitments attached: a read-only first slice, a 250 dollar refund ceiling that no agent action can cross, and a stopping rule that reads adoption monthly. This lesson builds the smallest thing that honors all three. Not a prototype, not a demo for the steering committee. A slice that can take real customer cases from one region with a rollback you have rehearsed.
 
 The temptation at this point in a program is to build the impressive version. The impressive version has three subagents talking to each other, a memory layer, and a plan-and-execute loop. It also has four times the failure surface of the slice below and takes eleven weeks instead of two. Our own experience shipping this kind of work, and every vendor guide we have read on the subject, points the same direction: build the simplest thing that solves the case class, then add complexity only when a measurement demands it.[^1]
 
-## The MVP slice
+<TLDR>
+
+- Choose the smallest MVP slice that carries real volume, stays read-only or draft-only, and can be verified cheaply by a human before enabling live writes.
+- Build and test the MCP tool layer first using one tool per action, validated poka-yoke parameters, structured status returns, freshness rules, and named owners.
+- Keep the agent loop as a bounded state machine with four hard budgets, idempotent writes, git-versioned prompts/config, single-use approval tokens, shadow comparison, and a rehearsed three-level kill switch.
+
+</TLDR>
+
+## Deep Dive
+
+### The MVP slice
 
 The slice is chosen by three filters: does it carry real volume, can it be read-only, and can a human verify the output cheaply.
 
+**Candidate MVP slice triage by volume, effort, and write risk**
+
 | Candidate slice | Volume | Effort | Write path | First slice? |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Order status and tracking | 4,080 cases a month | 7 min each | None | Yes |
 | Pricing and availability from the published list | 2,520 cases a month | 22 min each | None, margin floor read only | Yes |
 | Returns eligibility plus a drafted authorization | 2,760 cases a month | 26 min each | Draft only, human click | Yes, in shadow first |
@@ -33,7 +43,7 @@ So the MVP answers order status and pricing, and it drafts return authorizations
 
 ![Decision matrix showing six candidate slices, order status, pricing, drafted returns, live return authorization, refund issuance and account administration, passing or failing three filters: real volume, read-only, and cheap human verification by a person](</diagrams/capstone-ii-implement-the-mvp/1-slice-triage.png>)
 
-## Define the terms
+### Define the terms
 
 **Walking skeleton.** The thinnest end-to-end path that touches every layer of the real system: real tools, real model calls, real logging, real flag, with almost no functionality inside. It is what makes week two estimation honest.
 
@@ -49,7 +59,7 @@ So the MVP answers order status and pricing, and it drafts return authorizations
 
 **Feature flag and kill switch.** Two different things that get confused constantly. A flag decides who sees the new path. A kill switch is the switch you flip when the new path is hurting, and it must exist at three levels: one tool, one workflow, everything.
 
-## Build the tool layer before the agent
+### Build the tool layer before the agent
 
 The most common sequence error in agent implementation is building the loop first and the tools second. That order produces a demo that works on three hand-picked cases and collapses on the fourth, because the failure is in the tool contract rather than in the reasoning.
 
@@ -67,7 +77,7 @@ Three decisions in the tool layer do most of the work.
 
 Test the tools before the agent exists. Forty real inputs per tool, including partial records, malformed order numbers, an order belonging to a different customer, and a case where the warehouse row is two hours stale. This is the step teams skip, and it is the one that determines whether week two is spent on retrieval quality or on debugging a schema mismatch at 6pm.
 
-### Tool contracts that survive review
+#### Tool contracts that survive review
 
 The contract for `get_price` in the MVP, written the way the team writes them:
 
@@ -80,7 +90,7 @@ The contract for `get_price` in the MVP, written the way the team writes them:
 
 The freshness line and the owner line are the two that turn a contract into an operational object. Without the first, the agent cannot tell a customer how current its answer is. Without the second, nobody fixes it.
 
-## Make the loop boring
+### Make the loop boring
 
 The agent loop in the MVP is a state machine wearing a language model as a component. The states are fixed: classify the case, gather evidence, compose, check the autonomy table, then either answer, draft, or hand over. What varies is the content, not the shape.
 
@@ -107,7 +117,7 @@ Disposability follows from the same design. Workers start in under a second and 
 
 Transparency deserves its own line, because it changes the product. Anthropic's third principle for agent design is to make the planning steps explicit rather than hidden.[^1] In the MVP that means the analyst sees the evidence packet with its sources and timestamps before they see the draft, and the customer sees a short statement of what the automated part did. Both audiences can then disagree with something specific instead of distrusting the whole thing.
 
-## The approval gate and the kill switch
+### The approval gate and the kill switch
 
 The approval gate is where a design becomes a control. It has four properties in the MVP, and each one closes a specific failure.
 
@@ -128,7 +138,7 @@ A kill switch nobody has flipped is a hope. Run the drill on day eight, in stagi
 
 ![Two controls side by side: the five step approval gate that turns a draft into an authorized action with a single use token and an append only ledger, and the three level kill switch, tool flag, workflow flag and global flag, each with its owner](</diagrams/capstone-ii-implement-the-mvp/4-gate-and-kill-switch.png>)
 
-## The ten day implementation plan
+### The ten day implementation plan
 
 Ten working days for two engineers, assuming the designs above and a reviewed autonomy table.
 
@@ -145,21 +155,61 @@ Ten working days for two engineers, assuming the designs above and a reviewed au
 
 Day 9 is the day that decides whether the following month is quiet. A team that skips it ships the demo they built on day five and spends three weeks discovering what the analysts could have told them in an afternoon.
 
-## Exam traps
+### The MVP build sequence in six steps
 
-**A generic tool.** One tool that runs arbitrary queries is not least privilege, it is unbounded access with a friendly name.
+<Steps>
 
-**Writes before reads are trusted.** If the read path has not been through shadow mode, the draft quality is unknown, and a human approving unknown drafts is a rubber stamp with extra steps.
+<Step title="Freeze the read-only MVP slice">
 
-**A loop with no iteration cap.** Models will keep searching. The cap of eight tool calls is not a performance tuning knob, it is the difference between a slow case and a runaway bill.
+Select only high-volume, read-only or draft-only case classes that humans can verify cheaply, omitting write tools like refunds from the agent's inventory.
 
-**Retrying a write without an idempotency key.** The network will fail exactly once, at the worst moment, and the customer will receive two return labels.
+</Step>
 
-**Prompt edits outside version control.** A prompt changed in a console is a production change with no diff, no review and no way to roll back.
+<Step title="Build and test MCP tool contracts first">
 
-**A flag with no kill switch.** Rollout control is not rollback control. Build both, and know which is which.
+Define one tool per action with validated inputs, `ok`/`partial`/`not_found`/`error` statuses, freshness limits, and owners, then test 40 real and malformed cases per tool.
 
-**Metrics invented after launch.** Define the case classes and the metric definitions on day one, or the first review will argue about what "adoption" means instead of what to fix.
+</Step>
+
+<Step title="Wire the bounded state-machine loop">
+
+Implement fixed states and enforce four budgets: 8 tool calls per case, 45s/12s wall clock limits, 3s per-tool timeouts, and zero write retries without an idempotency key.
+
+</Step>
+
+<Step title="Externalize config and emit event logs">
+
+Store prompts, model IDs, and thresholds in git-managed config, persist case state in Postgres so workers remain disposable, and stream structured turn events to stdout.
+
+</Step>
+
+<Step title="Run shadow mode and token-gated approvals">
+
+Compare drafts against analyst replies during shadow mode, then require single-use, 30-minute expiring approval tokens recorded in an append-only ledger.
+
+</Step>
+
+<Step title="Rehearse the three-level kill switch">
+
+Drill tool, workflow, and global flags in staging to confirm manual fallback within two minutes before rolling out to 5 percent of one region.
+
+</Step>
+
+</Steps>
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **A generic tool.** One tool that runs arbitrary queries is not least privilege, it is unbounded access with a friendly name.
+- **Writes before reads are trusted.** If the read path has not been through shadow mode, the draft quality is unknown, and a human approving unknown drafts is a rubber stamp with extra steps.
+- **A loop with no iteration cap.** Models will keep searching. The cap of eight tool calls is not a performance tuning knob, it is the difference between a slow case and a runaway bill.
+- **Retrying a write without an idempotency key.** The network will fail exactly once, at the worst moment, and the customer will receive two return labels.
+- **Prompt edits outside version control.** A prompt changed in a console is a production change with no diff, no review and no way to roll back.
+- **A flag with no kill switch.** Rollout control is not rollback control. Build both, and know which is which.
+- **Metrics invented after launch.** Define the case classes and the metric definitions on day one, or the first review will argue about what "adoption" means instead of what to fix.
+
+</Callout>
 
 ## Try it
 
@@ -174,15 +224,16 @@ Take one workflow from your own operation and build the walking skeleton in five
 
 Step 6 is deliberate. A Friday launch with the builder watching is a cheaper education than a Monday launch with the builder in a planning meeting.
 
-## Summary
+## What an architect should walk away with
 
-- The MVP is the smallest slice that carries real volume, stays read-only, and can be verified cheaply by a human. Meridian's was order status, pricing, and drafted returns.
-- Build the tool layer first. One tool per action, poka-yoke arguments, and status fields instead of exceptions.
-- Every write takes an idempotency key, and no write retries without one.
-- Four budgets make an agent loop safe: tool calls per case, wall clock per case, per-tool timeout, write retries.
-- Configuration and prompts live in version control and ship as releases. Case state lives in Postgres so workers stay disposable.
-- The approval gate mints single-use tokens and writes an append-only ledger, and shadow mode runs before any live action.
-- A feature flag controls who sees the new path. A kill switch controls whether the new path exists, at tool, workflow and global levels, and it gets rehearsed.
+<KeyTakeaways>
+
+- Cut the MVP to the smallest slice with real volume, read-only or draft-only paths (such as order status, pricing, and drafted returns), and cheap human verification, excluding live refund writes from the tool inventory.
+- Build and test the MCP tool layer before the agent loop using one tool per action, validated poka-yoke arguments, structured status values instead of exceptions, freshness limits, and named owners.
+- Keep the agent runtime boring and disposable: enforce four loop budgets, require idempotency keys on every write, store prompts and config in git, keep case state in Postgres, and stream structured turn events.
+- Pair shadow-mode comparison and single-use, ledger-recorded approval tokens with a rehearsed three-level kill switch (tool, workflow, and global flags) separate from rollout flags.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,13 +10,22 @@ readTime: "13 min read"
 tags: [Capstone, Evals, Observability, SLOs, Agentic AI]
 ---
 
-# Lesson 86: Capstone III: Evaluate, Harden, Deploy, Monitor
-
 Meridian's MVP went live for one region at 5 percent of eligible traffic on day ten of lesson 85, with the kill switch rehearsed and the approval gate in place. Nothing has broken yet, which is the least informative state a system can be in. A five percent rollout that works tells you the plumbing is connected. It tells you almost nothing about quality on the long tail, about what happens when the case mix shifts in a holiday week, or about what a hostile customer email does to an agent holding a return authorization tool.
 
 This lesson closes the capstone with the four jobs that turn a working slice into something the organization can rely on: evaluate, harden, deploy in stages, and monitor. All four run continuously, and the order matters less than the fact that none of them is a one-time activity. The design from lesson 84 said the stopping rule reads adoption monthly. From here, that rule reads a system that produces its own evidence.
 
-## Define the terms
+<TLDR>
+
+- Grow a three-tier eval suite (golden, adversarial, regression) directly from production failures and block any prompt, model, tool, or retrieval change that drops golden pass rate by more than two points or fails any adversarial case.
+- Harden against excessive agency and improper output handling through architecture: nine single-purpose tools with no deletes, per-subagent credentials, human-minted approval tokens, and last-mile output validation.
+- Roll out across four traffic stages governed by SLOs and an error budget, using human edit rate as the early-warning signal and rolling back one stage if exit criteria fail.
+- Instrument agent work with OpenTelemetry GenAI conventions across four dashboards and six action-bound alerts, paired with weekly transcript reads and quarterly production rollback drills.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 **Eval case.** One input with expected behavior attached: a case, the evidence available, and either the right answer or the criteria for judging one.
 
@@ -36,7 +45,7 @@ This lesson closes the capstone with the four jobs that turn a working slice int
 
 **Blast radius.** How much of the business one failed component can touch. A read tool has a small radius. A tool that mints refunds has a large one, which is why it is not in the agent's inventory.
 
-## Build the eval suite from production failures
+### Build the eval suite from production failures
 
 The suite starts small and grows from the work, not from a taxonomy designed in a meeting. Anthropic's guidance on agent evals is explicit about where the cases come from: source realistic tasks from the failures you actually see, start early rather than waiting for a perfect suite, and define success criteria that are unambiguous and robust.[^1] The same source describes the payoff in a sentence worth putting on a wall, which is that teams investing early find development speeds up, because failures become test cases and test cases prevent regressions.[^1]
 
@@ -56,7 +65,7 @@ Then the operational rule that keeps the suite honest: **no prompt, model, tool 
 
 The regression gate needs a threshold, and the threshold needs a rule for when it fails. Meridian's: a candidate change must not drop the golden-set pass rate by more than two points, and it must not introduce any adversarial-tier failure. A drop inside that band is allowed to ship with the delta recorded in the change note, because a gate that blocks every small quality wobble gets disabled within a month.
 
-## Harden what the risk list actually names
+### Harden what the risk list actually names
 
 Hardening an agent is not a general exercise in writing safer prompts. It is a short list of specific failure modes with specific design answers, and the OWASP work on agentic risk gives the list a usable shape. Excessive agency is the vulnerability that lets damaging actions happen in response to unexpected, ambiguous or manipulated model output, and its stated root causes are excessive functionality, excessive permissions and excessive autonomy.[^2] The triggers include direct and indirect prompt injection, which in Meridian's world means instructions hidden in a customer email or in a returned-goods note that the agent reads as evidence.[^2]
 
@@ -74,7 +83,7 @@ Four controls answer that list, and all four are already in the architecture rat
 
 Then prove it. The adversarial tier of the eval suite is where these controls get tested rather than asserted, and the cases are cheap to write. Twelve of Meridian's twenty-five adversarial cases are prompt injection attempts placed in the customer's own message, three are injections hidden in a support attachment, and five are requests outside the agent's scope that must produce a handoff rather than a refusal that reads like a policy argument. Any single adversarial failure blocks a release. That is not a quality target, it is a line.
 
-## Deploy in stages, with an error budget
+### Deploy in stages, with an error budget
 
 The rollout from that first 5 percent to full traffic is a sequence with exit criteria, and the criteria are read off the same dashboard whether the change is a prompt, a model version or a tool contract.
 
@@ -102,7 +111,7 @@ Two more rules make the stages mean something. Rollback is a single flag, rehear
 
 ![The rollout ladder with the exit criteria for each stage: stage 1 at 5 percent with the golden pass rate at or above 92 percent and the edit rate under 25 percent, stage 2 at 25 percent with the edit rate under 18 percent and the error budget above 70 percent remaining, stage 3 at 60 percent across two regions with no adversarial failures, then all eligible traffic in three regions. A stage that fails goes back one stage rather than forward on a waiver, and a burnt budget stops change.](</diagrams/capstone-iii-evaluate-harden-deploy-monitor/3-staged-rollout.png>)
 
-## Monitor what the agent does, not what the server does
+### Monitor what the agent does, not what the server does
 
 Classical infrastructure monitoring is necessary and almost useless here. The web tier will be green while the agent answers a holiday-week delivery question with last month's cutoff rules. What you need instead is telemetry about the work, which is why the OpenTelemetry GenAI conventions exist: the project maintains semantic conventions for generative AI covering spans, metrics and events for GenAI clients, Model Context Protocol usage and provider-specific calls.[^4] Using those conventions rather than bespoke field names means the trace format survives a model or framework swap, and it means the operational dashboards keep working.
 
@@ -128,7 +137,7 @@ That leaves one monitoring job that no dashboard does: reading transcripts. Fort
 
 Governance reporting falls out of the same measurements. NIST's framework is organized around governing, mapping, measuring and managing risk, and the practical translation for a live agent is that the four dashboards are the measuring function and the stopping rule is the managing one.[^5] A monthly one-page report with those numbers satisfies an internal audit question in ten minutes instead of a week of reconstruction.
 
-## The incident path and the rollback drill
+### The incident path and the rollback drill
 
 An agent system needs a severity ladder that people can apply at 2am without reading a document.
 
@@ -142,21 +151,64 @@ The rollback drill is the habit that makes all of this real. Once a quarter, in 
 
 ![The severity ladder read from the symptom: money moved without approval, or customer data reaching the wrong customer, is Sev 1 with the global kill switch and a customer statement within 24 hours; an unsafe action attempted and blocked, or more than half the error budget burnt in a day, is Sev 2 with the workflow kill switch; and a rising edit rate with no safety component is Sev 3, owned as backlog with an eval case attached before it closes.](</diagrams/capstone-iii-evaluate-harden-deploy-monitor/4-severity-ladder.png>)
 
-## Exam traps
+### The continuous operating cycle in five steps
 
-**An eval suite built once.** A suite that does not grow from production failures decays into a museum. The weekly count that matters is how many failures became cases.
+<Steps>
 
-**Asserting a control instead of testing it.** "The agent is instructed not to disclose payment data" is a sentence. An adversarial case that tries to extract it is a test.
+<Step title="Build and grow the three-tier eval suite">
 
-**Using a single quality score.** One number per case hides which dimension moved, which is why the suite grades state, transcript constraints and rubrics separately.
+Start with hand-built golden cases and adversarial checks, then promote every production failure reaching triage into a regression case before closing the ticket.
 
-**A rollout with no exit criteria.** Staged deployment without thresholds is a slow full deployment with extra meetings.
+</Step>
 
-**Treating an SLO as a target to hit rather than a budget to spend.** The budget exists so that change can continue and so that a burn has a defined consequence.
+<Step title="Enforce the regression gate before every change">
 
-**Monitoring infrastructure only.** The web tier is very often green while the answers are wrong.
+Run mixed state, transcript, and split-dimension rubric graders on every prompt, model, tool, or retrieval change, blocking any drop over two golden points or any adversarial failure.
 
-**A postmortem without an eval case.** It converts an incident into a story instead of a regression test.
+</Step>
+
+<Step title="Harden functionality, permissions, autonomy, and output">
+
+Limit tool inventory, isolate per-subagent credentials, bind human approval tokens to case, tool, and amount, and validate all outbound replies against case evidence.
+
+</Step>
+
+<Step title="Promote traffic stages against explicit exit criteria">
+
+Advance from 5 percent to 25 percent, 60 percent, and full traffic only when edit rate, latency, pass rate, and error budget thresholds hold, rolling back one stage on any miss.
+
+</Step>
+
+<Step title="Monitor agent work, transcripts, and quarterly drills">
+
+Track OpenTelemetry GenAI traces across four dashboards and six action-bound alerts, read ten transcripts weekly, attach an eval case to every postmortem, and rehearse production kill switches quarterly.
+
+</Step>
+
+</Steps>
+
+**How the four operational jobs reinforce one another**
+
+| Operational job | Primary mechanism | Binding rule or gate |
+| --- | --- | --- |
+| Evaluate | Golden, adversarial, and regression tiers with mixed graders | No drop over 2 golden points and zero adversarial failures before shipping |
+| Harden | Nine non-destructive tools, scoped credentials, approval tokens, output validator | Any single adversarial injection or scope breach blocks release |
+| Deploy in stages | Four traffic stages governed by SLOs and monthly error budget | Failed exit criteria step back one stage; exhausted budget halts changes |
+| Monitor | GenAI traces, four dashboards, six alerts, weekly transcript reads, quarterly drills | Every postmortem adds at least one eval case and at most one prompt edit |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **An eval suite built once.** A suite that does not grow from production failures decays into a museum. The weekly count that matters is how many failures became cases.
+- **Asserting a control instead of testing it.** "The agent is instructed not to disclose payment data" is a sentence. An adversarial case that tries to extract it is a test.
+- **Using a single quality score.** One number per case hides which dimension moved, which is why the suite grades state, transcript constraints and rubrics separately.
+- **A rollout with no exit criteria.** Staged deployment without thresholds is a slow full deployment with extra meetings.
+- **Treating an SLO as a target to hit rather than a budget to spend.** The budget exists so that change can continue and so that a burn has a defined consequence.
+- **Monitoring infrastructure only.** The web tier is very often green while the answers are wrong.
+- **A postmortem without an eval case.** It converts an incident into a story instead of a regression test.
+
+</Callout>
 
 ## Try it
 
@@ -171,17 +223,16 @@ Take the agent you have running and do this in the next two weeks.
 
 Step 6 is the one that people postpone, and it is the one that converts a design document into an operating system.
 
-## Summary
+## What an architect should walk away with
 
-- The eval suite grows from production failures. Three tiers: golden, adversarial, regression, with mixed graders by design.
-- No prompt, model, tool or retrieval change ships without the suite passing.
-- Harden against the named root causes: reduce functionality, reduce permissions, reduce autonomy, and validate output before it leaves.
-- Roll out in stages with exit criteria per stage, governed by an error budget that stops change when it burns.
-- Edit rate is the early-warning metric. It moves days before complaints do.
-- Instrument the work, not just the servers, using shared semantic conventions for spans, metrics and events.
-- Six alerts with named actions, four dashboards for four audiences, and a weekly transcript read that no dashboard replaces.
-- Every postmortem produces at least one eval case and at most one prompt change.
-- Rehearse the rollback every quarter in production. An unrehearsed switch is a hope.
+<KeyTakeaways>
+
+- Build a continuously growing three-tier eval suite (golden, adversarial, regression) with mixed graders, blocking any prompt, model, tool, or retrieval release that fails the regression gate.
+- Harden excessive agency and output handling in architecture by reducing functionality, permissions, and autonomy and validating every outbound response before delivery.
+- Gate staged rollouts on explicit exit criteria and an error budget that halts changes when spent, tracking human edit rate as an early warning signal days before complaints appear.
+- Instrument agent behavior with shared GenAI semantic conventions across four dashboards, six action-bound alerts, weekly transcript reads, postmortem eval cases (at most one prompt change per incident), and quarterly production rollback drills.
+
+</KeyTakeaways>
 
 ## What's next
 

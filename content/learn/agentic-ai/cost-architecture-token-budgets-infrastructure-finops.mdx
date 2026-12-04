@@ -14,7 +14,18 @@ Lesson 72 ended with a system you can operate: a gateway that enforces policy, a
 
 This lesson covers the three parts of cost architecture that matter in an enterprise. First, why agentic cost is structurally different from the per-API-call cost you already understand. Second, the concrete architecture that controls it: the three-lever cost identity, metering, token budgets, throughput planning, and the crossover where self-hosted infrastructure beats a managed API. Third, FinOps, the discipline that ties all that spend to an owner and a business outcome. By the end you should be able to reason about what a finished task costs, not what a single prompt costs.
 
-## Why agentic cost is a different animal
+<TLDR>
+
+- Manage **cost per completed task** rather than cost per token, because multi-step agent loops multiply token volume 5x to 30x per task and hide subagent fan-out unless correlated by a business-transaction ID.
+- Frame every optimization around the three-lever cost identity (context size, call count, and effective per-token price) and instrument per-call and per-transaction OTel telemetry before tuning.
+- Enforce P99-sized TPM and RPM budgets at the gateway with 429 circuit breakers, then stack semantic caching above the model, static-first prompt caching below it, and tiered routing aligned with cache pools.
+- Move narrow, high-volume workloads to committed capacity or self-hosted GPUs only when metering proves sustained utilization above break-even (~60% to 70%), and allocate consolidated invoices via rule-based FinOps mapped to product COGS.
+
+</TLDR>
+
+## Deep Dive
+
+### Why agentic cost is a different animal
 
 A normal API call has a predictable cost profile. One request produces one response, and the price scales linearly with volume. An agentic workflow does not behave like that, and the difference is the root of every cost problem in this lesson. A single user request can trigger a planning step, multiple tool calls, several retrieval operations, and a final synthesis, and the token count for that one task can vary by an order of magnitude depending on the agent's reasoning path. [^1]
 
@@ -24,7 +35,7 @@ The vendor-side economics reinforce this. A simple chatbot query triggers one in
 
 The metric you manage against has to change with it. Cost per token is a vanity metric. Every per-token price keeps falling, yet total bills keep climbing, and a price-per-token view hides expensive output tokens, run-and-gun retries, and the compounding of a multi-step loop. [^4] The unit that actually governs money is cost per completed task: the total spend traced across every input, output, retry, and sub-agent step that a task required. [^4] Cost per token measures what the vendor charges. Cost per completed task measures what your business gets for its money.
 
-## The three-lever cost identity
+### The three-lever cost identity
 
 Once you accept that a task, not a token, is the unit of value, you need a frame for where the cost actually comes from. The industry has one, and it is compact. Total cost equals the sum, across all calls in a task, of context size multiplied by effective per-token price, plus output cost. [^1]
 
@@ -38,7 +49,7 @@ The trap is that naive optimizations shift cost between levers rather than remov
 
 Which lever matters most depends on the workload, and you should profile your own before you optimize. Tool-heavy coding agents are heavily input-dominated, around a 100:1 input-to-output ratio in one analysis, with roughly 99% of tokens as input. [^1] For those, output-side tricks like telling the model to be concise move about 1% of the bill. The levers that matter are prompt caching, tool-definition compression, observation management, and call-count reduction. [^1] Reasoning models and content generators sit at a different ratio, more like 3:1 to 10:1 input-to-output, and there the output side, thinking-token caps and generation budgets, is first-order. [^1] Profile each agent class by its input-output ratio and aim your effort at the side that dominates.
 
-## Metering comes before any optimization
+### Metering comes before any optimization
 
 You cannot pull a lever you cannot see. Metering is the foundation, and it captures consumption at two levels that answer two different questions.
 
@@ -52,7 +63,7 @@ Instrumentation builds on the OpenTelemetry generative AI semantic conventions, 
 
 One more metering truth: real-time telemetry and provider billing run on different clocks. Your circuit breakers and dashboards compute from token estimates multiplied by pricing tables. The actual invoice lands 24 to 48 hours later and can diverge through cache-hit accounting differences, mid-period price changes, and rounding at aggregation boundaries. [^1] Run a reconciliation loop that flags divergence above a threshold and backfills the record, or your chargeback reports slowly drift from reality. [^1]
 
-## Token budgets and throughput planning
+### Token budgets and throughput planning
 
 Metering shows you the spend. Budgets stop it. Lesson 72 introduced the gateway's token budget check as one control; this lesson treats it as a first-class discipline, because for an autonomous agent it is the only thing between a runaway loop and an unexpected bill.
 
@@ -64,7 +75,7 @@ The same percentile thinking applies to cost distribution. The 50th-percentile c
 
 Once you have a throughput budget, enforce it where the traffic flows, which is the gateway from lesson 72. Control operates at multiple levels: per agent, per task category, and per organizational unit, with circuit breakers, rate limits, and graceful-degradation policies. [^1] When a caller hits its limit, the gateway returns a 429 before the request reaches the provider, and that is what stops a runaway agent loop from generating an unexpected bill.
 
-## Caching and context discipline, the highest-return levers
+### Caching and context discipline, the highest-return levers
 
 Within the three-lever identity, two optimizations repeatedly come back as the highest-return moves, and both are worth understanding precisely because they are easy to get wrong.
 
@@ -76,7 +87,7 @@ Semantic caching is a different layer with a different job. Prompt caching sits 
 
 Context discipline extends beyond caching. Different agent workloads need different treatment, and this is where classification errors cause expensive waste. Read-heavy agents, those doing research, debugging, or retrieval, consume large volumes of content they did not author, and that content can be safely masked or compacted once it is no longer needed verbatim. [^1] Write-heavy agents, those generating code or documents, produce content they may need to reread, and compacting it triggers expensive rewrites because the agent reads truncation as corruption of its own work. [^1] Classify each agent by that read-write profile before you apply a compaction strategy.
 
-## Model routing and tiering
+### Model routing and tiering
 
 Routing is the lever that moves effective per-token price, and it is the most important architecture decision in this lesson because it compounds across every call. Not every task needs a frontier model. A simple classification step may perform equally well on a smaller, cheaper model, while a multi-step reasoning task may justify the frontier price. [^1] Model routing evaluates each task against task complexity, latency requirements, accuracy thresholds, and cost constraints, then picks the most cost-effective model that meets all of them. Data residency and sovereignty rules are hard constraints: a workload subject to jurisdictional rules may be ineligible for a cheaper region regardless of the per-token saving. [^1]
 
@@ -88,7 +99,7 @@ The router is itself a cost. Infosys prices a concrete example: a routing classi
 
 There is a subtle tension between routing and caching that catches teams off guard. Prompt caches are provider-specific, model-specific, and usually session-scoped or short-window-scoped. Routing the same logical workload across many providers fragments the cache pools and collapses your realized hit rate. [^1] Two resolutions exist: route at the workload-class boundary rather than the request boundary so cache pools stay coherent within a workload, or accept lower cache hit rates as the price of provider diversification and factor that into the routing economics. [^1] Either is a conscious choice; the failure mode is doing neither and getting a lower hit rate without the diversification benefit.
 
-## Infrastructure: the crossover where self-hosted beats managed
+### Infrastructure: the crossover where self-hosted beats managed
 
 Token budgets, caching, and routing manage the API bill. Infrastructure is the other half of the ledger, and it all comes down to one question: at what volume does fixed-cost self-hosting beat variable-cost pay-per-token? The crossover is real and it is not exotic.
 
@@ -100,7 +111,7 @@ The same threshold logic applies to committed capacity, which is the intermediat
 
 The strategic move in self-hosting is the same discipline as routing: use telemetry to identify the highest-volume, narrowest tasks, and move only those to open-weight or fine-tuned models on your own infrastructure. Embedding generation for retrieval pipelines, internal classification and routing, and sovereign AI use cases are typical candidates. [^1] Straightforwardly, self-hosting converts unpredictable variable API costs into fixed, controllable infrastructure expenses, and at scale it can cut costs by 50% or more on the eligible workloads, but only if you have the volume and the utilization to justify the fixed spend. [^1] Start self-hosting only after metering confirms a workload has enough volume, and the operational burden of serving, scaling, and maintaining the model is one you are ready to carry.
 
-## FinOps: tying every token to an owner
+### FinOps: tying every token to an owner
 
 None of the architecture matters for corporate budgeting if the spend cannot be attributed. That is where FinOps comes in, and it is worth defining precisely because the term gets stretched.
 
@@ -116,7 +127,7 @@ The answer replaces source-level tagging with rule-based allocation inside the F
 
 Two principles make or break this. First, the allocation logic must live in the FinOps system, not the upstream billing source, and it must be editable by the FinOps team without engineering involvement, because AI is one of the most volatile line items in the stack and the rate of change makes engineering-gated updates a bottleneck. [^5] Second, unit economics has to account for more than the raw token line. The cost of a resolved task is the model input plus output, the tool and data calls, retries, orchestration infrastructure, and the human time spent reviewing uncertain results. [^4] Experience bears this out in the aggregate: in real deployments the all-in operating cost routinely lands at two to five times the raw token cost, and for regulated or mission-critical environments the multiplier can be higher. [^3] A cost model that stops at the token bill misses most of the real recurring cost of running an agent.
 
-## Worked example: a support-automation team with a cost architecture
+### Worked example: a support-automation team with a cost architecture
 
 Put the whole lesson together on one concrete system: a customer-support agent suite of eight agents, an intake classifier, a knowledge-retrieval agent, a response drafter, an escalation agent, a quality reviewer, a CRM updater, a sentiment detector, and an analytics agent.
 
@@ -130,7 +141,7 @@ The third lever, effective per-token price, is where the infrastructure decision
 
 Finally, FinOps ties it together. The provider invoices land in one FinOps system, rule-based allocation maps each API key to a team, and the embedded spend for the CRM updater and the others flows into the product's COGS bucket rather than a shared services line. [^5] The metric reviewed each month is cost per resolved ticket, tracked across every call, retry, and sub-agent step, and that number, not cost per token, is what gets compared to what the suite saves in handled tickets. [^4] Showback tells each owner what their agent cost, and the budget caps in the gateway stop any single agent from blowing the month in a runaway loop.
 
-## How to build it, step by step
+### How to build it, step by step
 
 The order matters, because each stage feeds the next with evidence rather than guesswork.
 
@@ -148,7 +159,7 @@ The order matters, because each stage feeds the next with evidence rather than g
 
 7. Stand up FinOps attribution. Centralize AI invoices, allocate by rule against the team taxonomy, tie consumption to identity, treat embedded spend as COGS, and let the FinOps team edit the rules without engineering. [^5]
 
-## The pattern to take away
+### The pattern to take away
 
 1. Manage cost per completed task, not cost per token. The token price keeps falling while the task bill keeps climbing, because the work-per-task multiplier grows faster. [^2][^4]
 2. Frame every optimization with the three-lever identity: context size, call count, effective per-token price. An optimization that saves on one lever only to spend on another is a canceling win. [^1]
@@ -160,17 +171,79 @@ The order matters, because each stage feeds the next with evidence rather than g
 
 If you walk away with one skill from this lesson, it is the ability to reason about what a finished task costs: traced across every call, retry, and sub-agent step, reduced through the three levers, bounded by a gateway budget, and owned by a team through FinOps. That single number is what separates an AI feature with a business case from an AI line item with a blowout.
 
+### Standing up enterprise AI cost architecture in five steps
+
+<Steps>
+
+<Step title="Instrument two-level OTel metering and reconciliation">
+
+Emit per-call spans decomposing input, output, cached, and reasoning tokens while propagating a business-transaction ID across subagents, and reconcile estimates against provider invoices every 24 to 48 hours.
+
+</Step>
+
+<Step title="Profile input-output ratios and apply caching first">
+
+Order static instructions and schemas ahead of volatile ticket or user data for prompt caching, place semantic caching above frequent read calls, and match compaction rules to read-heavy versus write-heavy agents.
+
+</Step>
+
+<Step title="Enforce P99-sized TPM and RPM budgets at the gateway">
+
+Allocate tenant and agent throughput quotas with 15 to 20 percent headroom against P99 turn latency, returning HTTP 429 at the gateway before runaway loops reach the model provider.
+
+</Step>
+
+<Step title="Route across tiers and evaluate the infrastructure crossover">
+
+Route bimodal workloads across small, midrange, and frontier tiers at the workload-class boundary to preserve cache pools, and migrate narrow high-volume tasks to committed capacity or self-hosted GPUs only above break-even utilization.
+
+</Step>
+
+<Step title="Centralize invoices into rule-based FinOps allocation">
+
+Pull consolidated provider bills into one FinOps system, map API keys or SSO identities to teams and product COGS via FinOps-editable rules, and manage against all-in cost per completed task.
+
+</Step>
+
+</Steps>
+
+**Comparing AI infrastructure pricing and utilization regimes**
+
+| Regime | Cost behavior | Break-even utilization | Primary routing or workload fit |
+| --- | --- | --- | --- |
+| Pay-per-token managed API | Linear per-token spend with zero idle cost | Efficient at low volume or below ~30% GPU utilization | Pilots, spiky demand, and lower-volume frontier reasoning |
+| Committed capacity (PTUs) | Fixed committed throughput pool with on-demand overflow | Roughly 60% sustained utilization | Steady enterprise traffic maximizing pool saturation before spillover |
+| Self-hosted open-weight GPUs | Fixed hourly compute cost regardless of traffic | Above 60% to 70% sustained utilization | Narrow, sustained high-volume tasks such as embeddings or internal classification |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Managing cost per token instead of cost per completed task.** Falling per-token prices mask compounding multi-step loops, retries, and hidden subagent delegations that multiply total task spend 5x to 30x over single-turn chatbots. [^1] [^2] [^4]
+- **Optimizing one lever while inflating another.** Cutting per-call context by 40 percent reaches break-even if it causes 67 percent more calls, and scattering one logical workload across providers fragments prompt cache pools and collapses hit rates. [^1]
+- **Sizing capacity and cost plans on averages.** Long-tail trajectories (a P99-to-P50 ratio above 8) drive peak TPM bottlenecks and runaway bills; size against P99 turn latency and keep at least 15 to 20 percent burst headroom. [^1]
+- **Buying fixed capacity prematurely or undercounting all-in FinOps costs.** Self-hosting loses money below ~30 percent utilization, committed capacity loses below ~60 percent, and real operating cost routinely lands at 2x to 5x raw token spend once tools, retries, orchestration, and human review are included. [^1] [^3] [^4]
+
+</Callout>
+
 ## Try it
 
 Take a real agent you run or a workload you are evaluating, and build its cost architecture on paper before you touch the model. First, define the unit of work: what is a completed task for this agent, a resolved ticket, a merged PR, a generated document. Second, trace the per-task token profile: how many model calls, how many input and output tokens per call, and what the retry rate looks like. Use metering or a representative sample if you lack telemetry. Third, apply the three-lever identity and list one concrete action per lever: what you would do to cut context size (prompt caching, compaction, tool-definition compression), what you would do to cut call count (semantic caching, loop limits, tool-fusion), and what you would do to cut effective per-token price (tiered routing, committed capacity, or a self-hosting evaluation). Fourth, write down the throughput budget: your TPM and RPM, the P99 you plan for, and the level, team, and agent where the gateway denies at the limit. Last, assign an owner and a rule-based allocation so that next month's invoice maps to a team and a business outcome. You should end with a one-page cost architecture: the metric you manage against, the three lever-pulls you would make first, the budget that stops a runaway, and the owner who answers for it.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Manage **cost per completed task** rather than cost per token, tracing every API call, retry, tool invocation, and subagent delegation through a correlated business-transaction identifier. [^1] [^4]
+- Evaluate every cost change across all three levers (context size, call count, and effective per-token price) so gains in one dimension are not silently erased by extra turns or fragmented prompt caches. [^1]
+- Bound autonomous execution at the gateway with P99-sized TPM and RPM budgets that return HTTP 429 before provider calls fire, and stack semantic caching, static-first prompt caching, and bimodal tiered routing before changing infrastructure. [^1] [^2]
+- Transition to committed capacity or self-hosted GPUs only when metering confirms utilization past break-even thresholds, and run FinOps via centralized invoices and rule-based team/COGS allocation reflecting full all-in operating costs. [^1] [^3] [^4] [^5]
+
+</KeyTakeaways>
+
 ## What's next
 
 This lesson gave you the money side of running an agent system: what a task costs, the levers that reduce it, the budgets that bound it, and the FinOps discipline that attributes it. The next lesson turns the lens from cost to risk. Lesson 74 covers a security review, a full threat model for an agent system, walking through the attacks an autonomous agent invites, prompt injection, tool misuse, excessive agency, and data exfiltration paths, and how to audit a system against them. Where this lesson asked what a task costs to run, the next one asks what an agent can be made to do, and the vulnerabilities that makes real.
-
-## Summary
-
-An agent bills the moment it thinks and keeps billing across every tool call and retry, so cost architecture is a discipline, not a line item. Agentic workflows are structurally expensive because of compounding consumption, path variability, and hidden multipliers, and a single task routinely consumes far more tokens than a chatbot query. [^1][^2] The operating frame is the three-lever cost identity: context size, call count, and effective per-token price, and every optimization is a pull on one of them, watching that a save on one lever does not spend on another. [^1] Metering comes first, at both the API-call level and the business-transaction level, with cost lineage that traces any task back through every hop; cost per completed task, not cost per token, is the metric that governs money. [^1][^4] Token budgets in TPM and RPM, enforced at the gateway with a 429 before the provider, stop runaway loops. [^1] Prompt caching, semantic caching, and context discipline reduce token volume with the biggest returns, and tiered model routing reduces effective price once metering shows a bimodal workload. [^1][^2] Infrastructure follows the crossover: self-hosting and committed capacity win only above sustained utilization thresholds. [^1][^4] FinOps for AI ties every token to an owner through rule-based allocation against the team taxonomy, and its goal is a defensible unit cost per completed outcome, the only number that lets finance argue with the platform the same way it argues with any other cost. [^4][^5]
 
 [^1]: Infosys, "Enterprise AI cost and capacity architecture: Metering and planning" (Frontier Tech Perspectives, September 2026). https://www.infosys.com/iki/technology-review/deep-tech-perspectives/enterprise-ai-cost-capacity-architecture.html
 [^2]: Cockroach Labs, "The Bill Arrives: How to Manage Agentic AI Costs at Scale" (June 2026). https://www.cockroachlabs.com/blog/agentic-ai-costs-at-scale/

@@ -10,13 +10,21 @@ readTime: "12 min read"
 tags: [LLMs, AI Agents, Security, API, WAF, DLP]
 ---
 
-# Lesson 49: Security Architecture: Network, API Gateways, WAF, and Data Loss Prevention for AI
-
 Lesson 48 gave you the governance: the rules, the body that decides, and the discipline that proves the decisions were deliberate. Governance produces commitments. Security architecture is what turns those commitments into controls that run whether or not anyone is watching.
 
 The one idea to carry out of this lesson: **an LLM-based agent is still an application on a network, and that means it has a perimeter, a request path, and data flows, each of which is a place you can block, filter, or inspect.** The specific twist is that the backend is a model steered by natural language and each request costs real money to evaluate. That changes how you deploy the pieces you already know. You drop cheap attacks before they reach the expensive compute. You watch the output as carefully as the input. And you govern what moves out, not just what comes in.
 
-## What security architecture means for an agent
+<TLDR>
+
+- Stack four complementary control layers: network edge limits for volume and payload size, a WAF for cheap known-signature blocks, an API gateway for identity and per-tenant quotas, and semantic guardrails plus DLP around the model.
+- Treat denial-of-wallet and unbounded resource consumption as edge and gateway security controls, dropping bad traffic for pennies before it spends inference compute.
+- Inspect the full interaction path, including prompts, retrieved context filtered by caller permissions, tool-call arguments, and model outputs, and log every block or redaction decision.
+
+</TLDR>
+
+## Deep Dive
+
+### What security architecture means for an agent
 
 Start from a fact most teams already know but underuse: an AI application is a web application. It sits behind an HTTP endpoint, accepts user text, and returns text. The OWASP Top 10 for LLM Applications (2025) frames the consequences plainly. Prompt injection tops the list: a user prompt alters the model's behavior or exfiltrates instructions. [^1] Sensitive information disclosure sits second: the model can be steered to reveal data it should not have, or it can echo context it was given. [^1] Both of these are application-layer problems that look like ordinary HTTP traffic in transit. That is why the perimeter you already have is useful but insufficient, and why you stack layers that each catch a different class of attack.
 
@@ -32,7 +40,7 @@ None of this is solved by one tool. It is solved by defense in depth: several co
 
 ![The request path through four control layers: network edge, API gateway, WAF, and semantic guardrail, with DLP watching data movement and an audit trail logging every decision](</diagrams/security-architecture-network-api-gateways-waf-dlp-for-ai/1-defense-in-depth-stack.png>)
 
-## The network layer: shape traffic before it reaches the model
+### The network layer: shape traffic before it reaches the model
 
 The first control point is the network edge, where requests enter. Its job is to reduce the noise before anything hits the expensive parts of the pipeline. Cloud providers place this in front of an API gateway, a load balancer, or a content delivery network, using their web application firewall and rate-limiting primitives. [^2]
 
@@ -42,7 +50,7 @@ The reason to push this to the edge is cost. Blocking at the network layer costs
 
 Network control has a hard limit. It reads the shape of requests, not their meaning. A rate limit cannot tell a sophisticated jailbreak from a normal question, because both are well-formed HTTP. That limit is why the network layer is tier one in a stack, not the whole stack.
 
-## The API gateway: the single choke point
+### The API gateway: the single choke point
 
 The API gateway sits behind the edge and in front of the model backend. It is the one place every request passes through, which is exactly what you want for the controls that need to inspect identity and intent rather than volume.
 
@@ -52,7 +60,7 @@ Two other entries in the same list matter specifically for AI. Unrestricted reso
 
 The gateway is also where you attach the semantic controls that the network edge cannot run. Cloud guardrail products that evaluate prompts and outputs for attacks, denied topics, and sensitive information attach at this layer, on the application side of the trust boundary. [^3] The pattern is consistent: cheap coarse filtering at the edge, identity and policy at the gateway, semantic judgment just before and just after the model.
 
-## The web application firewall: catching what it can, admitting what it cannot
+### The web application firewall: catching what it can, admitting what it cannot
 
 A web application firewall, usually called a WAF, sits at the edge and inspects application-layer traffic. For AI workloads its practical role is to match known jailbreak and injection signatures in the request body, using regular expressions and string rules, and to return a block before the request ever reaches the model. [^2]
 
@@ -64,7 +72,7 @@ This is why the architecture keeps the semantic layer. OWASP's LLM06, excessive 
 
 ![The WAF filters bytes with regex and string rules, catching exact-match jailbreaks cheaply; the semantic guardrail reads meaning and catches the rephrased injection the WAF misses](</diagrams/security-architecture-network-api-gateways-waf-dlp-for-ai/2-waf-vs-guardrail.png>)
 
-## Data loss prevention for AI: watching what moves
+### Data loss prevention for AI: watching what moves
 
 The fourth layer is about data movement rather than request handling. Data loss prevention, DLP, is the set of controls that detect, block, and report sensitive data moving in ways the organization does not allow. [^5] Classic DLP was built for email, file shares, and endpoint traffic. AI introduces a new and awkward path: the sensitive content is not a file on the move, it is embedded in prompts, retrieved context, embeddings, tool calls, and model outputs. [^5]
 
@@ -80,7 +88,7 @@ Inspection of tool calls and outputs, not just the prompt. The risky transfer in
 
 Data minimization is the DLP you get for free at design time. If only the fields a task actually needs ever enter the prompt, there is less sensitive data in the model's context to leak. [^6] The fewer bytes of real customer data a system holds, the less its DLP has to catch. This connects directly to the privacy lesson coming next, where minimization becomes the governing principle.
 
-## Worked example: a customer support agent behind a gateway
+### Worked example: a customer support agent behind a gateway
 
 Put the layers together on one concrete system: a support agent that answers questions from a retrieval store of internal documentation and writes a ticket when it cannot answer.
 
@@ -100,15 +108,62 @@ That is the whole pattern in miniature. Drop what you can cheaply at the edge. R
 
 ![A support agent prompt traced through six steps: the edge, the gateway, the guardrail, the retrieval boundary, the DLP on output, and the audit trail](</diagrams/security-architecture-network-api-gateways-waf-dlp-for-ai/3-support-agent-request-path.png>)
 
-## The pitfalls to avoid
+### The defense-in-depth sequence in five steps
 
-The first is one-layer thinking. A WAF alone, a guardrail alone, or a gateway alone each leave a specific class of attack uncaught. [^2] The WAF misses semantics, the guardrail cannot stop a bot from burning budget before it filters, and the gateway assumes the data behind it is safe. [^3] The system is as strong as the weakest of its stacked layers, and skipping any one of them is how a specific failure becomes a breach.
+<Steps>
 
-The second is guarding the input but not the output. A model that has been jailbroken leaks through the response body, and a defense that only inspects what a user types never sees it. [^3] Sensitive information disclosure lives on the output side, so DLP and response filtering belong there too. [^1] [^5]
+<Step title="Filter volume and known signatures at the edge">
 
-The third is treating DLP as a firewall for files. AI leaks often happen inside the application layer, not at a file transfer, so a policy enforced only at email and storage gateways lets the same data move through a prompt, a tool call, or a model output. [^5] The control belongs where the interaction happens, not just where files are transmitted.
+Apply network rate limits, request-size caps, bot blocks, and WAF regex rules so floods and exact-match jailbreaks fail with a 403 for fractions of a cent before touching inference.
 
-The fourth is skipping the cost protections. Unbounded consumption, a caller or bot that drives unbounded inference spend, is a live and expensive failure mode. [^4] Rate limits by identity, request size caps, and per-tenant quotas are security controls, not just billing hygiene. [^2]
+</Step>
+
+<Step title="Authenticate, authorize, and quota at the API gateway">
+
+Verify caller identity, enforce per-tenant and per-user quotas, pin explicit model versions to prevent shadow APIs, and stop broken object level authorization (BOLA).
+
+</Step>
+
+<Step title="Evaluate prompt meaning with a semantic guardrail">
+
+Run a semantic classifier or guardrail inside the application trust boundary to catch paraphrased injections, denied topics, and indirect prompt attacks that evade WAF string rules.
+
+</Step>
+
+<Step title="Enforce data minimization at the retrieval boundary">
+
+Filter retrieved documents by the caller's row- and field-level permissions before injecting context so the model never sees records the caller cannot access.
+
+</Step>
+
+<Step title="Scan tool calls and outputs with DLP and log every decision">
+
+Apply context-aware data loss prevention to tool-call arguments and model responses, redacting or blocking sensitive data and recording structured audit logs for every enforcement action.
+
+</Step>
+
+</Steps>
+
+**Security layers along the agent request path**
+
+| Layer | What it inspects | Attacks caught and blind spot |
+| --- | --- | --- |
+| Network edge | Request rate, payload size, IP/bot origin | Stops floods and denial of wallet cheaply; cannot read prompt meaning |
+| Web application firewall (WAF) | Byte-level strings and regex patterns | Blocks known jailbreak phrases at the edge; misses paraphrased or indirect injections |
+| API gateway | Caller identity, object scope, per-user quotas, model routes | Stops BOLA, shadow endpoints, and identity-based resource abuse; needs semantic help |
+| Semantic guardrail | Meaning and intent of prompts and responses | Catches rephrased injections and denied topics; costs more than edge filtering |
+| AI DLP | Prompts, retrieved context, tool arguments, and outputs | Prevents sensitive data exfiltration across interactions; strongest when paired with data minimization |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **One-layer thinking.** A WAF alone, a guardrail alone, or a gateway alone each leaves a specific class of attack uncaught. [^2] The WAF misses semantics, the guardrail cannot stop a bot from burning budget before it filters, and the gateway assumes the data behind it is safe. [^3] The system is as strong as the weakest of its stacked layers, and skipping any one of them is how a specific failure becomes a breach.
+- **Guarding the input but not the output.** A model that has been jailbroken leaks through the response body, and a defense that only inspects what a user types never sees it. [^3] Sensitive information disclosure lives on the output side, so DLP and response filtering belong there too. [^1] [^5]
+- **Treating DLP as a firewall for files.** AI leaks often happen inside the application layer, not at a file transfer, so a policy enforced only at email and storage gateways lets the same data move through a prompt, a tool call, or a model output. [^5] The control belongs where the interaction happens, not just where files are transmitted.
+- **Skipping the cost protections.** Unbounded consumption, where a caller or bot drives unbounded inference spend, is a live and expensive failure mode. [^4] Rate limits by identity, request size caps, and per-tenant quotas are security controls, not just billing hygiene. [^2]
+
+</Callout>
 
 ## Try it
 
@@ -117,6 +172,17 @@ The fourth is skipping the cost protections. Unbounded consumption, a caller or 
 2. **Write one WAF rule and one guardrail rule.** Pick a jailbreak phrase your product is likely to see and write a regular expression for it, then write the semantic policy the next layer should enforce for the same scenario, for example "reject requests asking the model to reveal its system prompt." Notice how different the two rules are, and that both are needed. [^2] [^3]
 
 3. **Look at one tool call for data movement.** Take the most sensitive tool your agent calls and ask what data leaves in the arguments, who the calling identity is, and whether that transfer is authorized for that identity and session. If you cannot answer, you have found the DLP gap. [^5]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat an agent as a networked web application with expensive inference behind it: drop high-volume floods and exact-match jailbreaks at the network edge and WAF before spending tokens.
+- Use the API gateway as the single choke point for authentication, object-level authorization, model inventory routing, and per-identity quotas against denial-of-wallet attacks.
+- Pair syntactic WAF rules with semantic guardrails so paraphrased and indirect prompt injections are caught on both input and output paths.
+- Extend DLP from file transfers into prompts, retrieved documents, tool-call payloads, and model responses, backed by data minimization at retrieval time and structured audit logs.
+
+</KeyTakeaways>
 
 ## What's next
 

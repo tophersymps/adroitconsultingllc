@@ -10,13 +10,22 @@ readTime: "15 min read"
 tags: [LLMs, AI Agents, Performance]
 ---
 
-# Lesson 27: Cost Control, Caching, Model Tiers, Budget Caps, and Spend Dashboards
-
 Lesson 26 put boundaries around a running agent: a serving layer, a stable API, and rate limits and quotas that stop any single consumer from overwhelming the system. That protected the infrastructure. This lesson protects the bill, which is a different job. A rate limit of 30,000 tokens per minute keeps the GPU from melting, but it does nothing to stop a fleet of agents that are each, individually, within every limit, from collectively spending more in a quarter than the project was funded for. Cost control is the discipline of making that bill a number you watch and steer rather than a number you discover at the end of the month.
 
 The one idea to carry out of this lesson: **cost control is three levers, applied in a fixed order. First you cache, so you never pay twice for the same answer. Then you route across model tiers, so you pay frontier prices only for the fraction of tasks that genuinely need a frontier model. Then you cap budgets and watch a spend dashboard, so that whatever you do not catch with the first two levers gets caught by a hard stop and an early warning instead of a surprise.** [^1] Most teams try the third lever first, buy a dashboard, and wonder why the bill is still big. The dashboard tells you where the money went; the first two levers decide how much money goes anywhere at all.
 
-## Caching: do not pay twice for the same answer
+<TLDR>
+
+- Apply cost controls in order: stack provider-side prompt caching (cheap reads on stable prefixes) and application-side semantic caching first, before touching models or dashboards.
+- Route requests across cheap, mid, and frontier model tiers using rule-based or cascade routing, evaluating quality by cost per completed task rather than raw cost per token.
+- Enforce nested org, team, and virtual-key budget caps in the gateway with soft alert thresholds (50%, 80%, 95%) before the 100% hard stop blocks runaway loops.
+- Tag every request from the start (team, project, environment, model, cost center) and run four to six weeks of showback before chargeback once tagging coverage clears 80 percent.
+
+</TLDR>
+
+## Deep Dive
+
+### Caching: do not pay twice for the same answer
 
 Agents reuse a lot of text across calls. The system prompt rarely changes. The company policy document loaded into context is identical every time. The chunk of retrieved documentation that anchors a question comes back unchanged. Caching is the technique that recognizes that repetition and prices the repeated part at a fraction of the fresh part.
 
@@ -30,7 +39,7 @@ The two caches are not competitors; they stack. Prompt caching handles the stabl
 
 ![The two caches compared: prompt caching lives at the provider and pays a write premium once then a far cheaper read on the same tokens, while semantic caching lives in the application and compares a new question's embedding to stored questions against a similarity threshold](</diagrams/cost-control-caching-model-tiers-budget-caps-spend-dashboards/1-cache-economics.png>)
 
-## Model tiers: pay frontier prices only when you must
+### Model tiers: pay frontier prices only when you must
 
 The second lever is deciding which model handles which request. The prices per token across model tiers differ by an order of magnitude or more, and most agent traffic does not need the top tier. A support agent resolving a billing question and a research agent synthesizing across forty sources are not the same workload, and paying the same per-token rate for both is how budgets leak.
 
@@ -42,7 +51,7 @@ The failure mode here is the one that quietly erases the savings. A cheaper mode
 
 ![Model tiers and routing: cheap, mid, and frontier tiers set the price of each task, rule-based intent routing and cascade routing decide which task pays it, and the RouteLLM research shows the payoff in quality kept and cost cut](</diagrams/cost-control-caching-model-tiers-budget-caps-spend-dashboards/2-tiering-routing.png>)
 
-## Budget caps: the hard stop
+### Budget caps: the hard stop
 
 Caching and tiering shrink the bill. Budget caps make sure it cannot escape. A cap is a dollar- or token-denominated ceiling that turns off spending when it is reached, and it belongs in the gateway layer from Lesson 26, in front of every provider, where a single key can carry its own limit.
 
@@ -52,7 +61,7 @@ The operational pattern is soft thresholds with a hard stop, and the response la
 
 ![The budget response ladder from 50 to 100 percent, where watching at 50 buys a human time to review routing at 80 and escalate at 95 before the hard stop at 100, with organization, team, and individual key caps nested inside each other](</diagrams/cost-control-caching-model-tiers-budget-caps-spend-dashboards/3-budget-cap-ladder.png>)
 
-## Spend dashboards: the early warning system
+### Spend dashboards: the early warning system
 
 Caching, tiering, and caps make the spend small and bounded. The dashboard makes it visible, which is the difference between a cost you steer and a cost you discover. But a dashboard is only as good as its attribution, and attribution is the part that fails first.
 
@@ -62,7 +71,7 @@ When you move beyond the gateway to the infrastructure that serves your own mode
 
 The rollout discipline is showback before chargeback. Showback is attribution-only reporting: teams see what they would be charged, but no money moves. Run it for four to six weeks to surface tagging gaps, then move to chargeback once tagging coverage is above 80 percent. [^11] The insight is that visibility itself changes behavior, which is the whole reason to build a dashboard in the first place. You are not building a bill; you are building a number that the owners of the cost actually look at.
 
-## Worked example: the three levers on one agent
+### Worked example: the three levers on one agent
 
 Put the levers together on a concrete internal agent, a document support bot that answers questions against the company policy manual.
 
@@ -74,7 +83,7 @@ Then cap it. Give the bot a team budget of $250 a month in the gateway, with ale
 
 ![The three levers applied in order to one document support bot: caching the 8,000-token manual that costs about 600 dollars a month uncached, routing the 70 percent of traffic that is simple lookups to a cheap tier, and capping the team budget at 250 dollars a month with alerts at 50, 80, and 95 percent before the hard stop](</diagrams/cost-control-caching-model-tiers-budget-caps-spend-dashboards/4-three-levers-worked-example.png>)
 
-## The Fortress angle: a hybrid stack running all three levers
+### The Fortress angle: a hybrid stack running all three levers
 
 Adroit runs this exact stack in miniature on its own inference setup, and the cost decisions are documented in the local infrastructure work. The Fortress runs a hybrid two-tier architecture: cloud models for the agentic workloads that need reliable tool-calling and structured output, and a local llama.cpp server running a 35B Qwen model for background subsystems such as context compression, title generation, triage, and monitoring. [^12] That split is a model-tier decision made the honest way: the local tier was tested for structured tool-calling, failed it outright by emitting empty JSON for nested tool arguments, and so every structured workload moved to cloud while free-text background work stayed local. [^12]
 
@@ -82,13 +91,60 @@ The economics of that tiering are the reason it exists. Adroit's published analy
 
 The spend discipline is the third lever and it is a real FinOps practice, not a dashboard. Adroit's GPU FinOps work documents per-tenant token-weighted allocation, where a proxy injects tenant headers before requests reach the serving layer, so a shared inference cluster attributes its $20,000-plus monthly bill to the teams whose requests generated the tokens instead of to the platform team that provisioned the node. [^11] It insists on showback for four to six weeks before any chargeback, so tagging gaps surface as reporting artifacts instead of as disputed budget lines. [^11] Lesson 26 showed you the serving and quota boundaries around the stack. This lesson shows you how the same stack decides what it costs and who owns it.
 
-## The pitfall to avoid
+### Applying the cost-control levers in five steps
 
-The most common mistake is reaching for the dashboard first. A team buys a spend dashboard, sees the bill is large, and has no lever to pull, because the dashboard attributes cost but does not reduce it. The order of operations matters: cache first, then tier, then cap, then watch. [^1] [^4]
+<Steps>
 
-The second failure is measuring cost per token instead of cost per task. A cheap model that hallucinates a config value, sends the agent down a wrong path, and burns four more calls to recover has made the whole run more expensive than the frontier model would have been in one shot. [^7] Tiering decisions belong in the evaluation suite from Lesson 19, where you measure whether the cheap tier actually holds quality on the tasks you route to it.
+<Step title="Lock stable context prefixes into prompt caching">
 
-The third is a cache correctness bug. A semantic cache with a loose similarity threshold will start serving answers that merely resemble the question, and a prompt cache that silently serves a stale prefix, after the policy manual was edited and the cache was not invalidated, is a correctness failure wearing a cost-saving disguise. [^4] Caching is a quality decision as much as a money decision, and it needs the same testing as the model it replaces.
+Keep system prompts and reference manuals unchanged at the front of the prompt and mark them cacheable so repeat calls pay discounted cache-read rates instead of full input prices.
+
+</Step>
+
+<Step title="Add semantic caching with a tested similarity threshold">
+
+Store question embeddings and verified responses in your application layer to serve semantically equivalent requests without calling the model, tuning the similarity threshold as a correctness check.
+
+</Step>
+
+<Step title="Route requests across cheap, mid, and frontier tiers">
+
+Start with rule-based intent routing or a cheap-first cascade and verify with evals that cheaper tiers maintain completion quality rather than triggering expensive retry loops.
+
+</Step>
+
+<Step title="Set nested gateway budget caps and soft alerts">
+
+Assign monthly, daily, and per-model caps per org, team, and virtual key in the gateway, alerting at 50, 80, and 95 percent before hard-stopping or falling back at 100 percent.
+
+</Step>
+
+<Step title="Tag every call and phase in showback before chargeback">
+
+Attach team, project, environment, model, and cost-center tags across gateway and serving layers, running four to six weeks of showback before charging back once coverage exceeds 80 percent.
+
+</Step>
+
+</Steps>
+
+**Comparing the cost-control levers and visibility layers**
+
+| Lever or layer | Where it operates | Primary cost mechanism | Critical failure mode |
+| --- | --- | --- | --- |
+| Prompt caching | Model provider prefix cache | Discounts repeated prefix tokens after initial write premium | Small prefix edits or missing invalidation serve stale content or lose hit rate |
+| Semantic caching | Application embedding store | Serves stored answers for equivalent queries without an LLM call | Loose similarity threshold returns wrong answers |
+| Model tiers and routing | Router or cascade layer | Sends simple traffic to cheap tiers while reserving frontier for hard synthesis | Cheap-tier mistakes add retries and raise cost per completed task |
+| Budget caps and dashboards | Gateway virtual keys and FinOps pipeline | Stops runaway loops at 100% after soft warnings and attributes spend by tag | Buying dashboards first without levers, or leaving requests untagged |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Reaching for the spend dashboard before applying the cost levers.** Buying a dashboard first reveals a large bill without reducing it; apply caching first, then model tiering, then budget caps, then spend visibility. [^1] [^4]
+- **Optimizing cost per token instead of cost per completed task.** A cheap model that hallucinates a value and triggers four recovery calls costs more per finished task than calling a frontier model once; validate tiering against evals. [^7]
+- **Treating caching as a pure cost setting instead of a quality boundary.** A loose semantic similarity threshold serves mismatched answers, and an un-invalidated prompt cache prefix serves stale manuals after policy updates. [^4]
+
+</Callout>
 
 ## Try it
 
@@ -97,6 +153,17 @@ The third is a cache correctness bug. A semantic cache with a loose similarity t
 3. **Route by intent.** Classify requests into a simple tier and a hard tier, send the simple ones to a cheap model, and measure cost per completed task before and after, using your evals to confirm quality held. [^5] [^6]
 4. **Set a budget with soft thresholds in a gateway.** Configure a team budget in a gateway like LiteLLM with alerts at 50, 80, and 95 percent and a hard stop at 100 percent, then run your agent against it and watch an alert fire. [^8] [^9]
 5. **Tag from the start.** Add team, project, environment, model, and cost-center tags to your requests and confirm the gateway's spend view attributes every dollar to an owner. [^10] [^11]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Apply cost controls in strict sequence: cache repeated prefixes and equivalent queries first, route across model tiers second, and enforce gateway budget caps with spend dashboards third. [^1] [^4]
+- Stack provider-side prompt caching and application-side semantic caching while treating prefix invalidation and similarity thresholds as correctness controls, not just cost optimizations. [^1] [^2] [^4]
+- Evaluate model tiering by **cost per completed task** rather than cost per token, validating with evals that cheaper tiers do not induce retries, escalations, or degraded outputs. [^6] [^7]
+- Protect budgets with nested org, team, and virtual-key caps using 50/80/95 percent soft alerts before a 100 percent hard stop, and enforce full request tagging with four to six weeks of showback before chargeback. [^8] [^9] [^10] [^11]
+
+</KeyTakeaways>
 
 ## What's next
 

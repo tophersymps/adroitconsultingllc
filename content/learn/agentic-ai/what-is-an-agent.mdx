@@ -10,17 +10,25 @@ readTime: "9 min read"
 tags: [LLMs, AI Agents, Salesforce]
 ---
 
-# Lesson 1: What an Agent Actually Is (LLMs vs Rules vs Workflows)
-
 "Agent" is the most abused word in enterprise AI right now. Every vendor demo calls its chatbot an agent, every automation platform calls its cron job an agent, and every team claiming "we're building agents" is usually building something simpler (or more complicated) than they think. Before this track can teach you to *build* agentic systems, it has to teach you what one *is*. This lesson is the foundation: three definitions that will organize everything after it, a decision rule for picking the right one, and a worked example from a real production pipeline.
 
 The stakes here are not academic. The word carries budget and headcount with it. A team that convinces its leadership it needs a "multi-agent platform" and ships a couple of `if/else` branches and a prompt has spent money and credibility on a label. A team that genuinely needs model-driven autonomy but builds a rigid workflow instead will keep hitting a wall, because the workflow can't react to situations it was never coded for. Mislabeling cuts both ways, and the fix in both cases is the same: define the rungs precisely, then classify honestly.
+
+<TLDR>
+
+- The architectural line across rules, workflows, and agents is **who decides the path**: rules use deterministic `if/else` code, workflows insert LLMs into predefined code paths, and agents let the LLM dynamically direct its own process and tool calls.
+- Even orchestrator-workers setups remain workflows when their topology is predefined; true agent behavior requires bounded autonomy with explicit stop conditions and deterministic external gates.
+- Start on the simplest rung that solves the problem, because agentic systems trade latency and cost for flexibility and 80% of enterprise effort goes into data, governance, and workflow integration rather than prompts.
+
+</TLDR>
+
+## Deep Dive
 
 ### Why definitions matter more than they look
 
 There is a reason this lesson comes first in the track. Every later lesson assumes you can tell these apart. When Lesson 6 talks about routing work to the right model tier, it assumes you know whether a step is a fixed workflow step or a genuinely model-directed decision, because those get different reliability requirements. When Lesson 7 builds structured output and tool schemas, it assumes you understand that only agents (and to a lesser degree tool-using workflows) even need tool schemas. The definitions in this lesson are load-bearing for everything that follows. Get them wrong here and you will make the wrong build decisions in every later lesson.
 
-## The three rungs: rules, workflows, agents
+### The three rungs: rules, workflows, agents
 
 Start with the cleanest mental model, from Anthropic's "Building Effective Agents," the most-cited engineering post on this exact question. Anthropic groups everything under the umbrella **agentic systems**, then draws an architectural line:
 
@@ -45,13 +53,13 @@ MIT Sloan's research definition of the agent rung is worth memorizing for enterp
 
 Notice what that definition adds beyond Anthropic's. It frames the agent as acting *on behalf of a human principal*, which makes the governance and accountability questions explicit. It names *tool use, economic transactions, and strategic interaction* as distinct capabilities, which is a hint that an agent that can spend money or make consequential decisions carries different risk than one that only reads data. And it says "digital environments," which keeps the definition grounded: an agent operates where it can perceive and act, which for most enterprise work means APIs, files, databases, and browsers.
 
-### A spectrum, not a binary
+#### A spectrum, not a binary
 
 It helps to think of these three rungs as a spectrum rather than three boxes, because real systems blur the lines. The most honest framing comes from Anthropic's umbrella term, agentic systems, which deliberately includes both workflows and agents. A workflow that lets the LLM choose between two branch conditions is more agentic than a pure rules system but still not a full agent, because the branch options are fixed. An orchestrator-workers setup is technically a workflow (the topology is predefined) even though the subtasks are dynamic. The right question is always: *how much of the path does the model control at runtime?* The more it controls, the further up the spectrum you sit.
 
 ![The three rungs of the agent spectrum: rules, workflows, and agents, separated by who decides the path, with the top two rungs putting that decision in your code and the agent rung handing it to the LLM at runtime](</diagrams/what-is-an-agent/1-three-rungs.png>)
 
-## The agent loop: sense, think, act
+### The agent loop: sense, think, act
 
 Strip away the marketing and an agent is one tight loop. Google Cloud lists the core capabilities (**reasoning, acting, observing, planning, collaborating, self-refining** [^2]), and TrueFoundry's 2026 engineering guide compresses them into the familiar sense-think-act cycle: the agent receives a goal, plans, selects and invokes tools, observes the result, evaluates whether it's done, and iterates until the objective is met or a termination condition fires. [^4]
 
@@ -68,13 +76,13 @@ The sense-think-act framing maps cleanly onto the three rungs from the previous 
 
 ![The agent loop: a goal goes to planning, then to selecting and invoking a tool, then to observing the result, then to evaluating whether it is done, with a dashed return arrow going back to planning when it is not done and a stop condition ending the loop when it is](</diagrams/what-is-an-agent/2-agent-loop.png>)
 
-### The role of an external gate
+#### The role of an external gate
 
 There is a subtle point buried in that loop that deserves emphasis: the evaluation step is a *model* judgment unless you build an external gate. When the agent asks itself "am I done?", it can be wrong, and it often is wrong in the confident direction. That is why serious agent systems layer deterministic checks on top of the loop: a schema validator that rejects malformed output, a test suite that actually runs the generated code, an acceptance-criteria checker that verifies the artifact exists and is non-empty. The model proposes, the gate disposes. We will return to this exact pattern in Lessons 6 and 7, because it is the difference between a demo agent and a production one.
 
 ![The external gate: on the left, the unchecked loop where the model itself answers whether the goal is met and can be wrong; on the right, the deterministic checks layered on top (schema validator, test suite, acceptance-criteria checker), and below them the explicit stop conditions that end the loop](</diagrams/what-is-an-agent/3-external-gate.png>)
 
-## Worked example: where the Fortress sits on the spectrum
+### Worked example: where the Fortress sits on the spectrum
 
 Adroit's own infrastructure runs all three rungs at once, which makes it a perfect classification exercise. The "Fortress" is a fleet of Hermes agent profiles (Steel builds, Lara audits, Zod reviews), coordinated through a kanban board with phase gates, plus cron-driven pipelines for content and learning.
 
@@ -89,7 +97,7 @@ Now the cautionary tale, which is real: in one Fortress run, a local Qwen model 
 
 This is the worked example doing two jobs at once. It classifies the Fortress's pieces across the spectrum, and it demonstrates the central operational truth of this lesson: the agent rung is only as good as its tooling layer. An agent whose model cannot emit valid tool calls is not a broken agent, it is a *silently broken* agent, which is worse. The "dynamic direction" property that defines the agent rung lives entirely in that tool-call machinery. Kill it and you have an expensive chat interface with delusions of autonomy.
 
-## The decision rule
+### The decision rule
 
 Anthropic's guidance is the one to internalize:
 
@@ -113,11 +121,53 @@ MIT Sloan adds the enterprise reality check: in a study of an agent that detects
 
 That 80% number reframes the whole discipline. Teams usually allocate effort in exactly the wrong proportion: they obsess over which model and which prompt, then under-invest in the pipeline that feeds the agent and the governance that governs its decisions. The clinical-notes study is not an outlier; it is the pattern. The agent is a thin decision layer on top of a large, unglamorous surface of data plumbing, stakeholder agreement, and operational integration. If you are building an agent, budget for the surface, not the model.
 
-## The pitfall to avoid
+### Choosing the right rung in four steps
 
-**Calling every automation an agent, and building agents for everything.** Both directions are wrong. If your "agent" follows a fixed path you designed, it's a workflow, and that's not an insult; workflows are *more* reliable and *cheaper* for well-defined tasks. Conversely, don't reach for agentic autonomy on a task that never changes; you'll pay latency and cost for flexibility you never use. The cheapest failure mode in enterprise AI is a team that builds a "multi-agent platform" for what should have been a `if/else` and a prompt.
+<Steps>
 
-This pitfall has two distinct flavors and they fail differently. The first flavor, over-labeling, is a credibility and governance problem: you claim more autonomy than you built, leadership sets expectations accordingly, and the inevitable gap erodes trust in the whole initiative. The second flavor, over-building, is a direct cost problem: agents are slower and more expensive per call than workflows, and an agent running a task with a known path wastes that latency and spend on every single run. Both are avoided by the same habit, which is to classify honestly and default to the simplest rung that meets the requirement.
+<Step title="Check whether steps are enumerable upfront">
+
+If the process never changes at runtime and needs no LLM judgment, stay on the rules rung with deterministic code.
+
+</Step>
+
+<Step title="Map LLM slots inside fixed paths">
+
+If the step sequence is known upfront (including routing or orchestrator-workers topologies) and the LLM only classifies, drafts, or decomposes within fixed boundaries, build a workflow.
+
+</Step>
+
+<Step title="Reserve agents for open-ended paths">
+
+Hand path control to the model only when step count is unknown upfront and the system must adapt dynamically to rich tool feedback.
+
+</Step>
+
+<Step title="Bound autonomy with gates and stop rules">
+
+Pair every agent loop with max-iteration or time budgets, deterministic external validation gates, and budget for the 80% data, governance, and integration surface around the model.
+
+</Step>
+
+</Steps>
+
+**Comparing rules, workflows, and agents across control and risk**
+
+| Rung | Who decides the path | Best fit and trade-off |
+| --- | --- | --- |
+| Rules system | Deterministic code (`if/else` or scripts) | Auditable, zero-LLM reliability for fixed logic; zero runtime flexibility |
+| Workflow | Predefined code path with LLM steps (or fixed orchestrator topology) | Cheaper, faster, and easier to test when process boundaries are known upfront |
+| Agent | The LLM dynamically directs tools, order, and stopping | Handles unknown step counts and tool feedback; trades latency, cost, and governance risk |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Over-labeling fixed workflows or scripts as agents.** Claiming a "multi-agent platform" when you shipped `if/else` branches and a prompt creates a governance and credibility gap with leadership when actual flexibility fails to match the label.
+- **Over-building agents for predictable tasks.** Using runtime model autonomy on a workflow whose steps can be enumerated upfront wastes latency and token spend on every run for flexibility you never use. [^1]
+- **Leaving the loop without external gates or reliable tool calls.** Relying on the model alone to judge "am I done?" or failing to validate structured tool-call output silently wedges or runs away with your token budget.
+
+</Callout>
 
 ## Try it
 
@@ -131,6 +181,17 @@ Classify each of these (rules system, workflow, or agent) and justify the call i
 (Answers, per Anthropic's taxonomy: 1 is rules, no LLM. 2 is a routing workflow: the LLM classifies, but the path is predefined. 3 is an agent: the model directs its own process. 4 is the orchestrator-workers *workflow*, dynamic subtasks inside a fixed topology. [^1])
 
 When you justify each answer in a sentence, you are forced to name the deciding property, and that property is almost always "who decides the path." Question 2 is the trap: it has an LLM in it, so it feels agentic, but the LLM only fills one slot in a fixed path, so it is a workflow. Question 3 is the counter-trap: no code enumerates its steps, the model decides everything, so it is an agent. If you can name the deciding property on all four, you have internalized the rung model, and that is the entire point of the exercise.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Rules systems, workflows, and agents sit on a spectrum defined by one property: how much of the execution path the model controls at runtime.
+- Workflows keep the path (or topology, even in orchestrator-workers setups) in code; agents hand tool selection, sequencing, and iteration to the model.
+- Every production agent loop needs hard stop conditions and deterministic external gates (schema validators, tests, acceptance checks) because model self-evaluation fails confidently and broken tool calls wedge autonomy silently.
+- Default to the simplest rung that meets requirements, and plan around the 80% of enterprise work that sits in data engineering, stakeholder alignment, governance, and integration.
+
+</KeyTakeaways>
 
 ## What's next
 

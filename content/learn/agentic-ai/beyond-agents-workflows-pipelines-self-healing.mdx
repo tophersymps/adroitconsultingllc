@@ -10,15 +10,23 @@ readTime: "14 min read"
 tags: [Agentic Workflows, Autonomous Pipelines, Self-Healing, Durable Execution, Agentic AI]
 ---
 
-# Lesson 87: Beyond Agents: Agentic Workflows, Autonomous Pipelines and Self-Healing Systems
-
 Lesson 86 closed the capstone with one agent, one case class, four dashboards and a rehearsed kill switch. Meridian's returns agent is accountable for its own quality, and a person reads five of its transcripts every week. That is the right shape for a single system. It stops being the right shape the moment the returns agent feeds three other workflows, a nightly pipeline feeds all four, and nobody is scheduled to look at any of them between Friday afternoon and Monday morning.
 
 The jump this lesson covers is not about a bigger agent, and it is not about more autonomy for its own sake. The work is deciding which decisions stay inside a predefined path, which work crosses a boundary between systems, and which failures the system may repair without asking a person.
 
 Three terms get confused constantly, and separating them is most of the design. An agentic workflow is a predefined path with model calls inside it. An autonomous pipeline moves work between systems and survives interruption. A self-healing system has a control loop that acts on the gap between what it observes and what it wants. Three problems, three failure signatures, and a team that treats them as one problem ends up with a pipeline that reasons, which is the most expensive way to be unreliable.
 
-## Define the terms
+<TLDR>
+
+- Separate agentic workflows (predefined code paths), autonomous pipelines (unattended cross-system execution), and self-healing loops (bounded control loops) because each owns a different sequence and failure signature.
+- Hold deterministic workflow steps in code, wrap nondeterministic model outputs in validators, and build pipelines with checkpoints, idempotent mutations, and an explicit wait-or-proceed freshness policy.
+- Bound self-healing with a six-rung repair ladder, keep data-rewriting rules behind human approval and dry runs, and verify recovery with blast-radius-limited chaos experiments.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 **Agentic workflow.** Model calls and tool calls orchestrated through predefined code paths, so the sequence of steps is fixed at design time even though the content of each step is generated. Anthropic draws the line directly: workflows orchestrate LLMs and tools through predefined code paths, while agents let the model direct its own process and tool usage.[^1]
 
@@ -40,19 +48,21 @@ Three terms get confused constantly, and separating them is most of the design. 
 
 **Blast radius.** How much of the business one failed component, or one deliberate experiment, can touch. Chaos engineering treats minimizing blast radius as an obligation of the person running the experiment.[^6]
 
-## The question that separates the three layers
+### The question that separates the three layers
 
 Ask one question at every boundary: who owns the sequence? The answer tells you which layer you are building and which failure mode to instrument.
 
+**Three layers compared by sequence ownership and failure signature**
+
 | Layer | Who owns the sequence | Typical failure | Instrument first |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Agentic workflow | The code path, with the model filling in step content | A step produces a valid but wrong result | Step-level pass rate and the contract between steps |
 | Autonomous pipeline | The scheduler and the durable runtime | Partial work lost on crash, or duplicate writes on retry | Checkpoint age, resume lag, duplicate-write count |
 | Self-healing loop | The control loop, within a bounded set of actions | The loop acts on a wrong observation, or acts forever | Observation freshness and the count of autonomous actions |
 
 Read the third row carefully, because it is where most self-healing work fails. A loop watching a stale metric will cheerfully repair a system that is already healthy, and a loop with no stop condition will retry until a bill or a rate limiter stops it. Microsoft's guidance on agent orchestration makes the same point from the other direction, warning that multiagent designs add coordination overhead, latency and failure modes, and recommending iteration limits as the guard against infinite tool-call loops.[^2]
 
-## Workflows: the predictable middle
+### Workflows: the predictable middle
 
 Start here, because a large share of what gets described as autonomous agent behavior is a workflow with the loop removed. Anthropic's advice is to find the simplest solution possible and increase complexity only when it is needed, and to treat the choice as a tradeoff rather than a default, since agentic systems trade latency and cost for better task performance.[^1]
 
@@ -74,7 +84,7 @@ Five of seven steps have no model deciding anything, and the two that do are wra
 
 Add two consumers and the contract work moves. The evidence bundle becomes a versioned artifact rather than a prompt fragment, the category list becomes a shared schema, and the validator moves into a service the other workflows also call.
 
-## Pipelines: make the unit of work resumable
+### Pipelines: make the unit of work resumable
 
 A pipeline is a different animal from a workflow, because it runs unattended and it runs long. The failure that defines pipeline design is not a wrong answer. It is a lost one.
 
@@ -96,7 +106,7 @@ That third answer has a cost, and the cost is why the alert exists. A pipeline t
 
 ![The nightly enrichment run over 900 closed cases: checkpoints every 100 cases let the rerun start at case 601 after the job dies at case 640, and idempotent writes by case ID turn a retry into an overwrite instead of a duplicate row](</diagrams/beyond-agents-workflows-pipelines-self-healing/2-pipeline-resume.png>)
 
-## Self-healing loops and the repair ladder
+### Self-healing loops and the repair ladder
 
 Now the part that deserves the most suspicion. Self-healing is a control loop, and the pattern comes from infrastructure that heals in ways a language model cannot. Kubernetes frames its controllers that way: a controller watches the state of the cluster and makes or requests changes where needed, trying to move current state closer to desired state, so control loops automatically fix failures.[^5] The same page carries the design lesson that transfers most directly to agent systems. It is useful to have simple controllers rather than one monolithic set of interconnected control loops, because controllers can fail and the system is built to tolerate that.[^5]
 
@@ -127,7 +137,7 @@ The third loop is the one reviewers push back on, usually with a version of "cou
 
 ![The six rungs of the repair ladder with the cost of acting wrongly and the precondition for each, marked by a permission boundary where rules that reinterpret existing data need a person, a dry run and a record of every write](</diagrams/beyond-agents-workflows-pipelines-self-healing/3-repair-ladder.png>)
 
-## Prove the healing with the thermostat turned off
+### Prove the healing with the thermostat turned off
 
 A self-healing loop is a hypothesis until you have watched it heal something. That is what chaos engineering is for, and its canonical statement applies almost directly: chaos engineering is the discipline of experimenting on a system to build confidence in the system's capability to withstand turbulent conditions in production.[^6]
 
@@ -149,19 +159,54 @@ The last row is a drill rather than an experiment, and it belongs in the table b
 
 ![A chaos experiment in two groups: the control group and the experimental group both measure steady state, and a difference between them disproves the hypothesis, with blast radius limiting what may be injected](</diagrams/beyond-agents-workflows-pipelines-self-healing/4-chaos-two-groups.png>)
 
-## Exam traps
+### The autonomous systems design sequence in five steps
 
-**Confusing an unattended pipeline with an unpredicted one.** A pipeline that runs at 2am without a person is still a workflow with a schedule, and the scheduled part should be the most deterministic code you own.
+<Steps>
 
-**Retrying without idempotency.** A retry is only safe when applying the change twice equals applying it once. A retry on an append is a duplicate row sitting in a report nobody has read yet.
+<Step title="Separate workflows, pipelines, and control loops">
 
-**Building the durable layer by hand and stopping at checkpoints.** Checkpointing and idempotent writes are the two pieces teams remember, and the freshness policy is the one they skip. A pipeline that waits has to be watched, or it just stops quietly.
+Assign sequence ownership at each boundary so fixed paths stay in code, unattended transfers run in durable pipelines, and control loops stay focused on specific metrics.
 
-**A repair loop with no stop condition.** Unbounded retries consume quota, budget and the patience of whoever finds out. Every autonomous loop needs a budget and an escalation path.
+</Step>
 
-**Letting the loop repair data.** Rewriting records is the rung that turns a resilient system into a data integrity incident. Rules that reinterpret existing data need a person, a dry run and a record of every write.
+<Step title="Wrap nondeterministic workflow steps in validators">
 
-**Asserting self-healing instead of testing it.** A healing path that has never been exercised is a hypothesis. Inject the failure, watch the loop, and write down the recovery time.
+Keep predictable stages deterministic and validate model-generated classifications or drafts against closed schemas before downstream routing.
+
+</Step>
+
+<Step title="Make pipelines resumable and idempotent">
+
+Use durable execution or combine checkpoints with idempotent writes, and document whether late upstream extracts stall with a freshness alert or proceed with a label.
+
+</Step>
+
+<Step title="Bound self-healing with a repair ladder">
+
+Automate low-risk retries, restarts, and failovers with finite budgets, and gate any action that rewrites or reinterprets existing data behind human approval and dry runs.
+
+</Step>
+
+<Step title="Prove recovery with chaos experiments">
+
+Define steady state in advance, inject bounded failures in production or realistic traffic with explicit abort rules, and measure actual recovery time.
+
+</Step>
+
+</Steps>
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Confusing an unattended pipeline with an unpredicted one.** A pipeline that runs at 2am without a person is still a workflow with a schedule, and the scheduled part should be the most deterministic code you own.
+- **Retrying without idempotency.** A retry is only safe when applying the change twice equals applying it once. A retry on an append is a duplicate row sitting in a report nobody has read yet.
+- **Building the durable layer by hand and stopping at checkpoints.** Checkpointing and idempotent writes are the two pieces teams remember, and the freshness policy is the one they skip. A pipeline that waits has to be watched, or it just stops quietly.
+- **A repair loop with no stop condition.** Unbounded retries consume quota, budget and the patience of whoever finds out. Every autonomous loop needs a budget and an escalation path.
+- **Letting the loop repair data.** Rewriting records is the rung that turns a resilient system into a data integrity incident. Rules that reinterpret existing data need a person, a dry run and a record of every write.
+- **Asserting self-healing instead of testing it.** A healing path that has never been exercised is a hypothesis. Inject the failure, watch the loop, and write down the recovery time.
+
+</Callout>
 
 ## Try it
 
@@ -177,15 +222,16 @@ Take one system you run and do this over two weeks.
 
 Step 6 is the one that gets postponed, and it is the only step that produces evidence. Everything ahead of it is a design, and designs are cheap.
 
-## Summary
+## What an architect should walk away with
 
-- Three layers, three problems. An agentic workflow fixes the sequence, an autonomous pipeline moves work unattended and survives interruption, and a self-healing loop regulates a system against a desired state.
-- Make the unit of work resumable, with durable execution or with checkpoints plus idempotent writes when you build it yourself.
-- Decide the freshness policy per pipeline. Stale data is almost always better than incorrect data, and a stall without an alert is a silent stop.
-- Bound self-healing with a repair ladder, and put the permission boundary in the design document.
-- Keep control loops simple. Controllers can fail, and the system has to tolerate that.
-- Prove the loop by injecting the failure, with steady state defined in advance and an abort rule written beside the experiment.
-- Judge a self-healing loop by how often it escalates and how often it was right, not by how rarely a person is involved.
+<KeyTakeaways>
+
+- Separate the three layers cleanly: agentic workflows fix the sequence in code, autonomous pipelines move work unattended across crashes, and self-healing loops regulate a system toward desired state.
+- Make every pipeline unit resumable with durable execution or checkpoints plus idempotent writes, and set an explicit freshness policy because stale data beats incorrect data and silent stalls need alerts.
+- Keep control loops simple so the system tolerates controller failure, bound self-healing with a six-rung repair ladder and explicit permission boundaries, and judge loops by escalation accuracy rather than human absence.
+- Validate healing claims with chaos experiments that define steady state beforehand, enforce explicit abort rules, and constrain blast radius.
+
+</KeyTakeaways>
 
 ## What's next
 

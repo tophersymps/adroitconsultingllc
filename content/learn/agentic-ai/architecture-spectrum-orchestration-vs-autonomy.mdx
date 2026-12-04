@@ -14,7 +14,17 @@ Every agentic system you will build sits somewhere on one line. At one end, your
 
 This lesson gives you the vocabulary and the decision rule for placing a task on that line. You will learn what orchestration and autonomy actually mean as architectures, why Anthropic draws its line where it does, and a practical framework for choosing: deterministic steps where the task is predictable, autonomy only where the task is genuinely open-ended, and a hybrid design that keeps each part in the place it fits best. By the end you should be able to look at any incoming task and answer, in one sentence, whether it is a workflow, an agent, or a mix of both.
 
-## Two poles, one spectrum
+<TLDR>
+
+- Orchestration (workflows) gives code ownership of the path for predictable speed, cost, and debugging; autonomy (agents) gives the model control when steps cannot be enumerated.
+- Default to deterministic code wherever steps or branches can be written down, and spend bounded autonomy only on the genuinely open-ended residue.
+- Hybrid systems put fixed intake, routing, validation, and high-stakes gates in code while isolating reasoning inside narrow, verified agent steps.
+
+</TLDR>
+
+## Deep Dive
+
+### Two poles, one spectrum
 
 Start with the definition that the industry has converged on. Anthropic, in its widely cited engineering post, groups everything under the term "agentic systems" but draws an architectural line through the middle:
 
@@ -29,7 +39,7 @@ Treating these as a spectrum rather than a binary is the useful move. Between th
 
 ![The architecture spectrum: a horizontal line from fully orchestrated on the left (code decides the path, predefined steps, predictable cost) to fully autonomous on the right (model decides the path, open-ended loops, flexibility at the price of trust), with a graduated region between them.](</diagrams/architecture-spectrum-orchestration-vs-autonomy/1-architecture-spectrum.png>)
 
-## Why the position of the line matters
+### Why the position of the line matters
 
 The reason this single axis deserves a whole lesson is that the choice trades off against things you cannot get all at once. Move toward orchestration and you buy predictability: the same input takes the same path, produces similar output, costs a similar number of tokens, and finishes in a bounded time. Move toward autonomy and you buy capability: the system can handle inputs you did not foresee, recover from failures you did not code for, and complete work that has no fixed shape. The cost of that capability is uncertainty about what it will do, how long it will take, and how much it will spend. [^1]
 
@@ -37,7 +47,7 @@ Anthropic states the tradeoff plainly: agentic systems trade latency and cost fo
 
 This is not theory. In Adroit's own ten-agent content pipeline, the delivery chain is mostly a fixed sequence: a scheduler picks a topic, an agent drafts, an editor reviews, a verification gate checks the output, and a publish step ships it. Each agent is genuinely agentic inside its own steps, using tools to research and draft. But the handoff from one agent to the next is orchestrated, predefined code, because the overall pipeline must be deterministic, debuggable, and safe to run unattended. That is the pattern in miniature: autonomy for the open-ended reasoning inside a step, orchestration for the steps themselves. The lesson you can take from it is that production systems nearly always land somewhere in the middle.
 
-## Reading a task: when to choose orchestration
+### Reading a task: when to choose orchestration
 
 The decision rule everyone reaches, in slightly different words, is about the shape of the task space. Anthropic's guidance is that workflows offer predictability and consistency for well-defined tasks, while agents become the better option when flexibility and model-driven decision-making are needed at scale. [^1] A well-defined task is one where you can write the steps or the branches down. Pick orchestration when either of these holds:
 
@@ -47,7 +57,7 @@ The decision rule everyone reaches, in slightly different words, is about the sh
 
 The payoff of orchestration is concrete. Deterministic orchestration is predictable in speed, cost, and performance, because the code does not depend on what the model happens to decide. It fails predictably, debugs cleanly, and gives you a per-step latency budget. [^3][^4] For regulated or transactional work, where a process must be traceable to a control point, a deterministic path is nearly always the right choice. [^5]
 
-## Reading a task: when to choose autonomy
+### Reading a task: when to choose autonomy
 
 Autonomy earns its place only where orchestration cannot, and the dividing line is whether you can predict the number and nature of the steps. Anthropic's rule for agents is precise: use them for open-ended problems where it is difficult or impossible to predict the required number of steps and where you cannot hardcode a fixed path, because the LLM will potentially operate for many turns and you must have some level of trust in its decision-making. [^1] Pick autonomy when either of these holds:
 
@@ -57,7 +67,7 @@ Autonomy earns its place only where orchestration cannot, and the dividing line 
 
 The tradeoff that must be explicit is trust. Autonomy is ideal for scaling tasks in trusted environments, where a human or a system has verified the model can be trusted with the tools and the decisions it will make. [^1] You do not hand an unconstrained agent destructive tools and leave it running overnight. You hand a constrained agent, with a bounded step budget, a well-scoped tool palette, and guardrails, a goal, and then you evaluate whether it met it. The trust you need is not that the model will always be right; it is that when it is wrong it cannot do irreversible damage, which is a property of the environment you build, not of the model.
 
-## A decision framework
+### A decision framework
 
 Put the two together and you get a small set of questions that, answered in order, place any task on the spectrum. This is a framework to hold in your head, not a rigid checklist.
 
@@ -71,7 +81,7 @@ The through-line is to maximize determinism wherever the task allows it and spen
 
 ![The five-question placement framework: steps one through five each either steer a fully enumerable task to a workflow or isolate a bounded slot for autonomy, ending on the through-line to maximize determinism and spend autonomy only on the open-ended residue.](</diagrams/architecture-spectrum-orchestration-vs-autonomy/2-decision-framework.png>)
 
-## Worked example: a claims-intake system
+### Worked example: a claims-intake system
 
 Walk a real case through the framework to make the spectrum concrete. An insurance team wants an agentic system to handle first-notice-of-loss claims: a customer reports a fender bender, the system must collect the incident details, assess it against the policy, decide whether it is a valid claim, and generate a draft response.
 
@@ -85,7 +95,7 @@ The result is a hybrid that sits in the middle of the spectrum. Almost all of it
 
 ![The claims-intake hybrid: the orchestrated steps (intake, normalize and validate, route, validate against schema, human approves) run as predefined code, with a single bounded claims-analysis agent slot in the middle where the model chooses.](</diagrams/architecture-spectrum-orchestration-vs-autonomy/3-claims-intake-hybrid.png>)
 
-## The pattern to take away
+### The pattern to take away
 
 The architecture spectrum is a placement decision, and the pattern for making it well is consistent across every system you will build:
 
@@ -97,17 +107,79 @@ The architecture spectrum is a placement decision, and the pattern for making it
 
 If you walk away with one skill from this lesson, it is placing a task correctly on the line: recognizing the fixed part that belongs to orchestration and the open-ended part that needs a bounded agent, and putting each where it works. Good architects do not choose orchestration or autonomy. They route each part of the task to whichever side of the line it needs.
 
+### The placement decision sequence in five steps
+
+<Steps>
+
+<Step title="Enumerate known steps and branches">
+
+List every stage and branch you can write down in advance, and place those deterministic parts into orchestrated code.
+
+</Step>
+
+<Step title="Isolate the open-ended residue">
+
+Identify only the subtasks whose steps or inputs vary too widely to hardcode, and assign bounded autonomy to that narrow slot.
+
+</Step>
+
+<Step title="Constrain the execution environment">
+
+Limit the agent with a minimal tool palette, a step cap, and guardrails so mistakes cannot cause irreversible damage.
+
+</Step>
+
+<Step title="Gate high-cost or regulated actions">
+
+Keep steps whose failure costs money or compliance behind deterministic orchestration and human approval gates.
+
+</Step>
+
+<Step title="Verify agent output in code">
+
+Validate structured outputs against schemas or deterministic checks downstream, and tighten autonomy wherever verification is weak.
+
+</Step>
+
+</Steps>
+
+**Comparison of orchestration, hybrid, and autonomous architectures**
+
+| Architecture | Who controls next step | Best suited for | Core trade-off |
+| --- | --- | --- | --- |
+| Workflow (orchestration) | Predefined code paths | Known sequences, enumerable routing categories, regulated or auditable paths | Predictable speed, cost, and debugging; cannot handle unforeseen paths |
+| Hybrid | Code for pipeline, model inside isolated slots | Enterprise workflows with open-ended extraction or reasoning inside fixed stages | Preserves auditability and cost bounds while handling unstructured input |
+| Agent (autonomy) | LLM dynamically chooses tools and turns | Open-ended tasks where step count and path cannot be predicted in advance | High flexibility; trades latency, cost, and predictability for capability |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Choosing full autonomy for demo appeal.** Shipping an autonomous agent where steps and branches are enumerable adds unnecessary latency, cost, and debugging complexity when a workflow would be faster and more reliable.
+- **Unbounded tools and missing step caps.** Handing an agent broad, destructive tools without a bounded step budget, tight tool palette, or sandboxed environment turns routine model errors into irreversible damage.
+- **Skipping code-level verification.** Letting an autonomous step pass free-form outputs downstream without schema validation or deterministic checks leaves you unable to verify whether the agent actually succeeded.
+- **Treating orchestration vs. autonomy as all-or-nothing.** Forcing an entire system to one pole either breaks on unstructured inputs or forfeits deterministic control over intake, routing, and financial or compliance gates.
+
+</Callout>
+
 ## Try it
 
 Take a task you know well and place it on the spectrum. Pick something with structure, say an onboarding flow, an invoice-approval process, or a content-publishing pipeline like Adroit's. Write down the full task, then run the five-question framework against it. Which steps can you enumerate? Which part, if any, is genuinely open-ended and cannot be hardcoded? Now design the hybrid: draw the orchestrated steps as a fixed sequence, and mark the single step that deserves autonomy. Write the guardrails for that one agent: its tool palette, its step cap, and the schema you would use to verify its output in code. Last, state why each part landed where it did. You should end with a one-sentence answer: "This is a workflow with a bounded agent in the middle," or whatever your analysis showed. Training the judgment to route each part correctly is the whole value of the lesson, and it is a skill only practice builds.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Frame orchestration and autonomy as a single spectrum defined by who decides what happens next: predefined code paths or the LLM steering its own tools and turns.
+- Choose deterministic workflows whenever steps or branches are enumerable, gaining predictable latency, bounded token cost, clean debugging, and audit traceability.
+- Reserve autonomy for genuinely open-ended problems with unpredictable step counts, and earn trust through bounded tool palettes, step caps, and code-level verification.
+- Build mature production systems as hybrids that keep bulk execution deterministic and isolate agentic reasoning inside constrained slots with human gates on costly actions.
+
+</KeyTakeaways>
+
 ## What's next
 
 This lesson gave you the axis and the decision rule for placing any task on it. The next lesson steps up from deciding where a single agent sits to the machinery an enterprise runs them on. Lesson 71 covers enterprise agent platforms: what a platform actually includes, the serving layer that hosts your model and agent, the control plane that governs and routes them, and the data plane that carries the context and actions. If this lesson was about choosing the right level of autonomy, the next one is about buying the infrastructure that sustains it at scale.
-
-## Summary
-
-The architecture spectrum runs from full orchestration, where your code decides what happens next through predefined paths, to full autonomy, where the model decides by directing its own tools and process. [^1] The position on the line is the most consequential design decision in any agent project because it trades off predictability, cost, and trust against flexibility and capability. [^1] Use orchestration when the steps are known or the branches are enumerable, because deterministic orchestration is predictable in speed, cost, and performance and debugs cleanly. [^3][^4] Use autonomy only for open-ended tasks where you cannot predict the number of steps, and only within an environment where trust is earned by bounded tools, step caps, and code-level verification. [^1] Mature production systems are hybrids: the bulk of the work runs deterministically, and agentic reasoning is reserved for the steps that genuinely require it. [^5] Place each part of a task deliberately on the line, containing autonomy so a flexible model cannot reach everything at once.
 
 [^1]: Anthropic, "Building effective agents" (Dec 19, 2024). https://www.anthropic.com/research/building-effective-agents
 [^2]: OpenAI, "A practical guide to building agents." https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf

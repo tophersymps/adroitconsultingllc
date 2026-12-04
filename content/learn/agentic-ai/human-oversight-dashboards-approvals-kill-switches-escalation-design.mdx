@@ -10,8 +10,6 @@ readTime: "17 min read"
 tags: [Human Oversight, Human-in-the-Loop, Approval Workflows, Kill Switch, Escalation, Containment, Automation Bias]
 ---
 
-# Lesson 79: Human Oversight: Dashboards, Approvals, Kill Switches, and Escalation Design
-
 Lesson 78 ended on a design decision: a deterministic skeleton with a bounded agentic step at the seam. This lesson is about what keeps that seam survivable once the thing is running at 3am and nobody is watching.
 
 Almost every team that gets burned by an agent had human oversight on the slide deck. A reviewer. An approval step. A dashboard. The control existed. It just did not do anything, because oversight is not a feature you add, it is a system you build, and each of its parts answers a different question.
@@ -25,7 +23,18 @@ Four questions, four instruments:
 
 Skip any one of them and the other three degrade. A dashboard with no authority behind it is a spectator sport. An approval gate with no escalation path stalls the workflow the first time the approver is on a plane. A kill switch nobody has tested is a runbook, not a control.
 
-## Autonomy is the variable you are oversighting
+<TLDR>
+
+- Separate agency (permitted actions) from autonomy (independent decisions) across AWS's four operating scopes so your controls match where risk actually sits.
+- Build dashboards around agent-specific spans, quality drift evals, queue age, and sub-few-second rubber-stamp detection, with every panel tied to a concrete decision.
+- Enforce deterministic risk-tiered approval gates inside the authorization path (minting scoped tokens or task callbacks) with reviewer context, timeouts, and safe defaults.
+- Treat kill switches as credential revocation rather than process pauses: snapshot forensic state first, revoke roles/tokens, trip downstream circuit breakers, and require two-person restoration.
+
+</TLDR>
+
+## Deep Dive
+
+### Autonomy is the variable you are oversighting
 
 Before you design any of it, be precise about how much freedom you granted. AWS separates two ideas that get used interchangeably and should not be. Agency is the scope of actions a system is permitted and enabled to take: what systems it can touch, what operations it can perform, what resources it can modify. Autonomy is the degree of independent decision-making, meaning when it operates, how it chooses among actions, and whether a human must approve before execution. [^1] A single agent can have high agency and low autonomy (broad tools, every call approved) or the reverse (narrow tools, runs on its own schedule). The two dimensions need different controls. Agency needs boundaries and permissions. Autonomy needs oversight and behavioral monitoring. [^1]
 
@@ -35,7 +44,7 @@ Read that ladder and the lesson writes itself. Scope 2 is where approval gates c
 
 ![Scope ladder: four operating scopes from read-only to full agency, with agency and autonomy defined separately and the control that carries the weight at each level](</diagrams/human-oversight-dashboards-approvals-kill-switches-escalation-design/1-scope-ladder.png>)
 
-## Dashboards that change decisions
+### Dashboards that change decisions
 
 A dashboard for an agent is not a wall of infrastructure charts. The AWS Agentic AI Lens is blunt about the common failure: organizations instrument infrastructure metrics but not agent-specific spans such as reasoning iterations, tool invocations, and memory operations. [^5] CPU and latency tell you the box is alive. They tell you nothing about whether the agent has started behaving differently.
 
@@ -51,7 +60,7 @@ Two habits keep a dashboard honest. First, name the action each panel would trig
 
 One more panel deserves its own line, because nobody puts it up voluntarily: reviewer load. Queue depth, median time per decision, and the share of approvals completed in under a few seconds. That last one is the cheapest rubber-stamp detector you will ever build.
 
-## Approval gates: the design is the context
+### Approval gates: the design is the context
 
 The gate is where most oversight programs quietly fail, and the failure is usually one of two opposites. Route every action through review and you get reviewer fatigue, which produces approvals faster than anyone can read. Route nothing and you have autonomy with a compliance sticker.
 
@@ -71,7 +80,7 @@ Then handle the boring cases that break real deployments. Every gate needs a tim
 
 Persistent trust is a legitimate escape valve, used carefully. When a reviewer approves an operation pattern once so future matches proceed, human judgment moves from moment to moment to the moment of the grant. Bound each grant to a specific command, parameter shape, or resource, tier grants by risk, require re-confirmation at a defined cadence for the higher ones, and make the grants auditable and revocable. Wildcard grants that approve all future operations of a type should not be issued at all, since they remove oversight from an entire class of work. [^2]
 
-## Kill switches: remove authority, not just the process
+### Kill switches: remove authority, not just the process
 
 Most "kill switches" I have seen in agent demos pause a loop. That is a pause, not a stop. If the process halts and restarts with the same identity and permissions, and something upstream retries, you have bought minutes and called it containment.
 
@@ -91,7 +100,7 @@ Restoration deserves its own control because it is where incidents get made wors
 
 Then test it. A kill switch that has never been pulled in a drill is a diagram. Put it in the incident rotation, pull it on a Tuesday, and time how long from decision to revoked credential. That number is your real containment latency, and it is almost always longer than the runbook claims.
 
-## Escalation design: a state with a clock and an owner
+### Escalation design: a state with a clock and an owner
 
 Escalation is the part everyone treats as messaging and should treat as state machine. "Ping someone in Slack" is not escalation. Escalation is a defined transition with a trigger, a named owner, a time budget, and a default action when the clock runs out.
 
@@ -105,7 +114,7 @@ Leave room for the human on the other side too. NIST's AI Risk Management Framew
 
 One more thing worth naming, because it is invisible until it bites: automation bias. NIST's generative AI profile defines it as excessive deference to AI systems, and lists it among the human-AI configuration risks, alongside algorithmic aversion, where people distrust a system that is actually right. [^6] Oversight tuned for the first failure mode tends to create the second. The fix is not exhortation, it is interface design: put the agent's confidence, its sources, and the counterfactual on the screen, and occasionally route a case the agent got right through review to see whether the reviewer catches that it was right.
 
-## A worked example: the invoice runner
+### A worked example: the invoice runner
 
 Here is the whole thing on one agent. An accounts payable agent receives supplier invoices by email, extracts the fields, matches them against purchase orders and receiving records, and initiates payment when the match is clean. Volume is 4,000 invoices a month. Two finance staff can review maybe 150 decisions a day between them, so routing everything to humans is not available even if you wanted it.
 
@@ -128,6 +137,62 @@ Here is the whole thing on one agent. An accounts payable agent receives supplie
 
 That last sentence is the design principle of the whole lesson. Oversight that depends on the agent cooperating is not oversight.
 
+### Building an oversight system in five steps
+
+<Steps>
+
+<Step title="Declare the agent's operating scope">
+
+Classify the agent across read-only, prescribed, supervised, or full agency so you know whether approval gates, behavioral dashboards, or kill switches carry the primary load.
+
+</Step>
+
+<Step title="Instrument behavioral spans and fatigue metrics">
+
+Track per-agent tool invocations, quality evaluation drift, approval queue age, and fast sub-few-second approval rates, deleting any dashboard panel that does not map to a decision.
+
+</Step>
+
+<Step title="Put deterministic approval gates in the auth path">
+
+Use rule-based policy classifiers to tier actions and gate high-risk calls on task tokens or credential release, displaying action, reason, actor, effect, and evidence to reviewers.
+
+</Step>
+
+<Step title="Wire credential-revoking kill switches">
+
+Automate containment in strict order (forensic snapshot, credential/role revocation via deny-all policy, downstream circuit-breaker quarantine) with multi-person approval to restore.
+
+</Step>
+
+<Step title="Define escalation clocks and appeal paths">
+
+Assign a named owner, SLA clock, hold-by-default timeout, unreachable backup, blind multi-reviewer consensus, and a user-facing appeal path for denied outcomes.
+
+</Step>
+
+</Steps>
+
+**The four oversight instruments and operational safeguards**
+
+| Instrument | Core question answered | Mandatory design safeguard |
+|---|---|---|
+| Behavioral dashboard | Is the agent behaving normally? | Pair quality drift evals and rubber-stamp metrics with named panel actions |
+| Approval gate | Should this specific action happen? | Deterministic risk tiering inside the auth path plus timeout fallback |
+| Kill switch | How do we stop it right now? | Forensic snapshot first, credential revocation second, two-person restore |
+| Escalation path | Who decides gray cases and by when? | Named owner, SLA clock, backup deputy, blind review, and user appeal route |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Tracking CPU instead of agent behavior.** Infrastructure charts and static launch baselines miss behavioral drift; track agent-specific spans, per-run quality evals, and fast-click reviewer fatigue, and revisit baselines on a schedule. [^4] [^5]
+- **Bypassable or context-free approvals.** Using an LLM alone as the risk classifier, issuing wildcard persistent grants, or omitting reasoning, consequences, and timeout fallbacks turns review into rubber-stamping or stalls the queue. [^2] [^3]
+- **Process-only kill switches.** Stopping a container without first capturing a forensic snapshot and revoking credentials leaves the agent able to restart with full reach, and waiting on humans to trigger quarantine leaves damage running for hours. [^4]
+- **Unstructured escalation and automation bias.** Treating Slack pings as escalation, letting multiple reviewers see each other's votes before deciding, or omitting external appeal paths creates anchoring bias, weekend stalls, and compliance gaps. [^3] [^6] [^7]
+
+</Callout>
+
 ## Try it
 
 1. **Write the scope down.** One sentence: this agent has [read-only / prescribed / supervised / full] agency over [systems] and [none / single-reviewer / multi-reviewer] approval on actions of consequence. If you cannot fill the blanks, that is the finding.
@@ -138,9 +203,16 @@ That last sentence is the design principle of the whole lesson. Oversight that d
 6. **Pull the switch on purpose.** In staging, mid-run, and time it. Then try to restart and see how many people it takes.
 7. **Add the fatigue metric.** Percentage of approvals under a few seconds, and median queue age. Check it weekly. When the first number creeps up, your gate is becoming a formality.
 
-## Summary
+## What an architect should walk away with
 
-Human oversight is four instruments, not one. A dashboard shows behavior per agent rather than the health of the box, and its panels earn their place by naming a decision. An approval gate classifies risk deterministically, sits inside the authorization path, and shows enough context that a reviewer can genuinely refuse. A kill switch removes authority instead of pausing a process, captures evidence before isolation, and needs two people to reverse. An escalation path is a state with a named owner, a clock, and a safe default, and it includes an appeal route for the people on the other end of the decision. Design them together, because each one is what makes the others real.
+<KeyTakeaways>
+
+- Build human oversight as four coordinated instruments rather than one: behavioral dashboards, authorization-path approval gates, credential-revoking kill switches, and timed escalation state machines.
+- Classify risk deterministically before routing to reviewers, supply full decision context (action, reason, actor, effect, and evidence), and monitor fast-approval rates for rubber-stamping.
+- Implement kill switches across three levels (pause intake, revoke authority after snapshotting forensics, and contain downstream callers) and require two-person authorization to restore.
+- Design escalation around a named owner, clock, safe hold default, deputy fallback, blind consensus for multi-reviewer decisions, and an appeal route for affected people.
+
+</KeyTakeaways>
 
 ## What's next
 

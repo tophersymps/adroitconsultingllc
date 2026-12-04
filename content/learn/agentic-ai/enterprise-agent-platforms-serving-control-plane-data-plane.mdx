@@ -14,7 +14,18 @@ A single agent is a program you can run on a laptop. You give it a model, a few 
 
 This lesson gives you the mental model for reading any such platform. The industry has converged on a three-plane split: a serving plane that hosts your model and runs inference, a control plane that governs identity, policy, and lifecycle, and a data plane where agents actually do their work. Once you can see a platform as these three planes, you can look at any vendor's marketing and figure out what it actually gives you, what it leaves out, and where your own system needs to fill the gap.
 
-## The three planes, and where the idea comes from
+<TLDR>
+
+- Separate every enterprise agent platform into three planes: serving for stateless inference behind a gateway, control for identity and policy, and data for execution and governed context.
+- Keep the model stateless and swap-friendly in the serving plane while the harness manages the loop, memory, and context window.
+- Build a portable, asset-aware control plane so governance attaches to agents, MCP servers, and models rather than proprietary cloud schemas.
+- Isolate the control plane from the data plane because control optimizes for stability and auditability while data optimizes for high-concurrency throughput.
+
+</TLDR>
+
+## Deep Dive
+
+### The three planes, and where the idea comes from
 
 The vocabulary is not new. It comes from networking, where the control plane and data plane have been separated for decades. In a network, the control plane decides how traffic should be handled, and the data plane actually moves it. [^1] The same separation carries over to agent infrastructure almost unchanged. The agent runtime, whether that is a managed service, an orchestration framework, or a custom script, is the execution layer: it reasons, plans, and calls tools. The control plane is the governance layer that sits above and across those runtimes, applying policy, enforcing identity, metering cost, and keeping an audit record, independent of which runtime the assets are called from. [^1]
 
@@ -26,7 +37,7 @@ So the three planes answer three different questions. The serving plane answers 
 
 ![The three planes of an enterprise agent platform: the serving plane hosts the model and runs inference, the control plane governs identity and policy, and the data plane is where the agent reasons, calls tools, and moves context.](</diagrams/enterprise-agent-platforms-serving-control-plane-data-plane/1-three-planes-overview.png>)
 
-## The serving plane: hosting the model and running inference
+### The serving plane: hosting the model and running inference
 
 Start with serving, because it is the plane most people already understand from building with an API. The serving plane is the layer that hosts your model and executes inference requests. It is the vLLM workers on a GPU cluster, the managed endpoint you call, the local model server on your own hardware. [^3]
 
@@ -38,7 +49,7 @@ Red Hat's blueprint shows how a real serving plane is built. It contains a gatew
 
 The serving plane also carries the gateway that fronts the model. LiteLLM describes the shift this way: the gateway is no longer just routing model calls, it is routing agent work. [^4] In the model stack, the gateway handled routing, fallbacks, logging, spend tracking, auth, and billing across inference providers. [^4] As agents become the dominant use case, that same gateway has to manage agent sessions, schedules, memory, and runtimes, not just model calls. [^4] The serving plane is where that gateway lives, and it is the plane that decides which model serves which request and at what cost.
 
-## The control plane: governance, identity, and lifecycle
+### The control plane: governance, identity, and lifecycle
 
 The control plane is the plane most enterprises are missing, and it is the one that makes the difference between a demo and a production system. It is the governance and coordination layer that manages how agents access context, use tools, follow policy, and take authorized action across systems. [^2]
 
@@ -52,7 +63,7 @@ Third, it standardizes observability across the agent lifecycle. A trace for an 
 
 MuleSoft adds the economic argument for why the control plane must be a separate, portable layer rather than something you rent from each runtime vendor. When governance lives in native cloud constructs, it is non-transferable. Every policy definition, every audit configuration, every rate limit rule is authored in a proprietary schema that only has meaning inside that cloud. [^1] A multi-cloud portfolio running agents across two hyperscalers requires two separate governance stacks, written in two policy languages, audited through two dashboards, with no unified view across either. [^1] The tooling that appears free at signup becomes the lock-in mechanism at exit. [^1] The answer is an asset-aware control plane that governs by what the asset is, an agent, an MCP server, a model, an API, a data connector, rather than by who built it or which cloud it runs on. [^1]
 
-## The data plane: where the agent does its work
+### The data plane: where the agent does its work
 
 The data plane is the plane where the agent's actual work happens. It is where each agent reasons, calls tools, retrieves context, writes outputs, and completes tasks. [^2] In a network, the data plane moves the traffic. In an agent platform, the data plane is where the agent moves through its task: it reads from a database, calls a tool, gets a result, reasons about it, and writes an output.
 
@@ -64,7 +75,7 @@ This is the load-bearing idea of the whole lesson. The control plane and the dat
 
 ![The control plane governs policy, identity, and audit and must stay stable, while the data plane executes throughput, latency, and tool calls and must scale fast; they stay separate because they change at different speeds and answer to different teams.](</diagrams/enterprise-agent-platforms-serving-control-plane-data-plane/3-control-vs-data-plane.png>)
 
-## Reading a platform through the three planes
+### Reading a platform through the three planes
 
 The practical value of this model is that it gives you a checklist for evaluating any agent platform, whether it is a vendor product or your own stack. Ask three questions.
 
@@ -74,7 +85,7 @@ The practical value of this model is that it gives you a checklist for evaluatin
 
 **Where is the data plane, and does it carry governed context?** A platform that gives agents raw database access without business semantics, permissions, and context is a data plane that will produce wrong answers. [^5] The data plane should enforce access at the field and row level, keep business definitions consistent, and isolate agent traffic from human workloads. [^5]
 
-## Worked example: a support-escalation agent on a platform
+### Worked example: a support-escalation agent on a platform
 
 Walk a concrete case through the three planes to make them real. A company runs a customer-support agent that reads case history, summarizes it, and, when a case meets certain criteria, drafts a refund recommendation for a human to approve.
 
@@ -88,7 +99,7 @@ The result is a system where each plane does one job. The serving plane is fast 
 
 ![A support-escalation agent walks through the three planes: the serving plane routes the low-risk summary to a small model and the refund draft to a capable one, the control plane checks identity and flags the refund for human approval, and the data plane delivers governed context with field-level access.](</diagrams/enterprise-agent-platforms-serving-control-plane-data-plane/4-support-escalation-agent.png>)
 
-## The pattern to take away
+### The pattern to take away
 
 The three-plane model is a lens, and the pattern for using it is consistent:
 
@@ -100,17 +111,79 @@ The three-plane model is a lens, and the pattern for using it is consistent:
 
 If you walk away with one skill from this lesson, it is the ability to look at any agent platform and name its three planes. That skill turns vendor marketing into an architecture you can evaluate, and it tells you where your own system needs to fill the gaps.
 
+### Evaluating an agent platform in five steps
+
+<Steps>
+
+<Step title="Map the serving plane and gateway">
+
+Verify that models run as stateless inference services behind a gateway with routing, fallbacks, and spend tracking so models can be swapped without rewriting agents.
+
+</Step>
+
+<Step title="Check the three inference routing tiers">
+
+Confirm that security egress routing, cost-based semantic routing, and efficiency-based replica routing remain separated rather than collapsed into one router.
+
+</Step>
+
+<Step title="Inspect control plane identity and runtime policy">
+
+Ensure every agent has a verifiable identity separate from the user and model, with runtime enforcement for data reads, tool calls, and human approvals.
+
+</Step>
+
+<Step title="Verify control plane portability">
+
+Check that governance rules attach to the asset itself across clouds and external runtimes rather than being trapped in proprietary cloud schemas.
+
+</Step>
+
+<Step title="Audit data plane context and isolation">
+
+Confirm the data plane serves governed business definitions with row-level and field-level permissions and isolates high-concurrency agent traffic from human workloads.
+
+</Step>
+
+</Steps>
+
+**The three enterprise agent platform planes compared**
+
+| Plane | Primary responsibility | Key architectural requirement |
+| --- | --- | --- |
+| Serving plane | Hosts stateless models and runs inference | Gateway with separate egress, semantic, and replica routing tiers |
+| Control plane | Governs identity, runtime policy, audit, and lifecycle | Portable and asset-aware across runtimes, kept stable and auditable |
+| Data plane | Executes reasoning loops, tool calls, and context movement | Delivers governed business context with field and row access controls |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Merging the control plane and data plane.** Control governs policy and audit at a steady pace while data executes high-concurrency tool calls at speed, so merging them makes every policy change risk the execution path and every data change risk governance.
+- **Locking governance into cloud-native schemas.** Relying on proprietary cloud policy constructs leaves multi-cloud or external agent runtimes with fragmented dashboards and non-transferable rules.
+- **Exposing raw database tables without governed context.** Agents lack business definitions and field-level permissions on raw tables, leading to wrong answers and disruptive machine query storms against human workloads.
+- **Collapsing serving routing into a single router.** Combining egress security, semantic model selection, and replica load balancing mixes concerns that change at different speeds and belong to different teams.
+
+</Callout>
+
 ## Try it
 
 Take the agent platform you are using or considering, whether that is a managed service, an open-source stack, or your own infrastructure, and map it to the three planes. Write down where the serving plane is: which model or models it hosts, whether they sit behind a gateway, and whether you can swap them without rewriting your agents. Then find the control plane: how does it enforce policy at runtime, how does it give agents a verifiable identity, and is that governance portable or locked to one vendor? Last, locate the data plane: does the agent get raw data or governed context, and where are the field-level and row-level access controls enforced? For each plane, name one thing the platform does well and one gap you would have to fill yourself. You should end with a one-sentence read of the platform, for example "this platform has a strong serving plane but a weak control plane, so I need to build governance." Training yourself to see the three planes is the whole value of the lesson, and it is a skill you build by applying it to every platform you touch.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Enterprise agent platforms split into three independent planes: a serving plane for stateless model inference, a control plane for identity and runtime policy, and a data plane for execution and governed context.
+- Fronting stateless models with a gateway and three distinct routing tiers (egress, semantic, and replica) lets teams swap models and control spend without touching agent logic.
+- An effective control plane gives each agent a verifiable identity separate from the user and model, enforces policy at runtime, and stays asset-aware and portable across clouds.
+- Keeping the control plane separate from the data plane protects governance stability while letting the data plane scale high-concurrency machine workloads with field-level and row-level context.
+
+</KeyTakeaways>
+
 ## What's next
 
 This lesson gave you the lens for reading a platform: the serving plane that hosts the model, the control plane that governs identity and policy, and the data plane where agents do their work. The next lesson steps from reading a platform to building one. Lesson 72 covers building the platform itself: the control plane, the data plane, the gateway, and the policy layer, and how you assemble those pieces into a system you can operate. If this lesson was about recognizing the three planes, the next one is about constructing them.
-
-## Summary
-
-An enterprise agent platform is the infrastructure that hosts, governs, and operates agents at scale, and the industry has converged on a three-plane split. [^2] The serving plane hosts the model and runs inference, treating the model as a stateless service behind a gateway that routes requests by security, cost, and efficiency. [^3][^4] The control plane is the governance layer that enforces runtime policy, gives agents a verifiable identity, standardizes observability, and manages lifecycle, and it must be portable and asset-aware to avoid vendor lock-in. [^1][^2] The data plane is where agents reason, call tools, retrieve context, and write outputs, and it must carry governed context with field-level and row-level access control rather than raw data. [^2][^5] The separation between control and data planes is the load-bearing idea: control governs and stays stable, data executes and scales fast, and merging them makes each plane harder to operate. [^6] Read any platform through this lens, name its three planes, and build where the gaps are.
 
 [^1]: MuleSoft, "A Framework for Architecting Agent Control Plane" (Aug 12, 2026). https://blogs.mulesoft.com/agentic-perspectives/a-framework-for-architecting-agent-control-plane/
 [^2]: Snowflake, "The Agentic Control Plane: Governing AI Agents at Scale." https://www.snowflake.com/en/artificial-intelligence/ai-governance/control-plane/

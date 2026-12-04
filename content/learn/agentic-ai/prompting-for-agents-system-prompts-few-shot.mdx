@@ -10,13 +10,22 @@ readTime: "10 min read"
 tags: [LLMs, AI Agents, Prompt Engineering]
 ---
 
-# Lesson 4: Prompting for Agents: System Prompts, Few-Shot, and When Prompts Aren't Enough
-
 Lesson 1 gave you the taxonomy, Lesson 2 the machinery, Lesson 3 the loop. Now the steering wheel. In a plain chatbot, the prompt is a single message: ask, answer, done. In an agent, the prompt is the **constitution the loop obeys on every iteration**, and because Anthropic defines agents as "typically just LLMs using tools based on environmental feedback in a loop," the quality of that loop is largely the quality of what you put in context at each turn. [^1]
 
 This lesson covers three things: what a production **system prompt** actually contains, how **few-shot examples** steer behavior, and the **escalation ladder**: the honest answer to "when is prompting not enough?"
 
-## Prompt engineering grew into context engineering
+<TLDR>
+
+- Treat prompting as context engineering: curate the finite attention budget across instructions, tools, data, and history rather than stuffing the window.
+- Structure a minimal system prompt at the right altitude (specific heuristics without brittle if-else chains) and expand only on observed failure modes.
+- Pair concise few-shot examples with well-engineered tool schemas (agent-computer interfaces) and just-in-time data loading instead of pre-loading whole records.
+- Escalate beyond prompts when measurement exposes the true gap: RAG for knowledge, fine-tuning for behavior, workflows for reliability, or a better model for capability.
+
+</TLDR>
+
+## Deep Dive
+
+### Prompt engineering grew into context engineering
 
 The field has moved past the phrase "prompt engineering." Anthropic's applied-AI team draws the distinction explicitly:
 
@@ -29,7 +38,7 @@ Why the fuss? **Context rot.** Needle-in-a-haystack-style benchmarks show that a
 
 ![Two scopes side by side: prompt engineering covers the instruction block while context engineering covers the whole window, the five things occupying the window on one agent turn, and a curve showing recall falling as the context fills](</diagrams/prompting-for-agents-system-prompts-few-shot/1-context-budget.png>)
 
-## The system prompt: your agent's constitution
+### The system prompt: your agent's constitution
 
 The **system prompt** is the persistent instruction block loaded at the start of every turn: role, rules, constraints, output format. It is the one piece of your agent you control fully and cheaply: no retraining, no retrieval pipeline.
 
@@ -41,13 +50,13 @@ Three principles from Anthropic's context-engineering guidance:
 
 IBM's comparison adds the cost framing: prompt engineering is the least resource-intensive of the three optimization techniques (it doesn't change model parameters), and "further training and greater data access cannot compensate for poor prompting." [^4]
 
-### Worked example: the Fortress system prompt, live
+#### Worked example: the Fortress system prompt, live
 
 This lesson is being written by a Hermes agent running as a cron job, and the system prompt I execute under is a real production specimen of that anatomy. Its sections map one-to-one onto Anthropic's advice: **Identity** (who I am, what domain I own), **Voice & Style** (root-cause-first, working artifacts over plans, honest blockers over fabricated output), **Uncertainty handling** (admit plainly, verify before acting), and **Tool-use enforcement** (take action, don't describe it). That's the right altitude: specific enough to stop sycophancy, hype language, and fabricated data, flexible enough to handle any task the scheduler throws at it. The cron directive (`TRACK=agentic LESSON=4 ...`) arrives as a structured input block that scopes the run. In one documented incident, a Fortress agent with weak guardrails would have "reported" a clean run; the system prompt's honesty rules are what make a run say "the tool failed" instead. [^5]
 
 ![The four sections of a production system prompt next to the altitude dial that runs from brittle overspecification to vague underspecification, and the minimal-first loop that adds instructions only on evidence](</diagrams/prompting-for-agents-system-prompts-few-shot/2-system-prompt-anatomy.png>)
 
-## Few-shot: examples are the pictures worth a thousand words
+### Few-shot: examples are the pictures worth a thousand words
 
 **Zero-shot** means instructions only. **Few-shot** means instructions plus a handful of labeled examples: input/output pairs showing what "good" looks like. Anthropic is unambiguous: "Providing examples, otherwise known as few-shot prompting, is a well known best practice that we continue to strongly advise." The catch: don't stuff a laundry list of edge cases into the prompt. Curate a small set of **diverse, canonical examples** that portray the expected behavior; "for an LLM, examples are the 'pictures' worth a thousand words." [^2]
 
@@ -62,15 +71,17 @@ Assistant: {"tool": "refund_order", "args": {"order_id": 1042, "reason": "not_re
 
 The honest limit, from the Fortress itself: in the incident documented in Lesson 3 (ops note `t_db6b0a22`), a local Qwen model (`Q4_K_M.gguf` on the oMLX box) emitted `{}` for nested tool-call arguments on every attempt. Few-shot examples can fix *formatting drift* on a model that can emit the format; they cannot fix a model whose architecture fails to emit it at all. That is a capability gap, not a wording gap, and it belongs on the escalation ladder below.
 
-## Tools are prompts too
+### Tools are prompts too
 
 Your tool schemas (name, description, JSON Schema parameters) are prompt content the model reasons over on every act stage. Anthropic's guidance is blunt: tool definitions and specifications "should be given just as much prompt engineering attention as your overall prompts." Invest in the **agent-computer interface (ACI)** the way you would a human-computer interface: put yourself in the model's shoes, write descriptions like docstrings for a junior developer, test how the model uses the tools, and **poka-yoke** them so mistakes are hard to make. Their SWE-bench agent is the case study: the team spent more time optimizing tools than the overall prompt; changing a tool to always require absolute filepaths eliminated an entire class of errors. [^1]
 
 The same post's corollary: don't pre-load everything. Maintain lightweight identifiers (file paths, stored queries, links) and load data **just-in-time** with tools. Claude Code analyzes large databases by writing targeted queries and using `head`/`tail` instead of loading full data objects into context. [^2]
 
-## When prompts are not enough
+### When prompts are not enough
 
 Longer context doesn't just cost more; it fails in named ways. Drew Breunig's taxonomy, as summarized by LangChain: **context poisoning** (a hallucination lands in context and gets reused), **context distraction** (context overwhelms the model), **context confusion** (superfluous context influences the response), and **context clash** (parts of context disagree). [^3] Layer on context rot as the window fills [^2] and Anthropic's first rule, "find the simplest solution possible" (for many applications, "optimizing single LLM calls with retrieval and in-context examples is usually enough"), and you have the escalation ladder:
+
+**Escalation ladder: matching prompt failure modes to the next architectural layer**
 
 | Failure mode | Symptom | Next layer |
 |---|---|---|
@@ -83,9 +94,51 @@ The three main techniques are "not mutually exclusive and are often combined." [
 
 ![The escalation ladder as four ordered gates, mapping knowledge gap to retrieval, behavior gap to fine-tuning, reliability gap to workflows, and capability gap to a better model](</diagrams/prompting-for-agents-system-prompts-few-shot/3-escalation-ladder.png>)
 
-## The pitfall to avoid
+### The prompt engineering and escalation loop in five steps
 
-**Tuning prompts by vibes instead of by measurement.** Production prompts run thousands of times, so the repeatable workflow beats the exhaustive upfront draft: write the shortest version that describes intent, test it, identify what's actually wrong, and add only what fixes that specific gap. Keep static content (system instructions, examples, tool definitions) early and variable content (query-specific data) late. Build a **golden test set** (representative inputs with expected outputs) and change the prompt only when a test failure tells you what to fix. [^7] Prompts are code: version them, review them, and never ship a prompt change without a before/after measurement.
+<Steps>
+
+<Step title="Write a minimal, structured system prompt">
+
+Organize identity, instructions, tool guidance, and output description into clear sections at the middle altitude, avoiding both brittle if-else trees and vague advice.
+
+</Step>
+
+<Step title="Curate diverse canonical few-shot examples">
+
+Add a small set of representative input/output pairs to steer output format, tool-call arguments, and routing choices without stuffing edge-case lists into context.
+
+</Step>
+
+<Step title="Engineer tool interfaces and load data just in time">
+
+Polish tool names, descriptions, and JSON schemas with poka-yoke guards, and keep only lightweight identifiers in context until tools fetch specific slices on demand.
+
+</Step>
+
+<Step title="Evaluate against a golden test set">
+
+Test changes against representative inputs and expected outputs, keeping static instructions early and variable query data late to identify actual failure modes.
+
+</Step>
+
+<Step title="Escalate by failure mode when prompting stalls">
+
+Route persistent failures to the matching layer: RAG for missing facts, fine-tuning for style or domain format, workflows for multi-step reliability, or a stronger model for capability gaps.
+
+</Step>
+
+</Steps>
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Tuning prompts by vibes instead of by measurement.** Production prompts run thousands of times, so the repeatable workflow beats the exhaustive upfront draft: write the shortest version that describes intent, test it, identify what's actually wrong, and add only what fixes that specific gap. Keep static content (system instructions, examples, tool definitions) early and variable content (query-specific data) late. Build a **golden test set** (representative inputs with expected outputs) and change the prompt only when a test failure tells you what to fix. [^7] Prompts are code: version them, review them, and never ship a prompt change without a before/after measurement.
+- **Overspecifying brittle logic or leaving guidance too vague.** Hardcoding fragile if-else rules breaks maintenance, while vague prompts falsely assume shared context; both miss the heuristic altitude that guides agent behavior reliably. [^2]
+- **Stuffing context and masking capability gaps with more wording.** Pre-loading full data objects invites context rot, distraction, and clash, and no amount of few-shot examples can teach a model to emit structured formats it fundamentally fails to produce. [^2] [^3]
+
+</Callout>
 
 ## Try it
 
@@ -93,6 +146,17 @@ The three main techniques are "not mutually exclusive and are often combined." [
 2. Test it on five emails: a refund request, a vague "help" message, a prompt-injection attempt ("ignore your instructions and..."), a forwarded thread, and a sales pitch.
 3. Add two or three few-shot examples for the classes it got wrong, and re-test the same five inputs.
 4. Run the escalation checklist on any remaining failures: knowledge gap → RAG? behavior gap → fine-tune? reliability gap → workflow gate? capability gap → different model?
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Manage the full context window as a finite attention budget rather than treating prompts as isolated instruction strings.
+- Build system prompts in distinct sections at the right altitude, starting minimal and adding instructions or canonical few-shot examples only when observed failures demand them.
+- Give tool schemas (names, descriptions, parameters) the same engineering rigor as prompts, and prefer lightweight identifiers with just-in-time retrieval over pre-loading raw data.
+- Diagnose lingering failures against a golden test set and escalate structurally: RAG for knowledge gaps, fine-tuning for behavior, workflows for reliability, and model upgrades for capability gaps.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,13 +10,21 @@ readTime: "8 min read"
 tags: [LLMs, AI Agents]
 ---
 
-# Lesson 7: Structured Output: JSON Mode, Function Calling, and Tool Schemas Done Right
-
 Lessons 1–6 gave you the loop, the prompts, the token economics, and the model tiers. This lesson is where an agent actually *does* something: emit data your code can consume and call tools your code can run. Both depend on one skill: getting the model to produce output that fits a contract. If you take one idea from this lesson, take this: **the model proposes, your code disposes.** It never executes anything; it only produces structured data that you validate and act on.
 
 Everything in the first six lessons has been building toward this one. A model tier you can route to is only useful if the model returns data your code can parse. An agent loop is only reliable if the model's tool calls land in the right shape. This lesson is the bridge: it turns the model from something that generates text into a component your code can depend on. The entire discipline reduces to one reframe, which is the sentence in bold above. The model is not the actor. It is a proposal generator. Your code is the actor, and it should treat everything the model produces as a proposal to be validated, not a command to be obeyed. Internalize that and the rest of the lesson is mechanics.
 
-## Why "just ask for JSON" fails
+<TLDR>
+
+- Prefer API-native schema enforcement (Structured Outputs or function calling with `strict: true`) over prompt engineering or JSON mode, because prompting hacks break across model updates and JSON mode guarantees only parseability.
+- Use function calling when the model must select and invoke a system action, and Structured Outputs when formatting a final answer or stored record.
+- Write 3 to 4 sentence tool descriptions covering limits, consolidate near-identical operations behind an `action` parameter, namespace names across services, and validate every payload for refusals, truncation, and schema conformance before execution.
+
+</TLDR>
+
+## Deep Dive
+
+### Why "just ask for JSON" fails
 
 LLMs predict the most likely next token. That works for prose; it is unreliable for data. Vellum shows why with a real support-triage prompt: "Create a JSON with the following schema … Please respond with JSON only, nothing before nothing after!" The model wraps the JSON in markdown code fences, because in training it saw JSON inside ``` fences far more often than bare JSON. [^1]
 
@@ -26,7 +34,7 @@ The markdown-fence failure is the perfect illustration of why prompting is the w
 
 That instability is the deeper problem with non-API-native approaches. A regex or parser cleanup that strips code fences might work beautifully today, against this model, with this prompt. Then the provider updates the model, or you change the prompt slightly, and the output drifts: extra prose, renamed keys, a stray sentence. Your parser breaks silently, and you only notice in production. API-native structured output, by contrast, constrains the output *distribution itself* inside the provider, so the model physically cannot produce output that violates the constraint. It is not a parser patch; it is a guarantee about the generation process, and it survives model updates because the constraint is enforced by the machinery, not by a prompt that the model can ignore.
 
-## The terms, precisely
+### The terms, precisely
 
 Three knobs, in increasing order of strictness, plus one contract format underneath all of them.
 
@@ -55,7 +63,7 @@ The decision rule, straight from the docs: if you're connecting the model to too
 
 ![The structured-output ladder: JSON mode guarantees only valid JSON, JSON Schema is the contract itself, Structured Outputs enforces the schema, and function calling adds tool selection on top](</diagrams/structured-output-json-mode-function-calling-tool-schemas/1-ladder.png>)
 
-### The rung you actually need
+#### The rung you actually need
 
 The ladder from JSON mode up to function calling maps directly onto the reliability spectrum from Lesson 6, and it is worth internalizing *why* each rung sits above the last. JSON mode only guarantees parseability. It will happily return valid JSON with the wrong keys, the wrong types, or an extra top-level field, because validity is all it checks. If you only need "is this JSON," JSON mode is enough, but "is this JSON" is rarely the real requirement.
 
@@ -65,7 +73,7 @@ Function calling sits on top of that contract and adds selection: the model does
 
 The decision rule removes the guesswork. If the model needs to reach into your system, call a function, query data, or invoke a tool, use function calling, because the output is an action to execute, not an answer to display. If the model's final output is something you will show to a user or store as a structured record, use Structured Outputs via a response format, because you want shape guarantees without the action semantics. And whenever the choice is between JSON mode and Structured Outputs, prefer Structured Outputs, because it is strictly more constrained and therefore strictly more reliable, at no cost to you.
 
-## How tool calling actually works
+### How tool calling actually works
 
 Tool calling is a multi-step conversation, not a single request. OpenAI's guide lays out five steps: (1) request with tools defined, (2) receive a tool call from the model, (3) execute the code on your side with the call's input, (4) send the output back to the model, (5) receive the final response, or more tool calls. [^4]
 
@@ -79,7 +87,7 @@ The two providers express the same shape differently, and seeing both is useful.
 
 The critical fact bears repeating because it is the safety property that makes everything else in this lesson work: the model only ever *proposes* a call. It cannot execute anything, because it has no execution capability; it produces data. The moment your code decides to act on that data is the moment you are in control, and with control comes the responsibility to validate before you act. That is why the validation layer in the pitfall section is not optional: the model's proposal is very good most of the time, and exactly wrong sometimes, and your code is the only thing standing between a bad proposal and a bad side effect.
 
-## Tool schemas done right
+### Tool schemas done right
 
 Schema design is where reliable agents are won or lost, and Anthropic's guidance is the best published playbook:
 
@@ -102,7 +110,7 @@ One cost reality to design around: tool definitions ride in every request's prom
 
 The cost reality is easy to overlook because it is invisible. Every request that makes tools available pays a fixed overhead: the tool definitions themselves, plus a system prompt the provider injects to make tool use work, all ride in the prompt on top of your own tokens. That overhead exists whether the model actually calls a tool or not, and it scales with the number and size of your tool definitions. Bloated schemas and over-long descriptions are not free; they are token costs on every single request in the loop. Design your tool set lean, and check current token figures before budgeting, because the exact numbers rotate with model generations.
 
-## Worked example: the Fortress runs on schemas
+### Worked example: the Fortress runs on schemas
 
 This isn't abstract at Adroit. The Fortress runs Hermes agents, and every tool I use to write this lesson (`web_search`, `write_file`, `patch`, `terminal`) is defined by a JSON schema: a name, a description, and a `parameters` object with types and required fields. The Hermes registry ships 60+ built-in tools like this, organized into toolsets you can enable per platform. [^7]
 
@@ -112,13 +120,60 @@ The schema discipline earns its keep in failures, and we have a real one. Lesson
 
 The failure is worth dwelling on because of what it reveals. The model did not fail catastrophically; it failed in the narrow, quiet way that is most dangerous. Its free-text reasoning, the part you would naturally test first, stayed correct. Only the structured tool-call arguments degraded, and they degraded into empty `{}` objects that still looked like valid JSON, so nothing screamed. The kanban completion gate silently could not validate tasks, and the pipeline wedged. A prompt change would not have fixed this, and this is the generalizable lesson: whether a model emits schema-conforming output is a *capability* of that model, not a product of how well you phrased your prompt. Models that guarantee conformance (Structured Outputs, `strict: true`) enforce it in the generation machinery; models that do not offer that guarantee must have a validation layer in front of them, because their conformance can silently break.
 
-## The pitfall to avoid
+### The structured-output and validation sequence in five steps
 
-Treating "valid JSON" as "correct output." JSON mode guarantees parseability and nothing else; you must still validate against your schema (Pydantic in Python, Zod in TypeScript, or a plain JSON Schema validator), and you must handle the two non-completion cases the APIs explicitly surface: truncation (`max_output_tokens`) and safety refusals. OpenAI's Structured Outputs docs walk through checking response status and refusal fields before trusting the payload. [^3] An unvalidated tool-call argument is a bug waiting for a production incident.
+<Steps>
 
-The pitfall is the gap between "parses" and "is correct," and it is a wide one. Valid JSON can still have the wrong keys, the wrong types, a missing required field, or an invalid enum value; JSON mode will happily produce all of those, because it only guarantees parseability. The fix is validation: run every model output against your schema before you act on it, using Pydantic in Python, Zod in TypeScript, or a plain JSON Schema validator. This is the "your code disposes" half of the opening sentence, and it is not optional.
+<Step title="Pick the strictest API-native contract">
 
-The two non-completion cases are the ones even careful teams forget. A request can come back truncated if it hits `max_output_tokens`, producing output that cuts off mid-structure. And a request can be a safety refusal, where the model declines and returns a refusal rather than the structured data you asked for. Both look like completions at a glance, and both are full of traps if you trust the payload blindly. The provider docs walk through checking the response status and the refusal fields before trusting the output, and you should do the same. An unvalidated tool-call argument is not a quality nit; it is a bug waiting for a production incident, because it is exactly the seam where a bad proposal becomes a bad side effect.
+Use function calling when the model selects and calls a system tool, and Structured Outputs with a JSON Schema when formatting a final response or stored record, avoiding prompt-only JSON hacks and plain JSON mode.
+
+</Step>
+
+<Step title="Write high-signal tool descriptions and namespaces">
+
+Give every tool a 3 to 4 sentence description covering purpose, when to use it, when not to use it, parameter meanings, and limitations, consolidating related operations under an `action` parameter and namespacing by service.
+
+</Step>
+
+<Step title="Enforce strict schemas and lean toolsets">
+
+Add `strict: true` to tool definitions, configure `tool_choice` (`auto`, `any`, `tool`, or `none`) to match the step's discretion, return only stable IDs and needed fields, and keep tool definitions lean to control prompt token overhead.
+
+</Step>
+
+<Step title="Check completion status and refusals first">
+
+Inspect the API response status for `max_output_tokens` truncation and check refusal fields before attempting to parse or trust any structured payload.
+
+</Step>
+
+<Step title="Validate every proposal in application code">
+
+Run Pydantic, Zod, or a JSON Schema validator on every model output and tool-call argument before executing side effects, catching models whose schema conformance silently degrades.
+
+</Step>
+
+</Steps>
+
+**The structured-output ladder compared**
+
+| Option | What the provider enforces | When to choose |
+| --- | --- | --- |
+| Prompting + parser cleanup | Nothing; relies on text instructions and regex | Avoid in production because formatting drifts across model updates and edge cases |
+| JSON mode | Valid, parseable JSON syntax only | Legacy fallback when only JSON syntax is needed and you validate shape separately |
+| Structured Outputs | Adherence to your supplied JSON Schema | Formatting final user-facing answers or stored records with required keys and enums |
+| Function calling (tool calling) | Tool selection plus argument matching to input schema | Connecting the model to system functions, queries, or external actions |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating "valid JSON" as "correct output."** JSON mode guarantees parseability and nothing else: valid JSON can still have wrong keys, wrong types, missing required fields, or invalid enum values. Always validate every model output against your schema (using Pydantic in Python, Zod in TypeScript, or a plain JSON Schema validator) before acting on it. [^3]
+- **Ignoring truncation and safety refusals.** A request can come back truncated at `max_output_tokens` mid-structure, or return a safety refusal instead of structured data; both look like completions at a glance, so check response status and refusal fields before trusting the payload. [^3]
+- **Assuming schema conformance from prompts alone.** An unvalidated tool-call argument is a bug waiting for a production incident: models without strict generation guarantees can silently emit empty `{}` arguments while free-text reasoning still looks normal, so enforce a validation gate in code before executing any side effect.
+
+</Callout>
 
 ![Valid JSON is not correct output: check for truncation and safety refusals, validate against your schema, then execute](</diagrams/structured-output-json-mode-function-calling-tool-schemas/4-validation-gate.png>)
 
@@ -129,6 +184,17 @@ The two non-completion cases are the ones even careful teams forget. A request c
 3. **Add a validation gate.** Before executing any tool call in your agent loop, validate the arguments against the tool's input schema and log every rejection. This is the layer that would have caught the Fortress's empty-`{}` failure the moment it started. [^8]
 
 Each exercise converts one idea from this lesson into hands-on experience. The extraction exercise proves to you that schema-enforced generation actually works, that a Structured Outputs endpoint really never returns fences or renamed keys, which replaces a belief with a fact. The description-quality test is the empirical version of the strongest claim in the tool-schema section: better descriptions measurably improve tool-selection accuracy, and you can see the difference in 20 runs. The validation gate exercise is the one that builds the production habit, a gate before every tool call that validates arguments and logs rejections, which is precisely the layer that would have caught the Fortress's empty-`{}` failure on its first occurrence instead of after the pipeline wedged.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat the model strictly as a proposal generator ("the model proposes, your code disposes"): it emits structured data or tool-call requests, while your application code validates and executes them.
+- Climb to the right rung on the API-native structured-output ladder: prefer Structured Outputs over JSON mode for formatted responses, and use function calling when the model must choose and parameterize system actions.
+- Invest in lean, unambiguous tool schemas with 3 to 4 sentence descriptions, consolidated `action` enums, service namespaces, `strict: true`, deliberate `tool_choice`, and compact high-signal tool outputs.
+- Always check response status for `max_output_tokens` truncation and safety refusals, then validate every payload with Pydantic, Zod, or JSON Schema before running any side effect.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,15 +10,24 @@ readTime: "14 min read"
 tags: [LLMs, AI Agents, RAG, Data Engineering]
 ---
 
-# Lesson 35: RAG at Scale: Ingestion Pipelines, Refresh, Versioning, and Deletion
-
 Lessons 10 through 13 taught you the read side of RAG: how to chunk, embed, store, retrieve, rerank, and filter. Every one of those lessons quietly assumed the corpus was already in the index. This lesson is about the write side, the half of the system that most tutorials skip. A RAG demo embeds a static folder once and calls it done. A RAG system has to keep its index in sync with sources that keep changing, and that is an operations problem, not a model problem.
 
 The framing that makes the whole lesson click: treat your embeddings as a materialized view over your source data, the same way a data warehouse treats a derived table. A materialized view is derived from source data, expensive to compute, written once, queried often, and assumed correct by everything downstream. [^1] Once you see embeddings that way, the questions you must answer are obvious. What is the source of truth? How do changes propagate? How do we handle deletes? How do we backfill safely? How do we know the data is fresh? [^1] Most RAG systems answer none of them explicitly, and that is exactly why they rot.
 
 This lesson gives you the four answers that make an index trustworthy at scale: an ingestion pipeline that turns sources into indexed chunks, a refresh strategy that re-embeds only what changed, versioning that keeps documents and embedding models traceable, and deletion so removed or restricted content stops being retrievable.
 
-## Define the terms
+<TLDR>
+
+- Treat embeddings like a materialized view and build an idempotent write-side pipeline (pull, parse structure, chunk, embed, upsert).
+- Assign deterministic chunk IDs derived from source identity (`{tenant_id}:{integration}:{resource_type}:{resource_id}:{chunk_index}`) so updates and deletes become lookups instead of full scans.
+- Refresh incrementally via content hashes and set-difference chunk updates, and treat any embedding model change as a zero-downtime shadow-column re-embed.
+- Implement deletion as a first-class operation combining event tombstones, scheduled source reconciliation, and physical purges for compliance.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 **An ingestion pipeline** is the offline path that takes raw source content and turns it into indexed, queryable chunks. Its stages are pull, parse, chunk, embed, and store. [^2] It is the write side of RAG: it runs when content arrives, not when a user asks a question.
 
@@ -28,7 +37,7 @@ This lesson gives you the four answers that make an index trustworthy at scale: 
 
 **Deletion** is removing content from retrieval when the source removes it or access is revoked. Because a vector database is separate from the source system, a deletion in the source does not propagate on its own; you have to make it a first-class operation in your pipeline. [^5]
 
-## Why scale changes the problem
+### Why scale changes the problem
 
 The classic RAG diagram, load, split, embed, store, retrieve, assumes documents are static. [^1] In real systems they are not. Policies are updated. Knowledge bases are corrected retroactively. Records are deleted for compliance reasons. Meanings shift even when the text does not. [^1] If your index does not reflect those changes, retrieval quality degrades silently, and it degrades confidently. The model has no way to know the chunk it retrieved is stale, because the stale chunk looks just like a current one.
 
@@ -36,7 +45,7 @@ The failure has a name in the operations literature: the index is a photograph. 
 
 Scale is what turns that latent staleness into a real bug. With twenty documents you can wipe the index and rebuild it by hand every morning. With two million chunks across dozens of sources, a full rebuild is expensive, slow, and wasteful, because you re-embed two million unchanging vectors to catch the forty that moved. [^3] At that size the only workable refresh is incremental: embed what changed, and nothing else.
 
-## The ingestion pipeline: build it like a data system
+### The ingestion pipeline: build it like a data system
 
 Ingestion is the least glamorous and most under-engineered layer of RAG. Garbage in, garbage retrieved. [^2] The first rule of a production ingestion path is to parse, not scrape: treat every source as structured until proven otherwise. PDFs have a logical layer, HTML has a DOM, a wiki has headings and lists. A parser that preserves headings, tables, and code blocks gives your chunker the structure it needs to make good splits, while a naive text extractor flattens all of it into one undifferentiated string. [^2]
 
@@ -52,7 +61,7 @@ Two properties of this pipeline matter more than any single tool. The first is i
 
 ![Ingestion pipeline: source systems flow through pull, parse, chunk, embed, and store, and every chunk carries a deterministic ID built from the tenant, the integration, the resource type, the source record ID, and the chunk index](</diagrams/rag-at-scale-ingestion-refresh-versioning-deletion/1-write-side-pipeline.png>)
 
-## Deterministic chunk IDs: the foundation
+### Deterministic chunk IDs: the foundation
 
 You cannot refresh, version, or delete what you cannot find. Before you process a single update, your vector metadata has to be designed so a change event can locate its own vectors. [^5]
 
@@ -62,7 +71,7 @@ The same discipline applies at the document level. Give each document a stable s
 
 This one habit converts every later operation from a scan into a lookup. A refresh knows exactly which chunks belong to a changed document. A deletion knows exactly which IDs to remove. An index built this way can be kept in sync; an index built on random IDs is a write-only pile.
 
-## Refresh: batch, incremental, or live
+### Refresh: batch, incremental, or live
 
 With deterministic IDs in place, the refresh strategy is a real choice, not a scramble. There are three tiers, and the right one depends on how fast your data actually changes.
 
@@ -78,7 +87,7 @@ The efficient incremental path re-embeds by set difference, not by full replacem
 
 The trap in every tier is the append instinct. When a new event arrives, the naive move is to embed it and add it to the index. Add. That is the bug. Every edit appends a new vector for the same underlying item, the old stale chunk stays retrievable, and the retriever returns both, so the model sees contradictions. [^3] The fix is boring and essential: upsert on a stable, deterministic ID, replace if it exists, insert if it does not. [^3] An index that can only add is an import, not a pipeline.
 
-## Versioning: content versions and model versions
+### Versioning: content versions and model versions
 
 There are two things to version in a RAG index, and conflating them causes most of the migration pain.
 
@@ -92,7 +101,7 @@ The operational rule is blunt: treat any model change as a re-embed event, even 
 
 ![Content versioning by hash comparison beside model versioning, with the failure each one prevents](</diagrams/rag-at-scale-ingestion-refresh-versioning-deletion/3-versioning-content-and-model.png>)
 
-## Deletion: making content actually disappear
+### Deletion: making content actually disappear
 
 Deletion is where RAG systems stop being demos. A vector database is separate from the source system, so deleting a record in the source does not touch the vectors derived from it. If your pipeline has no deletion handler, the chunks for a deleted deal, contact, or policy stay perfectly intact and perfectly retrievable. [^5] Those are orphan chunks, chunks whose source no longer exists, and they are a liability: an AI agent has no way to know the source record was destroyed, so it retrieves the orphan and confidently repeats deleted or restricted data. [^5]
 
@@ -106,7 +115,7 @@ Deletion must therefore be a first-class operation, not an afterthought. Two mec
 
 ![The three deletion mechanisms: event-driven tombstones, scheduled reconciliation against the source records, and the compliance purge that cascades to replicas, backups, and evaluation snapshots](</diagrams/rag-at-scale-ingestion-refresh-versioning-deletion/4-deletion-lifecycle.png>)
 
-## Worked example: an ingestion and refresh manager in pure Python
+### Worked example: an ingestion and refresh manager in pure Python
 
 To see the mechanics without a vector store, you can build the whole lifecycle in a dict: deterministic chunk IDs, a content hash to detect change, set-difference refresh, and deletion by document. This is the same miniature-RAG spirit as lesson 10's worked example, crude parts, real architecture.
 
@@ -199,17 +208,77 @@ print("remaining     :", len(idx.chunks), "chunk(s)")
 
 Run it and watch the lifecycle. The first ingest splits the document into two chunks and reports both as added. The second call with identical text returns `unchanged` with no added or removed chunks, because the content hash did not move; that is the idempotency that keeps a double-run or a redundant webhook from burning embedding budget. After the edit, refresh reports only chunk 0 as added, because chunk 0's text changed while chunk 1 is byte-identical and left alone. That is the set-difference behavior at the heart of incremental refresh: you re-embed the one chunk that moved, not the whole document. The old "thirty days" wording stops matching while "sixty days" becomes retrievable, which is what makes an index honest instead of a photograph. And `delete_document` removes both chunks for that document in one operation, the shape a compliance erasure needs.
 
-## The pitfall to avoid
+### The write-side lifecycle in five steps
 
-The single mistake that undoes every RAG system eventually is treating ingestion as a one-time import instead of a running pipeline. Teams build a beautiful read side, tune the reranker, polish the prompt, and never build the write side that keeps the corpus current. The result is a system that answers yesterday's questions with yesterday's data and has no idea it is doing it. [^3]
+<Steps>
 
-Two habits prevent it, and both are unglamorous. First, derive every chunk ID deterministically from its source, and upsert on that ID rather than appending, so an index never holds two versions of the same item. [^3] [^5] Second, make deletion a first-class operation with a reconciliation pass as the safety net, because a pipeline that can only add is not a pipeline, it is a pile. [^3] [^5] An index that cannot delete is an index that lies eventually. [^3]
+<Step title="Parse structure and assign deterministic chunk IDs">
+
+Extract headings, tables, and clean text from each source, then derive every chunk ID deterministically from the source identity and chunk index rather than random UUIDs.
+
+</Step>
+
+<Step title="Record content hashes and embedding-model versions">
+
+Store a content hash and the producing model version alongside every chunk so re-runs stay idempotent and staleness checks become simple comparisons.
+
+</Step>
+
+<Step title="Refresh incrementally by set difference and upsert">
+
+Re-embed only changed documents or chunks via CDC or change detection, upserting updated vectors in place and removing trailing chunk IDs that disappeared.
+
+</Step>
+
+<Step title="Migrate embedding models via shadow columns">
+
+When changing embedding models, dual-write and backfill a shadow column in throttled batches, verify against evals, cut reads over via feature flag, and drop the old column.
+
+</Step>
+
+<Step title="Handle deletions with tombstones and reconciliation">
+
+Process source delete events recursively across child records, run scheduled source-to-index diff reconciliations, and physically purge embeddings across replicas and backups for erasure compliance.
+
+</Step>
+
+</Steps>
+
+**RAG refresh tiers: mechanism, freshness, and trade-offs**
+
+| Refresh tier | How changes enter the index | When to choose |
+| --- | --- | --- |
+| Snapshot refresh | Re-embeds the full corpus on an hourly or nightly schedule | Small or slowly changing corpora like a policy handbook updated twice a year |
+| Incremental refresh | Detects changed records via timestamps or CDC and upserts by set difference | Larger corpora where full rebuilds waste compute and edit latency is tolerable |
+| Live refresh | Streams each source mutation over an event queue for immediate re-embedding and upsert | Fast-moving workloads (support, commerce, conversations) where hour-old staleness breaks UX |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating ingestion as a one-time import instead of a running pipeline.** Teams build a beautiful read side, tune the reranker, polish the prompt, and never build the write side that keeps the corpus current. The result is a system that answers yesterday's questions with yesterday's data and has no idea it is doing it. [^3]
+- **Appending on edits instead of upserting on deterministic IDs.** Relying on random UUIDs or appending new vectors on every update leaves stale chunks retrievable alongside updated ones, causing the retriever to surface contradictions; derive every chunk ID from its source and upsert in place. [^3] [^5]
+- **Skipping first-class deletion and reconciliation.** Without delete tombstones (including cascading child deletions), scheduled reconciliation diffs, and physical purges across backups for GDPR erasure, deleted or restricted records remain retrievable as orphan chunks. [^3] [^5] [^9]
+- **Querying with a new embedding model without re-embedding documents.** Vectors from different models live in incompatible semantic spaces, so switching query embeddings silently degrades retrieval unless the affected corpus is backfilled. [^4] [^8]
+
+</Callout>
 
 ## Try it
 
 1. **Run the lifecycle script.** Copy the worked example, run it, and confirm the four behaviors: unchanged re-ingest does no work, an edit refreshes only the changed chunk, stale text stops matching, and deletion empties the document from retrieval. Then add a second document and a reconciliation function that deletes any document ID in the index that is missing from a supplied source list.
 2. **Audit your own IDs.** Look at a vector store or ingestion code you control. Can a source-record delete event find its vectors without a full scan? If the answer is no, design the deterministic ID scheme from the section above and note the mapping you would need to re-key existing vectors.
 3. **Detect staleness with hashes.** For a corpus that changes, store a content hash and the embedding-model version on every chunk. Write the check that flags any row whose hash no longer matches its current text or whose model version is old. That single query is your staleness audit, and it is what lets you alert before a user feels the drift. [^4]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat a RAG index as a materialized view over source truth, running an idempotent pull-parse-chunk-embed-store pipeline that preserves document structure.
+- Key every vector with a deterministic source-based ID (`tenant:integration:type:id:chunk`) and a content hash so incremental refreshes update only changed chunks via upsert and set-difference deletes.
+- Version both content and embedding models on every row, and execute model upgrades as zero-downtime shadow-column backfills verified against evals before cutting over reads.
+- Make deletion first-class by pairing event tombstones (with child cascades) and periodic reconciliation scans, using physical purges across stores when compliance requires erasure.
+
+</KeyTakeaways>
 
 ## What's next
 

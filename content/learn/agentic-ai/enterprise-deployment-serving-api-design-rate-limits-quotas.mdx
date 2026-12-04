@@ -10,15 +10,24 @@ readTime: "16 min read"
 tags: [LLMs, AI Agents, Delivery]
 ---
 
-# Lesson 26: Enterprise Deployment, Serving, API Design, Rate Limits, and Quotas
-
 Lesson 25 handed you control: approvals, interrupts, and kill switches for an agent that can act on its own. That control layer answers what the agent is allowed to do. This lesson answers how you run it for many users without it collapsing or blowing the bill. A single-user agent either answers fast enough or it does not, and when it does not you wait, because you are the only person in line. Enterprise deployment removes that luxury. Dozens of tenants, some of them agents running unattended, all arrive at the same model at once, and each of them believes its request is the urgent one.
 
 The one idea to carry out of this lesson: **enterprise deployment is putting three boundaries around a model that already works: a serving boundary that decides how much concurrent work the hardware can do, an API boundary that gives every consumer one stable interface, and a policy boundary of rate limits and quotas that stops any single consumer from overwhelming the serving layer or spending the whole month's budget in an afternoon.** None of the three is optional, and all three meet at the same number: tokens per minute. [^1]
 
+<TLDR>
+
+- Multi-tenant deployment requires three boundaries that converge on tokens per minute: serving capacity, an OpenAI-compatible API with SSE streaming, and gateway-enforced rate limits plus quotas.
+- Memory from the KV cache, not raw compute, usually caps serving concurrency, while continuous batching eliminates idle GPU gaps between sequences.
+- RPM counts requests while TPM counts combined input and output tokens, so large-context RAG calls exhaust TPM long before RPM.
+- Enforce nested org, team, and key dollar quotas in a central gateway with soft alert thresholds and a hard stop.
+
+</TLDR>
+
+## Deep Dive
+
 ![Three boundaries around a model that already works: the serving boundary that sets how much concurrent work the hardware can hold, the API boundary that gives every consumer one stable interface, and the policy boundary of rate limits and quotas, all three converging on tokens per minute](</diagrams/enterprise-deployment-serving-api-design-rate-limits-quotas/1-three-boundaries.png>)
 
-## What serving a model actually means
+### What serving a model actually means
 
 Serving is the act of making model weights answer requests concurrently, instead of one at a time. The thing that makes this hard is how autoregressive generation behaves. A transformer does not produce its answer in one shot. It emits one token, then the next, and each token depends on the ones before it, so the work is sequential. A single request therefore occupies GPU memory for its entire lifetime, even during the gaps when it is not computing, because the model has to remember what it has already generated to decide what comes next. [^2]
 
@@ -28,7 +37,7 @@ Naive serving handles this badly. The classic approach batches several requests,
 
 Two serving decisions follow from that. First, pick a serving stack that does continuous batching rather than a toy that batches by hand. vLLM, TGI, and TensorRT-LLM all do it; the differences are in how well they pack a specific GPU and how mature their tool-calling and streaming support is. [^3] Second, decide between someone else's servers and your own. Cloud APIs skip the whole hardware layer, and self-hosting trades the capital cost of GPUs and the ops burden of keeping them alive for full control over the endpoint, the data, and the cost curve. [^4] The right answer depends on volume and on whether your data can leave your perimeter at all. That decision framework shows up again in the Fortress angle later in this lesson.
 
-## The API boundary: one stable interface
+### The API boundary: one stable interface
 
 Once the model can serve many requests, you need the interface every consumer speaks. The industry settled on one: the OpenAI-compatible API. It is the de facto standard because so much tooling, from the OpenAI SDKs to LangChain and LiteLLM, speaks it natively. Serving frameworks lean into this. vLLM ships an HTTP server that implements the OpenAI API protocol directly, with endpoints such as list models, create chat completion, and create completion, so the same client code that hits `api.openai.com` works against a model you host by changing only the base URL. [^5]
 
@@ -36,7 +45,7 @@ That single interface is the reason you can swap providers without rewriting you
 
 Streaming is the other half of API design for agents. Nobody wants to stare at a spinner while a model thinks, and a single token at a time arrives hundreds of milliseconds after the request, not seconds. Server-Sent Events over HTTP is how every major provider streams tokens: OpenAI, Anthropic, and Google all return SSE, because LLM token streaming is one-way, the client sends a prompt and the server sends tokens back, and that is exactly the pattern SSE was built for. [^7] Anthropic structures the stream into typed events such as `message_start`, `content_block_delta`, and `message_stop`; OpenAI streams inline JSON chunks. [^8] Your agent's own API should mirror this: a non-streaming response for cheap calls, and an SSE stream for anything a user waits on.
 
-## Rate limits: how fast any one consumer can go
+### Rate limits: how fast any one consumer can go
 
 Rate limits are the policy that stops a burst from overwhelming the serving layer. Provider rate limits measure two different things, and the confusion between them is where most teams get burned. Requests per minute (RPM) counts raw API calls, regardless of size. Tokens per minute (TPM) counts the combined input and output tokens across all requests in a rolling window. [^1] A single call with a 10,000-token prompt is one RPM but consumes 10,000-plus TPM, so a large-prompt workload exhausts TPM long before RPM matters, while a fleet of tiny classification calls exhausts RPM first. [^9] The binding constraint is whichever limit the workload trips first.
 
@@ -48,7 +57,7 @@ Providers differ in how they replenish those limits. Anthropic uses the token bu
 
 When you do trip a limit, the API returns HTTP 429, and your client has to decide what to do. The right shape is retry with backoff, and the wrong shape is every tenant retrying at the same moment the window resets, which recreates the burst you were trying to avoid. [^11] Expose limit status in your own response headers the same way, and give clients a warning header as they approach the ceiling rather than cutting them off with no notice. [^12]
 
-## Quotas: how much total any one consumer may spend
+### Quotas: how much total any one consumer may spend
 
 Rate limits govern speed. Quotas govern the total. A rate limit of 30,000 TPM still lets a runaway agent loop bill for a million tokens in a month if nobody caps the aggregate. Quotas are the dollar- or token-denominated ceiling that turns "how fast" into "how much, ever."
 
@@ -58,7 +67,7 @@ Quotas nest. You want an organization cap, team caps inside it, and individual k
 
 The operational pattern for budgets is soft thresholds with a hard stop. Watch usage at 50%, 80%, and 95% of a budget and alert the owner at each step; at 100%, block the request or route it to an explicitly approved fallback model. [^16] That gives a human time to react to a trend before the cap itself is the only guardrail left. It is the spending equivalent of the kill switch from Lesson 25: automatic protection that is wired before the runaway, not after it.
 
-## Worked example: the three layers meet at one number
+### Worked example: the three layers meet at one number
 
 Put the layers together on a concrete case. An internal support agent serves 200 employees, each sending about 20 requests a day across an 8-hour workday, an average of 8.3 requests per minute with occasional 5x bursts. Each request carries a 2,000-token prompt and a 500-token response, so 2,500 tokens consumed per call.
 
@@ -66,17 +75,66 @@ Average demand is modest: 8.3 calls a minute times 2,500 tokens is about 21,000 
 
 ![Worked example in four steps: 200 employees sending about 20 requests a day settle at 8.3 requests per minute, each call charging 2,500 tokens for roughly 21,000 tokens per minute on average, until a 5x burst of 42 requests a minute pushes demand to about 105,000 tokens per minute against a Tier 1 GPT-4o ceiling near 30,000, leaving raise the tier, route the bulk to a smaller model, or queue the burst as the three ways to close the gap](</diagrams/enterprise-deployment-serving-api-design-rate-limits-quotas/3-burst-worked-example.png>)
 
-## The Fortress angle: deployment decisions already run here
+### The Fortress angle: deployment decisions already run here
 
 Adroit runs this exact shape in miniature on its own inference stack, and the failures it hit are the textbook cases. The Fortress runs a hybrid two-tier architecture: cloud models for agentic workloads that need reliable tool-calling and structured output, and a local llama.cpp server running a 35B Qwen model for background subsystems such as context compression, title generation, and monitoring. [^18] That split is a serving decision, made because local models failed structured tool-calling outright, emitting empty `{}` objects for nested tool arguments and silently breaking the kanban completion gate, so every structured workload moved to cloud while free-text work stayed local. [^18]
 
 The serving math bit hard too. For a 35B model the KV cache runs roughly 1.3 MB per token, so a 98,000-token context would demand a worst-case 128 GB of KV cache on a 64 GB machine that always swaps. The fix was capping the context window to 32K, capping concurrency to 1, and quantizing the KV cache to 8-bit. [^18] That is the KV-cache tax from earlier in this lesson, measured the hard way: compute it before you buy hardware, not after you start crashing. The same writeup notes that continuous batching, the 23x technique, finally reached Apple Silicon in 2026, though the consensus remains that llama.cpp or MLX serves local Macs while vLLM on GPU servers handles production multi-tenant load. [^18] Lesson 20 showed you how the Fortress observes these runs; this lesson shows you how it decides what hardware and which interface carries them.
 
-## The pitfall to avoid
+### Sizing and deploying an agent API in five steps
 
-The most common mistake is treating RPM as the only limit and ignoring tokens. Teams size a deployment for request volume, then discover that one agent with an enormous retrieval context burns the entire TPM budget in a handful of calls. [^9] The mirror-image failure is building retry logic that is aggressive at exactly the wrong moment: every tenant backs off, then retries simultaneously the instant the window resets, recreating the burst that caused the 429s. [^11]
+<Steps>
 
-A second, quieter failure is skipping the quota layer because rate limits feel sufficient. Rate limits did not stop the agent in Lesson 25 that burned forty turns re-asking itself the same question; they just throttled it politely. Only a dollar-denominated budget with a hard stop catches a runaway that is technically within every per-minute limit all month long. [^16] And a third mistake is identifying consumers by IP address instead of by API key or authenticated identity, because IPs are shared and change, which makes your limits both too strict for shared legitimate users and trivially bypassed. [^12]
+<Step title="Size KV cache and serving concurrency">
+
+Calculate KV cache memory per token at your target context length and pick a continuous-batching stack such as vLLM, TGI, or TensorRT-LLM rather than static batching.
+
+</Step>
+
+<Step title="Expose one OpenAI-compatible interface">
+
+Standardize consumers on the OpenAI API shape with `base_url` routing, returning JSON for background calls and Server-Sent Events for interactive latency.
+
+</Step>
+
+<Step title="Calculate peak burst TPM demand">
+
+Multiply burst requests per minute by total input plus output tokens per call to check whether TPM or RPM trips first.
+
+</Step>
+
+<Step title="Close the burst gap">
+
+Choose between raising provider tier limits, routing routine traffic to smaller high-TPM models, or smoothing bursts with a queue and client-side limiter.
+
+</Step>
+
+<Step title="Enforce nested quotas in a gateway">
+
+Issue virtual keys from a central gateway with org, team, and key dollar caps, soft alerts at 50%, 80%, and 95%, and a hard stop or fallback at 100%.
+
+</Step>
+
+</Steps>
+
+**Three enterprise deployment boundaries compared**
+
+| Boundary | Primary control | Key architectural trade-off |
+| --- | --- | --- |
+| Serving layer | Continuous batching and KV cache sizing | Self-hosting gives data and cost control, cloud APIs avoid GPU capital and ops |
+| API layer | OpenAI-compatible schema and SSE streaming | Enables provider swaps via `base_url`, keeps provider extras behind optional fields |
+| Policy layer | Gateway RPM/TPM limits and nested dollar quotas | Prevents bursts and runaway loops centrally, adds a gateway hop in the critical path |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Sizing only for RPM and ignoring TPM.** Teams plan around request volume and then discover that a single agent carrying large retrieval prompts exhausts the entire TPM budget in a handful of calls.[^9]
+- **Synchronized retry storms on window reset.** Aggressive client retry logic where every tenant backs off and retries at the exact moment a limit resets recreates the burst that triggered HTTP 429s.[^11]
+- **Skipping dollar quotas because rate limits exist.** Per-minute rate limits only throttle a runaway loop politely; a dollar-denominated budget with a hard stop is required to halt an agent that burns turns all month within rate limits.[^16]
+- **Identifying consumers by IP address.** Shared or changing IP addresses make limits simultaneously too strict for legitimate teams behind one NAT and trivial for callers to bypass.[^12]
+
+</Callout>
 
 ## Try it
 
@@ -84,6 +142,17 @@ A second, quieter failure is skipping the quota layer because rate limits feel s
 2. **Point an existing agent at it.** Take any agent you built in an earlier lesson and change the `base_url` on its OpenAI client to your local endpoint. [^6] It should run with no other code change, which is the whole point of the shared API boundary.
 3. **Read the rate limit headers.** Make a real call to a provider and print the `x-ratelimit-*` response headers. [^1] Compute how many of your typical requests fit in the remaining TPM before you need to queue.
 4. **Set a budget in a gateway.** Configure a team budget and a dollar cap in a gateway like LiteLLM, then run your agent against it and watch a soft-threshold alert fire. [^13]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Production multi-tenant deployment requires three coordinated boundaries: serving hardware with continuous batching, an OpenAI-compatible streaming API, and gateway-enforced rate limits plus quotas.
+- KV cache memory grows linearly with context length and often constrains concurrency before raw compute, so size context windows and quantization before provisioning hardware.
+- Rate limits must track both RPM and combined input-plus-output TPM, paired with backoff jitter and limit warning headers to prevent synchronized 429 retry storms.
+- Put virtual keys, RPM/TPM limits, and nested dollar budgets with soft alerts and a hard stop inside an infrastructure gateway rather than scattering limits across application services.
+
+</KeyTakeaways>
 
 ## What's next
 

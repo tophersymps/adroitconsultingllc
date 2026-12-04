@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [LLMs, AI Agents, MCP, Tool Integration]
 ---
 
-# Lesson 30: The Model Context Protocol (MCP): What It Is, Why It Matters, and How to Build a Server
-
 By the last few lessons you had a working agent: models with tool calling, retrieval over your own documents, guardrails, observability, and the security and compliance wrappers that make the whole thing defensible. Every one of those integrations was wired by hand. You wrote a function that calls your vector database, another that calls your calendar, another that reads a file, and you taught the model about each one through its tool schema. It works. Now double the number of tools, and it still works, just with twice the glue code. Now add a second model provider, and the glue doubles again, because each provider expects its own tool-calling format.
 
 This lesson is the point in the curriculum where that approach stops scaling, and where the industry landed on a shared answer.
 
-## The problem MCP exists to solve
+<TLDR>
+
+- Adopt MCP to replace an A-times-B matrix of bespoke app-to-tool connectors with one standard JSON-RPC 2.0 protocol shared across hosts and servers.
+- Separate the three participants cleanly: the **host** is the AI application, each **client** inside the host manages one dedicated server connection, and each **server** exposes domain capabilities.
+- Bundle domain capabilities around the three server primitives (tools for actions, resources for read-only context, and prompts for reusable templates) over stdio locally or Streamable HTTP remotely.
+- Never print to stdout in a stdio server because JSON-RPC messages travel on stdout; log to stderr and require approval for destructive tool actions.
+
+</TLDR>
+
+## Deep Dive
+
+### The problem MCP exists to solve
 
 Think about how an agent gets its abilities today. A model alone produces text. Everything it can actually do, every file it can read, every database it can query, every action it can take on your behalf, arrives through a tool that you, the developer, exposed and wired. Nothing wrong with that, and lessons 7 through 9 covered how to do it cleanly.
 
@@ -28,7 +37,7 @@ Anthropic named this problem when it open-sourced the Model Context Protocol on 
 
 That analogy carries the whole design. A laptop does not care which brand of monitor you plug into the USB-C port, and a monitor does not care which laptop is on the other end. Each side implements the same connector, and the pairing just works. MCP does the same for AI applications and the systems they connect to.
 
-## The three participants: host, client, server
+### The three participants: host, client, server
 
 MCP uses a client-server architecture, and it names three distinct roles. Getting these straight matters, because people use the words loosely and the distinction is load-bearing. [^3]
 
@@ -44,7 +53,7 @@ The protocol itself is JSON-RPC 2.0 underneath, the same request-response messag
 
 ![A host runs one client per server connection, reaching a local filesystem server over stdio and a remote Sentry server over HTTP](</diagrams/mcp-model-context-protocol-intro-build-server/2-host-client-server-architecture.png>)
 
-## What a server can expose: tools, resources, prompts
+### What a server can expose: tools, resources, prompts
 
 A server offers the host three kinds of things, and each has a distinct job. The official docs call them primitives. [^3]
 
@@ -62,7 +71,7 @@ Here is the design idea that makes MCP more than a shared API format. A single s
 
 The transport layer decides how those messages physically travel. MCP supports two mechanisms. **Stdio** uses standard input and output streams for a direct connection between two processes on the same machine, which is fast and needs no network. **Streamable HTTP** uses HTTP for client-to-server messages with optional server-sent events for streaming, which is how remote servers communicate and how you reach a server hosted somewhere else. The transport is abstracted from the protocol, so the same JSON-RPC messages ride over either channel. [^3]
 
-## Why it matters: write the integration once
+### Why it matters: write the integration once
 
 The payoff for all this structure is compounding. A server author writes an integration once, against one protocol, and every compliant client can use it. The Anthropic launch announcement shipped pre-built servers for common enterprise systems, including Google Drive, Slack, GitHub, Git, Postgres, and Puppeteer, precisely to show that wrapping a real system once makes it reachable everywhere. [^1]
 
@@ -70,13 +79,13 @@ Support has since broadened well past Anthropic's own tools. The official docs l
 
 For a consultant building agents for clients, the value shows up in a specific place: you stop writing throwaway glue. If a client has an internal data source, you wrap it once as an MCP server, and now any agent framework or AI application your client already runs can use it without you rebuilding a bespoke connector for each one. The tool becomes reusable infrastructure instead of a one-off bridge. That is the difference between a script and a platform.
 
-## Security and trust: the other side of the coin
+### Security and trust: the other side of the coin
 
 Giving a model the ability to act is the source of MCP's power and the source of its danger. The same lesson that has run through this whole track applies here with force: a tool is a capability, and every capability is a surface an attacker, or a confused model, can misuse.
 
 The official build guide is explicit that tools are functions the LLM can call with user approval, which flags the intended trust model: the model proposes, and the human or the host policy disposes. [^4] Lesson 17 on prompt injection and lesson 25 on human-in-the-loop apply directly. When you expose an MCP server that can read files, run queries, or send messages, you have expanded the blast radius of any prompt injection that reaches the model, because the model now has a wider set of buttons to press. Design the server to need approval for destructive actions, scope it to the least access that does the job, and treat the protocol's convenience as something you earn with controls, not something you get for free.
 
-## Worked example: build a weather server in Python
+### Worked example: build a weather server in Python
 
 The most direct way to see MCP in action is to build a small server. The official quickstart builds a weather server that exposes two tools, and it is a good template because it is short, real, and testable against a live API. [^4]
 
@@ -120,13 +129,60 @@ Running the server means pointing an MCP host at it. The quickstart registers th
 
 One detail in the official guide deserves emphasis because it trips up nearly everyone the first time. For a server that communicates over stdio, never write to standard output with something like `print()`. Stdio servers carry their JSON-RPC messages over stdout, so stray output corrupts the protocol stream and breaks the server. Log to stderr instead, via the standard `logging` module, and reserve stdout for the protocol. [^4] It is a small rule, and it is the difference between a server that works and one that fails mysteriously the moment you add a debug line.
 
-## The pitfalls to avoid
+### The decision sequence in five steps
 
-The first is building every integration by hand anyway, out of habit. MCP is worth adopting not because hand-wired tools are wrong, but because a standard connector converts each tool from a one-off into an asset every client can use. If you keep writing bespoke glue for every new data source, you have solved your immediate problem and preserved your long-term scaling problem.
+<Steps>
 
-The second is treating the server as the whole architecture. A server is only useful if a host can reach it. Think about transport from the start. A local stdio server is right when the host and the data live on the same machine. A remote HTTP server, with proper authentication, is right when the capability belongs on a shared platform. Picking the wrong transport means reworking the deployment later.
+<Step title="Choose the transport based on where host and data live">
 
-The third is exposing power without controls. An MCP server that can run shell commands or write to a production database is a genuinely dangerous thing to leave unauthenticated or unapproved. Scope it, require approval for destructive actions, and carry the guardrail and human-in-the-loop work from lessons 17 and 25 into the server design. The protocol standardizes the connector. It does not standardize away your responsibility for what the connector lets the model do.
+Select stdio for local same-machine integrations with zero network setup, or Streamable HTTP with authentication when hosting a shared remote server.
+
+</Step>
+
+<Step title="Classify each capability into tools, resources, or prompts">
+
+Expose executable actions as tools, readable context data as resources, and reusable interaction workflows as prompts so one server covers an entire domain.
+
+</Step>
+
+<Step title="Implement typed functions with clear docstrings">
+
+Use Python 3.10+ and the MCP SDK (`>= 2.0.0`) with `@mcp.tool()`, type hints, and descriptive docstrings so the SDK generates schemas the model can call reliably.
+
+</Step>
+
+<Step title="Keep stdout clean and enforce least-privilege controls">
+
+Route all logging to stderr on stdio servers, scope permissions to the minimum needed, and require user or host approval for destructive actions.
+
+</Step>
+
+<Step title="Register the server with a compliant MCP host">
+
+Point a host configuration at the server so it launches over stdio or connects over HTTP, discovers capabilities via `list` methods, and serves live data across any compliant client.
+
+</Step>
+
+</Steps>
+
+**MCP transport and primitive architecture overview**
+
+| Dimension | Option A | Option B / C | Selection criterion |
+| --- | --- | --- | --- |
+| Transport | Stdio (local process stdin/stdout) | Streamable HTTP (+ optional SSE) | Choose stdio on the same machine; choose HTTP for remote shared servers |
+| Participants | Host (AI app + orchestration) | Client (per-connection inside host) / Server (capability provider) | One client object per server connection keeps each integration isolated |
+| Server primitives | Tools (executable actions) | Resources (readable data) / Prompts (reusable templates) | Bundle all three around a domain so the model acts with context and guidance |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Building every integration by hand anyway out of habit.** A standard MCP connector turns each integration into reusable infrastructure that any compliant client can use, whereas bespoke glue preserves an A-times-B maintenance burden.
+- **Treating the server as the whole architecture without planning transport.** Pick stdio when the host and data share a machine and authenticated remote HTTP when the capability belongs on a shared platform, rather than reworking deployment later.
+- **Exposing power without controls.** An MCP server that runs shell commands or writes to production databases expands prompt-injection blast radius, so scope permissions narrowly and require approval for destructive actions.
+- **Writing debug output to stdout in stdio servers.** Because stdio carries JSON-RPC messages on standard output, even a stray `print()` call corrupts the stream; always log to stderr instead. [^4]
+
+</Callout>
 
 ## Try it
 
@@ -135,6 +191,17 @@ The third is exposing power without controls. An MCP server that can run shell c
 2. **Wrap one of your own tools.** Take a tool you built in lessons 7 or 8, a function that calls an internal API or reads a document, and expose it as an MCP server instead of wiring it directly into the model. Compare the effort of connecting that server to a second, different client against the effort of teaching that client the tool from scratch.
 
 3. **Inventory your glue.** List the custom connectors your agents currently use. For each, ask whether it is a tool (an action), a resource (context), or a prompt (a template), and sketch how you would expose it as an MCP server. You are planning the migration, not just admiring the protocol.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- MCP replaces A-times-B bespoke app-to-tool integrations with one stateless JSON-RPC 2.0 protocol, letting you write a server once for any compliant AI host.
+- Separate the three architectural roles: the host runs the user-facing app and orchestration, one client component inside the host manages each server connection, and the server provides tools, resources, and prompts.
+- Choose stdio for same-machine processes (keeping stdout exclusively for JSON-RPC and logging to stderr) or Streamable HTTP for remote servers.
+- Treat MCP convenience as paired with security discipline: scope capabilities narrowly, defend against prompt injection, and require human approval for destructive actions.
+
+</KeyTakeaways>
 
 ## What's next
 

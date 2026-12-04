@@ -14,7 +14,17 @@ The most expensive model is not always the best answer for a request, and an age
 
 The last two lessons handled the delivery side of inference: renting capacity on serverless platforms, then running a model on hardware you own. This lesson sits one level up. It treats models as a menu with very different prices and capabilities, and treats cost as a property of the whole flow rather than of any single call. When you route correctly, the average request gets the smallest model that still answers well, and only the hard cases escalate to the expensive one. The result is a system that spends roughly its quality floor and no more.
 
-## The trade that makes routing worth the effort
+<TLDR>
+
+- Choose routing when you can pick the right model once before the call (via rules or a learned classifier like RouteLLM), and choose a cascade when you want to try a cheap model first and escalate only when a verifier or disagreement check fails.
+- Reserve frontier models for hard reasoning, ambiguous instructions, security, compliance, financial, and adversarial traffic; send routine classification, extraction, and short summarization to small models.
+- Pin the quality floor with a verifier on customer-facing outputs, bias cascade thresholds toward escalation during rollout, and log every routing decision to monitor drift and retrain.
+
+</TLDR>
+
+## Deep Dive
+
+### The trade that makes routing worth the effort
 
 A frontier model and a small open model differ by more than an order of magnitude in price per token. RouteLLM, a framework for training routers, opens by noting that routing queries to smaller models can save costs by more than 50 times, citing Claude 3 Haiku as an example of a cheap strong model.[^1] That gap is the whole economic argument. Fifty times the cost per token does not buy fifty times the quality on most requests, so you are leaving money on the table every time a trivial classification or a short extraction runs on the flagship.
 
@@ -29,17 +39,17 @@ Both target the same goal, matching the best single model's quality for a fracti
 
 ![Routing makes one model choice before a call; a cascade escalates to a stronger model only when a cheap answer fails a check, and each carries its own cost and quality evidence](</diagrams/model-routing-small-large-cascades-cost-quality/1-routing-vs-cascade.png>)
 
-## Routing: one decision up front
+### Routing: one decision up front
 
 A router is a function that looks at the request and returns a model choice. It can be as simple as a hand-written rule (this API path always uses the small model) or as learned as a classifier trained on human preference data.
 
-RouteLLM is the canonical learned example. Its authors train routers on pairwise preferences between model outputs drawn from Chatbot Arena data, learning which model answers which kind of query best. A router trained this way can reduce costs by over two times without substantially compromising quality, and on MT Bench, a benchmark of multi-turn chat quality, it reaches about 95 percent of GPT-4 performance while cutting the number of GPT-4 calls dramatically.[^2] The win is that the router gets most requests right cheaply and reserves the expensive model for the inputs that genuinely need it.
+RouteLLM is the canonical learned example. Its authors train routers on pairwise preferences between model outputs drawn from Chatbot Arena data, learning which model answers which kind of query best. A router trained this way can reduce costs by over two times without substantially compromising quality, and on MT Bench, a benchmark of multi-turn chat quality, it reaches about 95 percent of GPT-4 performance while cutting the number of GPT-4 calls dramatically.[^2][^5] The win is that the router gets most requests right cheaply and reserves the expensive model for the inputs that genuinely need it.
 
 Routing by rule is underrated for the long tail of enterprise work. A classification call, a structured-data extraction, a summarization of a short document, a keyword match: these rarely need frontier reasoning, and a competent small model handles them at a fraction of the price and lower latency. The risk is that rules are static. A rule that looks at intent or path can send a deceptively hard request to the small model and ship a wrong answer. A learned router captures more nuance but needs good training data and periodic retraining as models change.
 
-## Cascades: escalate only when the cheap model is not enough
+### Cascades: escalate only when the cheap model is not enough
 
-A cascade takes the opposite shape. It starts with the cheap model, checks whether the answer is good enough, and only calls the next, more expensive model when that check fails. The canonical treatment is FrugalGPT, which identifies LLM cascade as one of three cost-reduction strategies, alongside prompt adaptation and LLM approximation. A cascade learns which combinations of models to use for which queries, and the paper reports matching the best individual LLM while cutting cost by up to 98 percent in some settings.[^3]
+A cascade takes the opposite shape. It starts with the cheap model, checks whether the answer is good enough, and only calls the next, more expensive model when that check fails. The canonical treatment is FrugalGPT, which identifies LLM cascade as one of three cost-reduction strategies, alongside prompt adaptation and LLM approximation. A cascade learns which combinations of models to use for which queries, and the paper reports matching the best individual LLM while cutting cost by up to 98 percent in some settings.[^3][^6]
 
 The hard part of a cascade is the check. How do you know a cheap answer is poor? Two mechanisms appear in practice. First, a verifier or discriminator scores the candidate answer against the source, and escalation triggers when the score falls below a threshold. Second, the system asks several cheap models or several samples and looks for disagreement; when the answers diverge, it escalates to the strong model. Both are attempts to detect the exact case that routing cannot: the request that looked easy but was not.
 
@@ -47,7 +57,7 @@ The hard part of a cascade is the check. How do you know a cheap answer is poor?
 
 FrugalGPT shows a cascade can not only match a strong model at lower cost, but can in some experiments improve accuracy over the single best model, because a cascade can route around a model's weak spots.[^4] That framing matters for the budget conversation. Routing is not purely a cost cut. Done well, it is a quality improvement that happens to be cheaper.
 
-## Worked example: a support-ticket triage agent
+### Worked example: a support-ticket triage agent
 
 Put the pattern on a concrete system. A client wants a support agent that reads an incoming ticket, classifies it (billing, technical, feature request, security), extracts the account and product fields, drafts a response, and escalates anything it cannot resolve.
 
@@ -64,7 +74,7 @@ The naive build wires the frontier model into every step. Every ticket sends may
 
 The shape is the thing to copy, not the specific numbers. Cheap first, escalate on evidence, keep the irretrievably important requests on the strong model, and measure the distribution as you go.
 
-## A concrete pattern for adding routing without breaking quality
+### A concrete pattern for adding routing without breaking quality
 
 Enterprise skeptics worry routing is a quality cut wearing a cost-saving costume. The defense is a constraint set that pins the quality floor:
 
@@ -74,13 +84,75 @@ Enterprise skeptics worry routing is a quality cut wearing a cost-saving costume
 - Treat the router as a model to maintain. A router trained on yesterday's data drifts as models ship and as your workload changes. Retrain it, or at least re-measure its cost/quality point, on a schedule.
 - Instrument the whole path. Cost per request, quality per route, escalation rate: these are the numbers that tell you whether the router is working. Without them it is a black box that happens to be cheaper.
 
-## Summary
+### The decision sequence in five steps
 
-Model routing chooses which model answers each request, at call time, and converts the price gap between small and frontier models into a system-level saving. A router makes one decision up front and can be a rule or a learned classifier; RouteLLM shows a preference-trained router keeping about 95 percent of GPT-4 quality on MT Bench while cutting cost by over two times.[^5] A cascade starts cheap and escalates on a failed check; FrugalGPT shows a cascade matching the best single model with up to 98 percent cost reduction in some settings.[^6] The practical pattern is cheap first, escalate on evidence, keep the irretrievably important requests on the strong model, pin the quality floor with a verifier, and instrument every routing decision. Routing is not a downgrade. It is spending premium compute only where it changes the answer.
+<Steps>
+
+<Step title="Lock high-stakes routes onto the strong model by rule">
+
+Keep security, compliance, financial, and adversarial traffic pinned to the frontier model so a difficulty score never downgrades privileged or risky requests.
+
+</Step>
+
+<Step title="Classify and score incoming requests cheaply">
+
+Place a lightweight rule or learned router at the entry hop to assign a difficulty score and route straightforward tasks like simple classification or extraction to a small model.
+
+</Step>
+
+<Step title="Escalate ambiguous inputs before committing">
+
+When the router confidence is low or the request falls outside known patterns, send it directly to the strong model instead of guessing.
+
+</Step>
+
+<Step title="Verify customer-facing outputs in a cascade">
+
+Run a verifier or multi-sample disagreement check on small-model outputs that matter, escalating to the strong model to rewrite any draft that fails.
+
+</Step>
+
+<Step title="Log decisions and recalibrate over time">
+
+Record the chosen model, router confidence, and escalation outcome on every request so you can tighten thresholds and retrain the router as workloads and models drift.
+
+</Step>
+
+</Steps>
+
+**Model routing and cascade strategies compared**
+
+| Strategy | When decision happens | Primary signal | Key trade-off |
+| --- | --- | --- | --- |
+| Rule-based routing | Before the model call | Static API path, intent, or traffic policy | Zero training overhead and predictable rules, but brittle on deceptively hard inputs |
+| Learned routing (RouteLLM) | Before the model call | Classifier trained on preference data | Captures query nuance and cuts GPT-4 calls, but needs training data and periodic retraining |
+| Cascade (FrugalGPT) | After a cheap-model draft | Verifier score or multi-sample disagreement | Catches hard inputs missed up front, at the cost of extra latency when escalation triggers |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating routing as a security boundary.** Letting a difficulty score route security, financial, or adversarial inputs to a weaker model exposes high-stakes traffic to preventable errors; pin those paths to the strong model by rule.
+- **Skipping a verifier on cheap-model outputs.** Without a discriminator or disagreement check on customer-facing or decision-driving drafts, a small model's quiet failures ship straight to users.
+- **Tuning cascade thresholds blind from day one.** Setting tight escalation thresholds before observing real traffic over-trusts the cheap model; err toward escalation during the first week and tighten based on logged distributions.
+- **Shipping a learned router and never retraining it.** Workload distributions and underlying models change over time, causing static router parameters to drift unless you log decisions and re-measure cost and quality on a schedule.
+
+</Callout>
 
 ## Try it
 
 Take a small agent you already run and trace where it sends its calls. At minimum, add a routing decision to one step: a classification or extraction call that currently hits the flagship model can route to a small model behind an OpenAI-compatible endpoint instead. Compare the answers on twenty real inputs, and count how many the small model gets wrong that the large model would have gotten right. Then simulate a one-hop cascade: when the small model's answer fails a keyword or verifier check, escalate that one call to the flagship model, and compare total cost against sending everything to the flagship. You want to see the cost curve drop while the wrong-answer count barely moves.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Model routing selects the right model at call time to spend frontier compute only where it changes the answer, capturing the large price gap between small and flagship models without cutting overall quality.
+- Pre-call routers (via rules or preference-trained classifiers like RouteLLM) decide once up front, whereas cascades (like FrugalGPT) start with a cheap model and escalate when a verifier score or multi-sample disagreement check fails.
+- Pin the quality floor in production by guarding customer-facing outputs with a verifier, keeping security and financial paths on the strong model by rule, and biasing early cascade thresholds toward escalation.
+- Instrument cost per request, quality per route, and escalation rate on every call so you can detect drift and retrain the router as workloads and models evolve.
+
+</KeyTakeaways>
 
 ## What's next
 

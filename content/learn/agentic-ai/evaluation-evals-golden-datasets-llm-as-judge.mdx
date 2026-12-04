@@ -10,13 +10,22 @@ readTime: "14 min read"
 tags: [LLMs, AI Agents]
 ---
 
-# Lesson 19: Evaluation: Evals, Golden Datasets, LLM-as-Judge, and When It Lies
-
 The last two lessons were about making an agent safe to run: Lesson 17 gated what it could reach, and Lesson 18 gated what it could emit. Both assumed you know whether the agent is working. This lesson is about how you know that. If you cannot measure an agent, you cannot say whether a prompt tweak helped, whether a model swap helped, or whether it got worse last week and nobody noticed. Evaluation is the layer that turns "it feels better" into a number you can argue about.
 
 The one idea to carry out of this lesson: **every eval in the stack rests on a golden dataset, and every number that matters has to be checked against human judgment at some point, because the automated judge you lean on can lie.** Start with a small trusted set of inputs with reviewed answers. Everything downstream, the regression gate, the LLM judge, the before-and-after comparison, hangs off that set. [^3]
 
-## What an eval actually is
+<TLDR>
+
+- Anchor the evaluation stack on a curated, versioned golden dataset scoped per component (~50 examples for large regressions, ~200 for 3 to 5 percent shifts).
+- Combine deterministic checks where rules apply with LLM-as-judge scoring for open-ended output, asking the judge to reason before scoring.
+- Counteract position, verbosity, and self-enhancement biases by randomizing response order, penalizing padding, and separating the judge model from the candidate model.
+- Calibrate every automated judge against human labels (aiming for 75 to 90 percent agreement) before trusting it as a release gate.
+
+</TLDR>
+
+## Deep Dive
+
+### What an eval actually is
 
 An eval is a measurement: you run your agent on a fixed set of inputs and score the outputs against a definition of good. For a normal program you would call this a test suite. For an LLM it is harder, because the output is not deterministic and "good" is often a matter of judgment rather than a single correct string.
 
@@ -30,7 +39,7 @@ A single test cannot answer all three. That is why the stack has layers: a golde
 
 ![The eval stack in three layers: a golden dataset for regression, an LLM judge for open-ended quality, and continuous monitoring for post-release drift](</diagrams/evaluation-evals-golden-datasets-llm-as-judge/1-eval-stack-layers.png>)
 
-## The golden dataset: the anchor everything else hangs on
+### The golden dataset: the anchor everything else hangs on
 
 A golden dataset is a fixed, curated set of test cases. Each item records an input your application should handle and, usually, a reviewed definition of what a correct response looks like. The word "golden" means the items are trusted: a person with domain knowledge confirmed the expected output, or deliberately decided the item needs none because a format or safety check is the pass criterion. [^3]
 
@@ -38,7 +47,7 @@ That trust is the whole value. When a run against the set shows a score drop, yo
 
 You need one because informal spot-checking does not survive iteration. The first prompt tweak you can eyeball. By the tenth you cannot remember which earlier behavior you traded away. A fixed, trusted test set turns "does the new prompt feel better" into a measured comparison, and it is the prerequisite for everything downstream: regression testing in CI, model migration decisions, and honest numbers for stakeholders. [^3]
 
-### What makes one good
+#### What makes one good
 
 Three properties matter most, and all three are decisions, not accidents.
 
@@ -54,13 +63,13 @@ The source of the data matters more than its size. Datasets built purely from do
 
 A golden dataset also has to be maintained, and this is where most teams slip. It decays. A set assembled in January describes January's traffic; by July your users ask different questions and your product has new features. The discipline is the same as maintaining any test suite: every escaped bug becomes a test, duplicates get merged, obsolete cases get retired deliberately, and you version the set so every experiment runs against a pinned version. [^3]
 
-## Why classic metrics break on open-ended output
+### Why classic metrics break on open-ended output
 
 Traditional NLP metrics fall into two buckets. Reference-based metrics like BLEU and ROUGE compare the model's output to a ground-truth reference string by measuring n-gram or token overlap. They work on narrower tasks like machine translation and summarization, where there is a known reference. They fall apart on modern open-ended tasks, because a correct answer rarely matches a reference string and there is no single "right" output at all. [^2]
 
 The alternative is human evaluation, which is the gold standard for measuring what people actually prefer. It is also slow, noisy, and expensive, and it does not scale. The bottleneck is real: you cannot route every prompt change, every model candidate, and every retrieval tweak through a panel of human raters and still ship on a reasonable cadence. [^2] [^1] You need a measurement that is fast and cheap enough to run continuously but still tracks what a human would say.
 
-## LLM-as-judge: the fast approximation of a human
+### LLM-as-judge: the fast approximation of a human
 
 LLM-as-a-judge is exactly that compromise. Instead of a human rating an output, you prompt a strong LLM to evaluate another model's output against a rubric. It is a reference-free metric: it reads the question, the answer, and the criteria, and returns a score or a comparison. It scales to any volume, costs near nothing per call, and it consistently agrees with human preferences well enough to be useful. [^2] [^1]
 
@@ -76,7 +85,7 @@ You can improve any of them by asking the judge to write out its reasoning befor
 
 ![The three judge prompt structures, pairwise comparison, pointwise scoring, and reference-guided scoring, with the judge asked to reason before it gives the score](</diagrams/evaluation-evals-golden-datasets-llm-as-judge/3-judge-prompt-structures.png>)
 
-## When the judge lies
+### When the judge lies
 
 This is the part that gets systems in trouble. An LLM judge is a model, and it carries the same biases and failures as any model, plus a few specific to the judging job. Treat it as a probabilistic instrument, not a ground truth, and know its failure modes.
 
@@ -96,13 +105,13 @@ None of these biases is a reason to throw out LLM-as-judge. They are reasons to 
 
 ![Six judge failure modes with how each shows up and what blunts it, from position and verbosity bias to the domain gap where experts agreed with the judge 68 and 64 percent of the time](</diagrams/evaluation-evals-golden-datasets-llm-as-judge/4-judge-failure-modes.png>)
 
-## Build the judge like a model, not like a script
+### Build the judge like a model, not like a script
 
 The single most important practice, and the one that ties back to the golden dataset, is this: **before you trust an LLM judge, validate the judge itself against human labels.** You already have a small set of items with reviewed answers. Run the judge over that set and measure its agreement with the human rating. The field convention is to aim for roughly 75 to 90 percent agreement before you let the judge gate anything. [^6] [^10] If the judge lands below that, it is not a reliable measurement instrument, and every score it produces is noise wearing a number's clothes.
 
 That step also catches the quiet failures. A judge that hands out the same score for everything collapses into a meaningless distribution, and that only shows up when you compare its output to what a human actually said. [^10] Calibrate against a golden set once, and re-check periodically, because the judge model updates and its behavior drifts.
 
-## A worked example: a tiny eval stack with a judge you can see lie
+### A worked example: a tiny eval stack with a judge you can see lie
 
 To make the bias concrete, here is a miniature eval stack in pure Python. It holds a two-item golden dataset, runs a candidate answer through two different judges, and shows the second one getting fooled by verbosity.
 
@@ -150,25 +159,83 @@ Run it. The first item gets a wrong, padded answer. The naive judge, which only 
 
 The stand-ins are crude. A real judge is a frontier model reading a detailed rubric with chain-of-thought, not a length counter. But the architecture is the same: a fixed set of trusted items, a scoring function, and a rule that a score only means something once you have confirmed the scorer agrees with a human.
 
-## The Fortress angle: evaluation is a pipeline, not a report
+### The Fortress angle: evaluation is a pipeline, not a report
 
 The lesson is not abstract at Adroit. The Fortress already runs the shape of this stack in miniature. Publishing this very lesson runs through a mechanical gate, `verify-lessons.py`, that hard-fails on em-dashes and known AI-slop phrases before anything is committed, a regression check with the same logic as a golden dataset gate. It is not an LLM judge; it is a deterministic rule, and that is exactly the point. Deterministic checks and LLM checks are complementary layers, and you want both. [^3]
 
 The evaluation lesson also shows up in an earlier run in this series. A local Qwen model began emitting empty `{}` objects for nested tool-call arguments, silently breaking the kanban completion gate because tasks could never validate as complete. [^9] The failure was caught by a validation layer, a deterministic check on the tool-call output, not by any model judging itself. [^9] That is the durable pattern: put deterministic checks where they can run, use an LLM judge for the open-ended judgment a rule cannot express, and anchor both on a small set of trusted cases.
 
-## The pitfall to avoid
+### Building and calibrating an eval pipeline in five steps
 
-The most common mistake is trusting the judge without calibrating it. A team wires an LLM judge into the pipeline, watches a score tick up, and ships, never having checked whether the judge agrees with a human on a single item. When a padded wrong answer scores a 5 because the judge likes length, the eval becomes theater. [^2] [^10]
+<Steps>
 
-The mirror-image mistake is skipping the golden dataset and evaluating ad hoc. Without a fixed, reviewed set, you cannot tell a real improvement from noise, and you have no record of which behaviors you have traded away across a series of prompt tweaks. [^3]
+<Step title="Curate a scoped golden dataset">
 
-And a third failure, from the domain research: using a generic judge on specialized work without a human in the loop. When the task needs real expertise, the judge's agreement with an expert drops, and you should not pretend a generic score carries expert weight. [^7]
+Build a versioned set from anonymized production traces and known failure modes, scoped to one component or end-to-end flow and sized from ~50 to ~200+ items.
+
+</Step>
+
+<Step title="Wire deterministic checks first">
+
+Run schema validation, tool-argument checks, and mechanical rule gates before calling any model-based scorer.
+
+</Step>
+
+<Step title="Select a rubric-based judge structure">
+
+Choose pairwise, pointwise, or reference-guided prompting and instruct the judge to write its reasoning before emitting the score.
+
+</Step>
+
+<Step title="Mitigate known judge biases">
+
+Randomize pairwise candidate order, reward conciseness in the rubric, and use a different model family from the generator being evaluated.
+
+</Step>
+
+<Step title="Calibrate against human ratings">
+
+Measure judge agreement against reviewed golden labels to reach roughly 75 to 90 percent agreement before letting the judge gate releases, and re-check periodically.
+
+</Step>
+
+</Steps>
+
+**LLM-as-judge biases and practical mitigations**
+
+| Judge failure mode | How it distorts scores | Practical mitigation |
+| --- | --- | --- |
+| Position bias | Favors whichever response appears first in pairwise prompts | Randomize response order or run both permutations and average |
+| Verbosity bias | Scores padded wrong answers higher than concise right ones | Penalize redundancy and reward conciseness in the rubric |
+| Self-enhancement bias | Rates a model's own outputs higher than competitors' outputs | Separate generator and judge model families strictly |
+| Domain expertise gap | Drops to 64 to 68 percent expert agreement on specialized tasks | Keep human subject-matter experts in the review loop |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Trusting an uncalibrated LLM judge.** Wiring a judge into CI without checking agreement against human labels turns length or style biases into release theater.[^2][^10]
+- **Skipping the golden dataset for ad hoc spot-checking.** Without a fixed, reviewed dataset, you cannot separate real prompt or model improvements from noise or spot silent regressions.[^3]
+- **Using a generic judge alone on specialist domains.** In specialized fields requiring real domain expertise, judge-expert agreement drops sharply and cannot replace human review.[^7]
+
+</Callout>
 
 ## Try it
 
 1. **Build a 20-item golden dataset.** Pick a behavior your own agent performs. Write 20 inputs with reviewed expected outputs, making sure a few of them are the failure modes you have actually seen, not just easy cases. This is the anchor everything else uses. [^3]
 2. **Calibrate an LLM judge.** Take an existing model as your judge. Run it over your golden set, compare its scores to your reviewed answers, and record the agreement percentage. Aim for the 75 to 90 percent range before you trust it. If it is lower, rewrite the rubric and retry. [^6] [^10]
 3. **Prove the verbosity bias to yourself.** Write a deliberately wrong but padded answer to one of your golden items, and a correct but terse one. Run your judge on both. Record which scores higher, then add a rubric line that rewards conciseness and see whether the order flips. [^2] [^10]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Anchor every evaluation stack on a component-scoped, versioned golden dataset grounded in production traces and past failure modes rather than synthetic happy paths alone.
+- Layer deterministic checks for schemas and mechanical rules beneath LLM-as-judge rubrics for open-ended quality, requiring reasoning before the final score.
+- Guard against position, verbosity, self-enhancement, and plausibility biases by permuting pairs, penalizing padding, and separating the judge model from the candidate model.
+- Validate every automated judge against human-reviewed labels until it reaches roughly 75 to 90 percent agreement, and keep human experts in the loop for specialized domains.
+
+</KeyTakeaways>
 
 ## What's next
 
@@ -181,6 +248,5 @@ You now know how to measure an agent: a golden dataset for regression, an LLM ju
 [^5]: comet.com. [LLM-as-a-Judge: The Ultimate Guide for AI Developers](https://www.comet.com/site/blog/llm-as-a-judge/)
 [^6]: arize.com. [LLM as a Judge: Primer and Pre-Built Evaluators](https://arize.com/guides/llm-as-a-judge/)
 [^7]: dl.acm.org. [Limitations of the LLM-as-a-Judge Approach for Evaluating LLM Outputs in Expert Knowledge Tasks](https://dl.acm.org/doi/10.1145/3708359.3712091)
-[^8]: deepeval.com. [LLM-as-a-Judge in 2026: Top evaluation techniques and best practices](https://deepeval.com/blog/llm-as-a-judge)
 [^9]: github.com. [Local LLM infrastructure 2026, Adroit blog](https://github.com/tophersymps/adroitconsultingllc/blob/main/content/blog/local-llm-infrastructure-2026.mdx)
 [^10]: wandb.ai. [Exploring LLM-as-a-Judge](https://wandb.ai/site/articles/exploring-llm-as-a-judge/)

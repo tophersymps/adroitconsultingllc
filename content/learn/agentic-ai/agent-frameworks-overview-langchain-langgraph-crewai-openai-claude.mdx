@@ -10,15 +10,23 @@ readTime: "16 min read"
 tags: [LLMs, AI Agents, Architecture]
 ---
 
-# Lesson 21: Frameworks overview - LangChain, LangGraph, CrewAI, OpenAI Agents SDK, Claude Agent SDK
-
 The last twenty lessons taught you the pieces: the agent loop, tool design, context, memory, evaluation, observability. Each one you could build by hand. This lesson is about the layer that decides how much you build by hand at all.
 
 When a single agent is not enough, you start needing the things that frameworks exist to provide: a way to describe which agent acts next, a way to keep state across steps and failures, a way to hand work off between agents, and a way to observe the whole thing afterward. Teams call these coordination primitives, and every framework in this lesson is a different bet on how to give them to you. [^9]
 
 The frameworks have not converged. They solve different problems, and the practical skill here is not memorizing APIs. It is recognizing which problem each one is shaped to solve, so that when you see a codebase or an architecture you can tell what its author decided and why.
 
-## What a framework actually provides
+<TLDR>
+
+- Every agent framework encodes three core decisions: orchestration model, state persistence across failures, and inter-agent communication pattern.
+- LangChain provides broad integrations, LangGraph adds stateful checkpointed graphs, CrewAI models role-based teams, OpenAI Agents SDK optimizes lightweight handoffs and guardrails, and Claude Agent SDK equips agents with local file and shell tools.
+- Match the framework to the coordination your workload actually needs, and skip frameworks entirely when a scheduled script or bounded loop suffices.
+
+</TLDR>
+
+## Deep Dive
+
+### What a framework actually provides
 
 Before comparing names, compare the three decisions every framework encodes for you.
 
@@ -32,7 +40,7 @@ Those three axes, orchestration, state, and communication, are the real differen
 
 ![A comparison table showing how LangGraph, CrewAI, the OpenAI Agents SDK, and the Claude Agent SDK each answer the three coordination axes: orchestration model, state management, and communication pattern](</diagrams/agent-frameworks-overview-langchain-langgraph-crewai-openai-claude/1-framework-axes-matrix.png>)
 
-## LangChain and LangGraph: the ecosystem and the runtime
+### LangChain and LangGraph: the ecosystem and the runtime
 
 LangChain and LangGraph are from the same company and are not rivals. They are two layers. [^2]
 
@@ -69,7 +77,7 @@ Each node takes the current state and returns a partial update. The graph compil
 
 LangGraph reached GA in May 2025 and its own 1.0 milestone in October 2025, and its production adopters include companies you have heard of. [^3] It is model-agnostic: different nodes can call different providers, which matters if you want to route cheap work to one model and hard reasoning to another. The cost is verbosity. Even a simple two-agent flow asks you to define a state schema, nodes, edges, and a compile step. For a linear pipeline with no branching, LangChain alone is often enough, and reaching for LangGraph is overkill. [^2] [^9]
 
-## CrewAI: agents with roles, goals, and backstories
+### CrewAI: agents with roles, goals, and backstories
 
 CrewAI takes a different route. Instead of a graph, it gives you a team. The primitives are the `Agent`, the `Task`, and the `Crew`. [^6]
 
@@ -114,7 +122,7 @@ The contrast with LangGraph is stark. LangGraph asks you to model coordination a
 
 The tradeoff shows up under load. CrewAI is lighter on checkpointing than LangGraph, so the durable-execution guarantees that make LangGraph strong for long, crashable workflows are thinner here. You are trading a low barrier to entry for less control over the hard states. [^9] CrewAI is a good default when the task really is a team of specialists doing a handoff chain, and a weak fit when you need fine-grained conditional routing and pause-and-resume.
 
-## The OpenAI Agents SDK: a few primitives, done well
+### The OpenAI Agents SDK: a few primitives, done well
 
 The OpenAI Agents SDK comes from the other end of the design spectrum. Its stated design principle is to have enough features to be worth using but few enough primitives to learn quickly. It is the production-grade successor to OpenAI's earlier Swarm experiment. [^4]
 
@@ -132,7 +140,7 @@ Two things make this SDK worth learning even if you do not deploy on it. First, 
 
 The limits are real and they matter for an enterprise setting. It is a lightweight, handoff-oriented design, not a graph state machine, so if you need durable checkpointing across a long crashable run you are on the wrong tool. The hosted tools, web search, file search, and code interpreter, are OpenAI-only, and the SDK is most natural when your models stay in the OpenAI family. [^9]
 
-## The Claude Agent SDK: give the agent a computer
+### The Claude Agent SDK: give the agent a computer
 
 Anthropic's Claude Agent SDK is built on a different philosophy again. Its slogan, and its design, is to give the agent a computer. The SDK runs on the same runtime as Claude Code and exposes the same built-in tools: `Read`, `Write`, `Edit`, `Bash`, and `Grep`, plus web search. [^5] [^8]
 
@@ -140,13 +148,13 @@ Where the OpenAI SDK assumes an agent that mostly calls functions you define, th
 
 The design choice carries a cost. The SDK is Claude-first. Its deep strengths, extended thinking, computer use, and the built-in OS tools, assume Anthropic's models, and the orchestration features are lighter than LangGraph's. If you are committed to Claude, this is the shortest path from an idea to an agent that edits files and runs commands. If you need to swap models freely across a heterogeneous fleet, it is the wrong anchor. [^8]
 
-## The Fortress angle: lightweight beats heavyweight here
+### The Fortress angle: lightweight beats heavyweight here
 
 This survey is not academic at Adroit, and it is worth stating which way the pendulum swung for us. The Fortress runs real agents, the Hermes workers that write and publish the content you are reading, and it deliberately does not run them on a heavyweight orchestration framework. Each agent is a small program with a system prompt, a set of tools, and a loop, coordinated by a scheduler and a kanban workspace rather than by a graph runtime or a role-based crew.
 
 That is a defensible decision, and this lesson explains why. The coordination needs here are modest: a cron fires, an agent does a bounded job, a verifier gates the result. There is no long-running branching workflow that needs checkpointing, no team of agents delegating to each other mid-run, so LangGraph's durable execution and CrewAI's role system would add machinery without adding value. The frameworks earn their complexity precisely when those needs appear. The lesson for your own systems: choose the framework that matches the coordination you actually have, not the one with the best marketing.
 
-## Worked example: the same task, two mental models
+### Worked example: the same task, two mental models
 
 To make the difference concrete, here is one small task, a research-and-summarize job, expressed in two frameworks. This is the task that keeps appearing in agent tutorials because it is the minimal case that needs more than one step.
 
@@ -158,7 +166,7 @@ Same output, same two logical steps, two completely different ways to think abou
 
 ![A side-by-side comparison of the same research-and-summarize task: LangGraph on the left models it as a graph with research and write nodes over a shared state, while CrewAI on the right models it as a team with a Researcher role and a Writer role passing outputs through a sequential crew process](</diagrams/agent-frameworks-overview-langchain-langgraph-crewai-openai-claude/2-graph-vs-team.png>)
 
-## How to choose
+### How to choose
 
 Put the axes together and a decision path falls out.
 
@@ -174,11 +182,79 @@ None of these is the best framework. The question is which coordination model yo
 
 ![A decision tree matching your coordination needs to a framework: branching with failover and approvals to LangGraph, a fast team handoff chain to CrewAI, an OpenAI-world small API to the OpenAI Agents SDK, a computer-working Claude agent to the Claude Agent SDK, and a plain bounded cron to no framework at all](</diagrams/agent-frameworks-overview-langchain-langgraph-crewai-openai-claude/3-choose-decision-path.png>)
 
+### Choosing a framework in five steps
+
+<Steps>
+
+<Step title="Map the three coordination axes">
+
+Write down what your workload requires for orchestration model, crash-survivable state management, and inter-agent communication before reading framework marketing.[^9]
+
+</Step>
+
+<Step title="Check if a framework is even warranted">
+
+If a cron trigger running a bounded single-agent loop or a linear pipeline solves the problem, keep a small plain program without heavyweight graph or role machinery.
+
+</Step>
+
+<Step title="Pick LangGraph for stateful branching graphs">
+
+Select LangGraph when workflows branch, loop, need human-in-the-loop pause and resume, or require checkpointed state across failures and multiple model providers.[^2][^3]
+
+</Step>
+
+<Step title="Pick CrewAI for rapid role-based handoff chains">
+
+Select CrewAI when your task maps naturally to a sequential team of specialists defined by role, goal, and backstory, while planning for thinner checkpointing under load.[^6][^9]
+
+</Step>
+
+<Step title="Match lightweight or OS-level SDKs to ecosystem">
+
+Use the OpenAI Agents SDK for clean handoffs, parallel guardrails, and built-in tracing in the OpenAI ecosystem, or the Claude Agent SDK when the agent needs file and shell tools under Anthropic models.[^4][^5][^8]
+
+</Step>
+
+</Steps>
+
+**Framework comparison across orchestration, state, and communication**
+
+| Framework | Orchestration and state model | Best fit and key trade-off |
+| --- | --- | --- |
+| LangChain | Integration ecosystem and linear chains (`create_agent` in v1.0) | Broad connector coverage (1,000+ integrations), but deep chains are harder to debug[^1][^9] |
+| LangGraph | Directed `StateGraph` with typed shared state and checkpointing | Branching, looping, crash recovery, and human approvals; higher boilerplate for simple flows[^2][^3] |
+| CrewAI | Role, goal, and backstory teams passing task outputs sequentially | Fastest path to multi-agent prototypes; lighter checkpointing and less fine-grained routing control[^6][^9] |
+| OpenAI Agents SDK | Lightweight `Agent`, tool-style `Handoffs`, parallel `Guardrails`, and `Sessions` | Minimal API with built-in tracing; ephemeral state by default and tied closely to OpenAI hosted tools[^4][^9] |
+| Claude Agent SDK | Claude Code runtime with built-in `Read`, `Write`, `Edit`, `Bash`, `Grep`, MCP, and permission modes | Strongest for coding and filesystem agents; Claude-first with lighter orchestration than LangGraph[^5][^8] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Choosing by GitHub star counts instead of coordination axes.** Popularity metrics hide incompatible orchestration, state, and communication assumptions that force you to fight the framework's mental model later.[^9]
+- **Adding graph or crew machinery to bounded single-agent jobs.** Adopting LangGraph or CrewAI for linear pipelines or cron-scheduled bounded workers adds boilerplate and runtime complexity without adding value.
+- **Using ephemeral or thin-checkpointing frameworks for crashable long runs.** Relying on CrewAI or default OpenAI Agents SDK sessions when workflows require durable pause-and-resume or audit trails leaves you without graph-level checkpointing.[^9]
+- **Ignoring ecosystem debuggability and model lock-in.** LangChain's integration breadth makes deep chain failures harder to trace, while OpenAI hosted tools and the Claude Agent SDK's built-in computer tools couple you tightly to those vendors' model families.[^8][^9]
+
+</Callout>
+
 ## Try it
 
 1. **Map the axes.** Take a problem you have already built, or the mini retrieval agent from an earlier lesson, and write one paragraph on each axis: what is the orchestration model, how does state flow, and how do agents communicate. Most single-agent systems have trivial answers, which is exactly the point.
 2. **Write the same task twice.** Pick the research-and-summarize task and implement it in both LangGraph and CrewAI using the examples above as a starting point. Do not optimize. Just feel the difference between thinking in a graph and thinking in a team. [^2] [^6]
 3. **Price the complexity.** For each framework, write down the minimum viable version of a two-step pipeline, then the minimum version of a pipeline with a conditional branch and a retry. Compare how much machinery each one makes you carry. That delta is what you are really choosing between.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Frameworks differ primarily across three axes: orchestration model (graph, team, or handoff), state persistence across failures, and inter-agent communication pattern.[^9]
+- LangChain provides broad ecosystem connectors while LangGraph supplies typed, checkpointed `StateGraph` execution for branching, looping, and human-in-the-loop workflows.[^1][^2][^3]
+- CrewAI optimizes speed to prototype via role-based crews, OpenAI Agents SDK provides minimal handoffs, parallel guardrails, and tracing, and Claude Agent SDK equips Anthropic models with built-in file and shell tools.[^4][^5][^6]
+- Match framework weight to actual coordination needs: bounded scheduled jobs often work cleaner as small plain programs without orchestration frameworks.
+
+</KeyTakeaways>
 
 ## What's next
 
@@ -190,6 +266,5 @@ You now have the map of the framework terrain and the axes to read any framework
 [^4]: openai.github.io. [OpenAI Agents SDK documentation](https://openai.github.io/openai-agents-python/)
 [^5]: code.claude.com. [Claude Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview)
 [^6]: docs.crewai.com. [CrewAI Agents concepts](https://docs.crewai.com/concepts/agents)
-[^7]: github.com. [crewAIInc/crewAI repository](https://github.com/crewaiinc/crewai)
 [^8]: composio.dev. [Claude Agents SDK vs. OpenAI Agents SDK vs. Google ADK](https://composio.dev/content/claude-agents-sdk-vs-openai-agents-sdk-vs-google-adk)
 [^9]: speakeasy.com. [LangChain vs LangGraph vs CrewAI vs PydanticAI vs Mastra](https://www.speakeasy.com/blog/ai-agent-framework-comparison/)

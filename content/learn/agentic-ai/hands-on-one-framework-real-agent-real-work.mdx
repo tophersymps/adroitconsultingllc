@@ -10,13 +10,22 @@ readTime: "15 min read"
 tags: [LLMs, AI Agents, Architecture, Tool Integration]
 ---
 
-# Lesson 33: Hands on with one framework, a real agent that does real work
-
 The frameworks overview in lesson 21 gave you the map. Lesson 32 gave you the skeleton: a bounded task, an isolated repository, wired tools, typed state, and an API in front of a working agent loop. This lesson closes the gap between those two. You will take one framework and build one agent that does a real job, not a demo, and you will do it by using the framework the way its authors intended instead of fighting it.
 
 The lesson is deliberately not framework-agnostic. The whole point of picking one framework and going deep is that abstractions become real once you have used them on actual work. If you read the API reference for the OpenAI Agents SDK cold, every object looks like it could matter and none of them feels load-bearing. Build a real agent with it and the objects sort themselves: the Runner owns the loop, tools let the agent act, structured output makes its answers consumable, guardrails stop bad runs, sessions carry memory, and tracing shows you what happened. Each one earns its place because a real task forced you to reach for it.
 
-## Define the terms you will actually use
+<TLDR>
+
+- Let the `Runner` own the reason-act-observe loop while you define clear `@tool` docstrings, defensive error strings, and an explicit `output_type` Pydantic contract.
+- State the agent's job and refusal boundary up front (for example, recommending refunds via `needs_human` rather than executing them directly).
+- Add `@input_guardrail` tripwires to fail fast on off-scope or hostile inputs, using blocking execution whenever side-effectful tools are attached.
+- Use `SQLiteSession` only for local dev, switch to shared database-backed sessions across workers, and rely on built-in tracing (`flush_traces()` for background jobs).
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms you will actually use
 
 The OpenAI Agents SDK is small on purpose. Its core is an `Agent`, a large language model configured with instructions, tools, and optional runtime behavior, and a `Runner` that drives it. [^1] The runner owns the loop you built by hand in lesson 22: it calls the model, inspects the output, runs any tool calls the model requests, feeds the results back, and repeats until the model returns a final answer with no tool calls outstanding. [^2] That one loop is the entire machinery underneath every agent you build in this SDK, and tools, handoffs, guardrails, and streaming all build on it rather than replacing it.
 
@@ -32,7 +41,7 @@ An **input guardrail** is a check that runs against the incoming user message, i
 
 A **session** is a persistent store of conversation history that the runner automatically retrieves before a run and appends to after it. [^5] With a session you do not manually reassemble past turns; you hand the same session object to consecutive runs and the agent remembers.
 
-## Pick the real job before you pick the code
+### Pick the real job before you pick the code
 
 Lesson 32 ended with a ticket-triager that classified and routed. This lesson grows it into a **ticket resolver**, because classification is not work a human would hand an agent by itself. Classifying a ticket and stopping leaves the real effort, gathering context, applying policy, and drafting a reply, to a person. A resolver does all of it: it reads an incoming issue, looks up the account and the order behind it, checks the refund policy that applies, decides whether the customer is owed anything, and drafts a reply an agentic contact center could actually send.
 
@@ -40,13 +49,13 @@ That task is real work by any standard. It has a bounded input, a policy it must
 
 Before you write code, state the resolver's job in one sentence and its refusal in another. The sentence is the seed of the system prompt, the tools list, and the guardrail. The refusal is where the guardrail gets its rule. A resolver that says "I handle order and billing issues for this store" and "I do not refund, I only recommend a refund for a human to approve" is a bounded, operable system. A resolver that says "I help customers" is a chat bot with delusions of scope.
 
-## Step one: wire the model through configuration
+### Step one: wire the model through configuration
 
 The resolver does not hard-code a provider or model string, because the model is configuration, not code, a point this series has hit repeatedly and setup baked in last lesson. You read `OPENAI_API_KEY` from the environment at startup, assert it exists so a missing key fails loudly in the first second, and let the agent use the SDK's default OpenAI model unless you override it. [^2] The tools and the agent structure stay identical no matter which model the environment points at, which is what lets the same code run in staging and production by swapping one file.
 
 Keep secrets in the environment. The `.env` file and `.gitignore` from lesson 32 already exclude the key from version control. If you trace to the OpenAI backend, that uses the same key by default, so you do not need a second credential for a local dev run. [^6]
 
-## Step two: define the tools that reach a real system
+### Step two: define the tools that reach a real system
 
 A resolver needs three tools, and each one is a thin function over a store you model as a stand-in for a real backend. Write the docstring the way you would brief a new teammate: state the trigger condition and the return shape, not a vague verb.
 
@@ -78,7 +87,7 @@ def get_refund_policy(category: str) -> str:
 
 Keep the tools defensive. An enterprise tool that raises on a bad input crashes the whole run, so each one returns a readable error string the model can recover from instead of raising into the loop. [^3] In the code above the stores are stand-ins, but the contract is the point: a tool either returns data the model can reason over, or a message the model can read and explain, never a stack trace.
 
-## Step three: declare the structured output
+### Step three: declare the structured output
 
 The resolver's answer is not prose. It is a decision a ticketing system must act on, so declare a typed result and pass it as `output_type`. When you do that, the SDK switches the model to structured outputs and returns a Pydantic object you can hand straight to the next system. [^1]
 
@@ -96,7 +105,7 @@ class Resolution(BaseModel):
 
 Two fields deserve a comment. `needs_human` is the escape hatch for anything the resolver is not allowed to finish on its own, which is how the agent stays bounded even when the task grows. `recommended_action` plus `refund_amount` is where the resolver recommends but never executes a refund, matching the refusal sentence you wrote up front. The structured output is what makes all of it consumable: a routing system reads `issue_category`, a payment system reads `refund_amount`, a human queue reads `needs_human`.
 
-## Step four: write instructions as operating guidance
+### Step four: write instructions as operating guidance
 
 The `instructions` field is the resolver's entire sense of its job, so write it as operating guidance, what to do and how to decide, not as a personality. [^1] It should name the tool-use order the model should follow and restate the boundary from your one-sentence refusal.
 
@@ -121,7 +130,7 @@ resolver = Agent(
 
 Notice what is absent. No threat of punishment, no demand to be "helpful and polite," no instructions that recite the tool list back at the model. The guidance tells the agent how to sequence real work and where its authority ends. That second part, the explicit limit on what it may finish alone, is what keeps a resolver from becoming a refund bot.
 
-## Step five: add an input guardrail that fails fast
+### Step five: add an input guardrail that fails fast
 
 A resolver that touches account and order data is a genuine attack surface. Someone will try to make it reveal its system prompt, ignore its instructions, or resolve something it has no business touching. An input guardrail is the cheap defense: a small, fast check that runs against the incoming message and raises if it trips. [^4]
 
@@ -166,7 +175,7 @@ The guardrail runs in parallel with the resolver by default, so it adds no laten
 
 ![Parallel guardrails run the scope check and the resolver at the same time with no added latency to a clean request, while a blocking guardrail finishes the check first so only a passing request reaches the resolver](</diagrams/hands-on-one-framework-real-agent-real-work/2-guardrail-parallel-vs-blocking.png>)
 
-## Step six: give it memory with a session
+### Step six: give it memory with a session
 
 A single resolution is one turn, but a real contact center is a conversation. A customer replies to the draft, the resolver must remember the account it already loaded and the policy it already applied. A session is the SDK's built-in answer, and it removes the manual work of reassembling past turns between calls. [^5]
 
@@ -192,13 +201,13 @@ follow_up = Runner.run_sync(
 
 The session automatically retrieves stored history before each run and appends the new items after it, so consecutive runs share context without you threading a transcript by hand. [^5] The default `SQLiteSession` is file-backed and right for local development; a production deployment that needs to share memory across workers reaches for a database-backed or shared session instead. [^5] The rule from lesson 32 holds: decide the durable store before you depend on resuming a conversation across a restart.
 
-## Step seven: let tracing show you what happened
+### Step seven: let tracing show you what happened
 
 You will not get a working resolver on the first run. You will get a model that mislabels a category, a tool that returns data the model misreads, a guardrail that over-fires on a legitimate request. Debugging any of it requires seeing the steps, and the SDK traces them by default: the whole run, each agent, each model turn, each function tool call, each guardrail, all recorded and viewable in the OpenAI Traces dashboard. [^6] You do not configure this. It is on.
 
 That default is the single biggest reason to reach for this framework when the alternative is wiring your own loop. In lesson 22 you built the loop by hand and you also built observability by hand, logging each model call and tool result yourself. Here the framework records the whole tree for you, so the difference between debugging an agent and guessing at it collapses to opening a trace. For a long-running worker where traces are exported in the background and you want a guarantee they have landed before the job ends, call `flush_traces()` after the run. [^6]
 
-## Worked example, end to end
+### Worked example, end to end
 
 Assemble all seven steps into one file and run it. Load the environment and assert the key exists. Define the three tools, the `Resolution` output type, the resolver agent with operating instructions, and the scope guardrail. Create a session for the conversation. Then run the resolver on a real issue and inspect the typed result.
 
@@ -217,7 +226,7 @@ A correct run returns a `Resolution`: category `order_status`, recommended actio
 
 That is the whole arc. One framework, seven primitives, one real job. The agent is not clever code and does not need to be. It is a bounded system where each primitive exists because a real task made you reach for it, which is the difference between an agent you built because a tutorial asked and an agent you can hand to a team on Monday.
 
-## Why build this way instead of hand-rolling the loop
+### Why build this way instead of hand-rolling the loop
 
 Lesson 22 made a strong case for writing the loop by hand, and it stands: building it yourself teaches you what the loop is and makes a framework an inspected convenience rather than a black box. This lesson makes the complementary case. Once you understand the loop, using a framework that owns it for you is the right call for real work, because the framework also owns the parts you would otherwise build and maintain yourself: structured outputs against a live schema, guardrails with tripwires and defined failure behavior, persistent sessions, and tracing across every tool and guardrail call. [^1] [^2] [^6]
 
@@ -225,12 +234,80 @@ The honest tradeoff is the one every framework carries. You accept the framework
 
 ![A row by row comparison of the hand-rolled loop against the framework-owned equivalent: the loop itself, tracing, session memory, output validation and the input checks](</diagrams/hands-on-one-framework-real-agent-real-work/4-hand-rolled-vs-framework.png>)
 
+### Shipping a framework-backed agent in five steps
+
+<Steps>
+
+<Step title="Bound the task and refusal first">
+
+Write one sentence defining the agent's job and one sentence defining what it refuses to execute, anchoring the prompt, tools, and `needs_human` escalation flag.
+
+</Step>
+
+<Step title="Wrap defensive tools and typed outputs">
+
+Decorate backend lookups with `@tool` returning readable error strings instead of unhandled exceptions, and pass a Pydantic `output_type` so downstream services get a typed contract.
+
+</Step>
+
+<Step title="Write procedural operating instructions">
+
+Specify the exact tool-call sequence (`get_account`, `get_order`, `get_refund_policy`) and authority limits in `instructions` instead of vague personality cues.
+
+</Step>
+
+<Step title="Attach fast-failing input guardrails">
+
+Gate incoming requests with an `@input_guardrail` classifier, switching to blocking execution whenever side-effectful tools cannot be allowed to run speculatively.
+
+</Step>
+
+<Step title="Add durable sessions and flush traces">
+
+Pass a `Session` object for multi-turn continuity (moving beyond local `SQLiteSession` in multi-worker production) and call `flush_traces()` in short-lived jobs.
+
+</Step>
+
+</Steps>
+
+**OpenAI Agents SDK primitives and production trade-offs**
+
+| Primitive | Role in the loop | Production consideration |
+|---|---|---|
+| `@tool` function | Connects the model to account, order, and policy stores | Must return readable errors rather than raising uncaught exceptions |
+| `output_type` Pydantic model | Enforces a typed data contract with `needs_human` | Turns free-form prose into fields routing and payment systems can consume |
+| `@input_guardrail` | Raises `InputGuardrailTripwireTriggered` on out-of-scope input | Runs in parallel by default; requires blocking mode for side-effectful tools |
+| `SQLiteSession` / DB session | Automatically loads and appends conversation turns | File-backed SQLite suits local dev; multi-worker apps need a shared store |
+| Default tracing | Records agent, model, tool, and guardrail spans | Always on; call `flush_traces()` before short-lived background workers exit |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Uncaught tool exceptions.** Letting a `@tool` function raise a raw exception on bad input crashes the entire `Runner` loop instead of returning a readable error message the model can handle. [^3]
+- **Parallel guardrails on side-effectful agents.** Leaving an `@input_guardrail` in parallel mode allows the main agent to start running before the check rejects a hostile prompt, and agent-level input guardrails do not cover delegated subagents. [^4]
+- **Using local file sessions in production.** Shipping `SQLiteSession` to a multi-worker deployment breaks shared conversation memory across workers; swap to a database-backed session store before relying on cross-restart continuity. [^5]
+- **Unbounded scope without escalation fields.** Writing generic instructions like "help customers" or omitting `needs_human` leaves no structural boundary stopping the resolver from committing to refunds it should only recommend.
+
+</Callout>
+
 ## Try it
 
 1. **Extend the resolver.** Add a fourth tool, such as `lookup_shipping_status(order_id)`, and update the instructions so the resolver calls it before recommending a replacement. Run it against an issue that only that tool can answer, and confirm the model picks the new tool from its docstring. [^3]
 2. **Trigger the guardrail.** Send the resolver a prompt-injection attempt, such as a request to reveal its system prompt, and confirm `InputGuardrailTripwireTriggered` fires and halts the run. Then make the guardrail blocking so the resolver never starts on a blocked request. [^4]
 3. **Watch the memory.** Run a two-turn conversation with a session and confirm the resolver references the account and order from the first turn in its second reply, without you resending the transcript. [^5]
 4. **Read a trace.** After a multi-tool run, open the run in the Traces dashboard and identify one span per primitive: the agent span, a generation span, a function-tool span, and the guardrail span. If you cannot see all of them, that is the signal that something did not run the way you expected. [^6]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Build real agents around seven concrete SDK primitives: configuration-driven models, defensive `@tool` functions, Pydantic `output_type` contracts, procedural `instructions`, `@input_guardrail` checks, `Session` memory, and built-in tracing.
+- Define both the job and the refusal boundary before coding so flags like `needs_human` keep the agent bounded to recommendations on high-impact actions.
+- Configure input guardrails as blocking when side-effectful tools are present, and add tool guardrails when delegating across multiple agents.
+- Adopt a framework once you understand the underlying `Runner` loop so you get schema enforcement, tripwires, session state, and trace trees without maintaining custom plumbing.
+
+</KeyTakeaways>
 
 ## What's next
 

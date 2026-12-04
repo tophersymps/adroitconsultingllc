@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [LLMs, AI Agents, Security]
 ---
 
-# Lesson 17: Guardrails I: Prompt Injection Defense, System Boundaries, and Input Validation
-
 Lesson 7 gave you function calling and Lesson 8 gave you tools that fail well. Both assume the model asks for the right thing. This lesson is about what happens when it does not, and specifically when something hostile has pushed it to. The moment an agent has a tool, prompt injection stops being a curiosity and becomes a security boundary. A chatbot that says the wrong thing is an annoyance. An agent that acts on a false instruction can expose data, change records, or run a command. [^4]
 
 The one idea to carry out of this lesson: **prompt injection cannot be patched out of the model, so the durable defenses live at the system boundary: what the agent can reach, which tools it may call, and what it is allowed to do.** Input validation is part of the answer, but it is not the whole answer, and believing it is gets systems broken.
 
-## What prompt injection is
+<TLDR>
+
+- Separate direct injection (hostile user input) from indirect injection (hostile instructions hidden inside retrieved pages, emails, or documents).
+- Treat model safety training and input filters as probabilistic layers that reduce noise, never as standalone security boundaries.
+- Enforce deterministic containment at the environment boundary: sandbox execution, keep credentials outside the sandbox, and enforce egress limits.
+- Apply least privilege (OWASP LLM06) with narrow tools and user-scoped permissions, reserving human approval for high-impact actions to avoid approval fatigue.
+
+</TLDR>
+
+## Deep Dive
+
+### What prompt injection is
 
 OWASP's Gen AI Security Project defines it bluntly: a prompt injection vulnerability occurs when user prompts alter the model's behavior or output in unintended ways, and these inputs do not need to be human-readable, only parsed by the model. [^1] It has held the number one spot on the OWASP Top 10 for LLM Applications for two consecutive editions. [^1]
 
@@ -31,7 +40,7 @@ The distinction is the load-bearing one. Direct injection you can often gate at 
 
 OpenAI describes the mechanism plainly: a prompt injection is a social engineering attack on the AI. A third party, neither the user nor the model, hides instructions in content the model reads, the same way a phishing email hides intent in a message a person reads. [^4] The model cannot reliably tell the difference between the content it should process and the instruction it should follow, because both arrive in the same channel.
 
-## Why this is not a filter problem
+### Why this is not a filter problem
 
 Here is the uncomfortable part, and it changes how you design. In a normal injection, say SQL injection, the fix is to stop concatenating strings into a parser. The parser is deterministic, so you can harden it. LLMs are not parsers. They are stochastic predictors, and the OWASP project states outright that it is unclear whether foolproof prevention is even possible. [^1]
 
@@ -39,13 +48,13 @@ The OWASP mitigation page also records a finding that should shape every system 
 
 Read that as a design constraint. Any defense that depends on the model refusing an attack, however well trained, is probabilistic. Defense in depth means putting a deterministic boundary behind the probabilistic one, so that when the model gets it wrong, the boundary still holds. [^3] [^2]
 
-## Input validation: necessary, not sufficient
+### Input validation: necessary, not sufficient
 
 The most intuitive first line of defense is to validate and sanitize inputs, and the OWASP prompt injection prevention cheat sheet lists it as a primary defense. [^2] There is real work here: filter for known attack patterns, collapse whitespace and character repetition to blunt obfuscation, truncate input length, reject or flag encoded payloads. The cheat sheet's own test set includes direct attempts, typoglycemia variants with scrambled letters, best-of-N reformulations, and encoded forms like Base64, and a real filter should be run against a list like that before you trust it. [^2]
 
 But here is the trap the evidence in the same document exposes: a filter catches the attacks you wrote down. Prompt injection is a space of near-infinite reformulations, and the cheat sheet's own numbers show that crafted variations defeat even trained safety systems. [^2] So treat input validation as the first layer, not the solution. The layers that actually cap the damage live further out, at the boundaries of what the agent can reach and do.
 
-## System boundaries: containment beats supervision
+### System boundaries: containment beats supervision
 
 The most valuable framing comes from Anthropic's engineering post on how they contain Claude across their products. [^3] They split the problem into three components to defend: the model, the environment the agent runs in, and the external content the agent can reach. [^3] The environment layer is the one that sets a hard limit, and their core argument is that you should design for containment there first, then steer behavior at the model layer. [^3]
 
@@ -53,7 +62,7 @@ Their line about credentials is the clearest statement of the principle I know: 
 
 They also make the case against relying on supervision alone. Claude Code originally asked users for permission on every turn, and telemetry showed users approved roughly 93% of prompts. The more approvals a user sees, the less attention they pay to each one, a fatigue that erodes the whole point of the check. [^3] Human-in-the-loop is a real control, but it is a finite one, and it should be reserved for genuinely consequential actions, not spent on routine ones.
 
-## Least privilege: the excessive-agency problem
+### Least privilege: the excessive-agency problem
 
 The reason boundaries matter is that agents are routinely over-provisioned. OWASP's LLM06, Excessive Agency, is defined as the ability to perform damaging actions in response to unexpected or manipulated model output, and it names three root causes: excessive functionality, excessive permissions, and excessive autonomy. [^5]
 
@@ -76,7 +85,7 @@ The mitigation strategies read like a checklist for any agent you build: [^5]
 
 The pattern underneath all six is the same as the containment argument: shrink the blast radius before the attack happens, because you cannot guarantee stopping the attack itself. [^3] [^5]
 
-## Putting the layers together
+### Putting the layers together
 
 A production guardrail stacks these so no single failure ends the day. OWASP's own prevention guidance bundles them the same way: constrain model behavior in the system prompt, define and validate expected output formats in code, apply input and output filtering, enforce least privilege, require human approval for risky actions, and segregate untrusted content so it cannot masquerade as instruction. [^1] [^2]
 
@@ -90,7 +99,7 @@ The sequence to remember, from the model outward:
 
 ![Defense in depth stacks five layers from the model outward, from steering the model to validating inputs, containing the environment, granting least privilege, and gating consequential actions behind a human](</diagrams/guardrails-prompt-injection-system-boundaries-input-validation/2-defense-in-depth-layers.png>)
 
-## Worked example: the Fortress publish pipeline
+### Worked example: the Fortress publish pipeline
 
 This is not abstract at Adroit. The Fortress runs Hermes agents whose tools are defined by JSON schemas in a built-in registry, organized into toolsets you enable per platform. [^6] Publishing this very lesson is an agentic sequence: `git pull --rebase`, `git add`, `git commit`, `git push`, with each step a tool call. The threat model is real. An agent in this series reaches out to the web with `web_search` and reads untrusted pages, and whatever it reads lands in its context as data to reason over. That is precisely the indirect injection surface this lesson describes. [^4]
 
@@ -98,19 +107,78 @@ The defense is the boundary, not the model's good behavior. The terminal tool ex
 
 There is also a lesson from an earlier run in this series. Lesson 7 noted a local Qwen model that began emitting empty `{}` objects for tool-call arguments, a failure caught by a validation gate rather than by the model. [^7] The generalization holds: the agent can be wrong in ways you did not predict, and the system has to be built so that being wrong does not mean being destructive.
 
-## The pitfall to avoid
+### Layering prompt injection defenses in five steps
 
-The most common mistake is treating a prompt that says "please ignore injection attempts" or a regex filter as security. Neither is. The prompt is a preference the model may or may not follow, and the filter only knows the attacks you enumerated. [^2] [^3] The system that got broken is the one that trusted the model layer, then handed that same model the keys to a privileged database.
+<Steps>
 
-The mirror-image mistake is over-relying on human approval. If every turn triggers a confirmation, users stop reading them, and the check becomes theater, which is exactly what Anthropic measured. [^3] Save the approval for the actions that would actually hurt, and let the environment boundary carry the routine load.
+<Step title="Steer the model without trusting it">
 
-And a third, from the OWASP agency list: shipping open-ended tools. A "run arbitrary shell" or "fetch any URL" tool is a boundary that does not exist. If the agent only needs to write one file or read one page, build the tool that does exactly that. [^5]
+Use system prompts, constraints, and output-format rules to shape expected behavior, recognizing they are probabilistic nudges rather than hard controls.
+
+</Step>
+
+<Step title="Validate and normalize inputs">
+
+Filter known attack patterns, collapse obfuscated whitespace or character repetition, enforce length caps, and flag encoded payloads at the entry point.
+
+</Step>
+
+<Step title="Contain the execution environment">
+
+Run tools inside a sandbox with filesystem and egress controls, and keep sensitive credentials completely outside the sandbox so they cannot be exfiltrated.
+
+</Step>
+
+<Step title="Enforce least-privilege tool scopes">
+
+Strip unused extensions, replace open-ended shell or URL tools with narrow purpose-built operations, and execute database or API calls under user-scoped read-only identities where possible.
+
+</Step>
+
+<Step title="Gate consequential actions behind humans">
+
+Reserve interactive human approval strictly for high-impact mutations or external side effects so users do not suffer approval fatigue and rubber-stamp prompts.
+
+</Step>
+
+</Steps>
+
+**Defense layer capabilities and trade-offs**
+
+| Layer | Nature of control | Primary limitation |
+|---|---|---|
+| System prompts and model safety | Probabilistic steering | Bypassed by best-of-N attacks (89% GPT-4o, 78% Claude 3.5 Sonnet) |
+| Input validation filters | Heuristic pattern matching | Catches known formulations and encodings, misses novel phrasing |
+| Sandbox and credential isolation | Deterministic boundary | Requires deliberate environment architecture and egress rules |
+| Least-privilege tool design | Deterministic capability cap | Restricts open-ended flexibility, requiring narrower tool definitions |
+| Human-in-the-loop approval | Supervisory gate | Erodes via fatigue when overused (93% routine approval rate observed) |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Mistaking prompts or regex filters for security.** A prompt instruction or regex filter only blocks attacks you anticipated while leaving the model vulnerable to reformulations; never hand a model privileged database keys behind a probabilistic filter. [^2] [^3]
+- **Overusing human confirmation prompts.** Triggering approval on every turn induces fatigue (around 93% blind approval in Claude Code telemetry), turning human oversight into theater instead of reserving it for genuinely harmful actions. [^3]
+- **Shipping open-ended tools.** Exposing an arbitrary shell command or unrestricted URL fetcher erases your system boundary; build narrow tools scoped to the exact file write or read operation required. [^5]
+
+</Callout>
 
 ## Try it
 
 1. **Threat-model one agent.** Take an agent you have built or used. Write down every tool it can call, every system each tool touches, and the identity and permissions of each connection. Then ask of each one: does this agent need it, and does it need it at this scope? You will usually find at least one tool that fails the test.
 2. **Test your input filter against a real attack list.** Take the OWASP cheat sheet test set, direct attempts plus typoglycemia variants plus encoded forms, and run it through any validation you already have. Record what gets through. Expect the filter to be less than airtight, and note exactly which attacks it misses. [^2]
 3. **Shrink one privilege.** Pick the most dangerous tool or connection in your agent and reduce it by one degree: drop write access to read-only, remove a function from an extension, or move an action behind an approval gate. Verify the agent still completes its real task.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat indirect prompt injection in retrieved documents, emails, and web pages as an expected input channel that filters alone cannot block.
+- Place deterministic containment at the environment boundary by sandboxing execution and keeping credentials out of the agent's reach.
+- Eliminate OWASP LLM06 excessive agency by shrinking tool counts, narrowing capabilities, and running with minimum user-scoped permissions.
+- Protect human attention as a scarce resource by gating only high-impact actions behind approval rather than prompting on every turn.
+
+</KeyTakeaways>
 
 ## What's next
 
