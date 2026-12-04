@@ -21,6 +21,29 @@ Strip away the hype.`;
     const body = "## Section one\nSome prose.";
     expect(stripLessonTitleH1(body)).toBe(body);
   });
+
+  it("preserves # comments inside fenced code blocks when the body has no leading h1", () => {
+    const body = [
+      "Intro paragraph.",
+      "",
+      "```python",
+      "# --- Tool implementations ---",
+      "def run():",
+      "    return True",
+      "```",
+    ].join("\n");
+    expect(stripLessonTitleH1(body)).toBe(body);
+  });
+
+  it("strips a leading h1 even after blank lines following frontmatter", () => {
+    const body = "\n\n# Lesson 1: Title\n\nOpening paragraph.";
+    expect(stripLessonTitleH1(body)).toBe("\n\n\nOpening paragraph.");
+  });
+
+  it("does not strip a mid-body # line that appears after prose", () => {
+    const body = "Opening paragraph.\n\n# Mid-body note\n\nMore prose.";
+    expect(stripLessonTitleH1(body)).toBe(body);
+  });
 });
 
 describe("toIsoDate (SEO ISO-8601 structured data t_fa2f15c7)", () => {
