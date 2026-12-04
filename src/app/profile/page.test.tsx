@@ -31,7 +31,9 @@ vi.mock("@/lib/db/server", () => ({
 
 vi.mock("@/components/Header", () => ({ default: () => <header data-testid="header" /> }));
 vi.mock("@/components/Footer", () => ({ default: () => <footer data-testid="footer" /> }));
-vi.mock("@/components/StubBadge", () => ({ default: () => <span data-testid="stub" /> }));
+vi.mock("@/components/Profile/ChangePasswordSection", () => ({
+  default: () => <div data-testid="change-password" />,
+}));
 vi.mock("@/components/Profile/ProfileForm", () => ({ default: () => <div data-testid="profile-form" /> }));
 vi.mock("@/components/Profile/CertificateSection", () => ({
   default: () => <div data-testid="cert-section" />,
