@@ -90,11 +90,11 @@ export default function UnsubscribeClient({ token }: UnsubscribeClientProps) {
           Preference updated
         </div>
         <h2 className="text-lg font-bold text-[var(--ink-primary)] mb-2">
-          You have been unsubscribed from new Field Notes emails.
+          You have been unsubscribed from the weekly Field Notes digest.
         </h2>
         <p className="text-[14px] text-[var(--ink-muted)] mb-5">
-          You will no longer receive email alerts when new articles are published. You can
-          re-enable updates anytime from your account Settings.
+          You will no longer receive the weekly email digest when new articles are
+          published. You can re-enable updates anytime from your account Settings.
         </p>
         <div className="flex flex-wrap items-center gap-4">
           <Link
@@ -117,11 +117,11 @@ export default function UnsubscribeClient({ token }: UnsubscribeClientProps) {
   return (
     <section className="bg-[var(--surface-card)] rounded-[20px] border border-[var(--border-default)] shadow-card p-6">
       <h2 className="text-lg font-bold text-[var(--ink-primary)] mb-2">
-        Unsubscribe from new Field Notes emails?
+        Unsubscribe from the weekly Field Notes digest?
       </h2>
       <p className="text-[14px] text-[var(--ink-muted)] mb-5">
-        Confirm below to stop receiving email notifications when new Field Notes posts
-        go live on Adroit Consulting.
+        Confirm below to stop receiving the weekly email roundup of new Field Notes
+        published on Adroit Consulting.
       </p>
 
       {errorMessage ? (
@@ -142,7 +142,7 @@ export default function UnsubscribeClient({ token }: UnsubscribeClientProps) {
         >
           {status === "submitting"
             ? "Unsubscribing..."
-            : "Unsubscribe from new post emails"}
+            : "Unsubscribe from weekly digest emails"}
         </button>
         <Link
           href="/field-notes"

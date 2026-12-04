@@ -33,7 +33,7 @@ export default async function UnsubscribePage({
             Email notifications
           </h1>
           <p className="text-[14px] text-[var(--ink-muted)] mb-7">
-            One-click opt-out for Adroit Consulting Field Notes publication alerts.
+            One-click opt-out for the Adroit Consulting weekly Field Notes digest.
           </p>
           <UnsubscribeClient token={token} />
         </div>

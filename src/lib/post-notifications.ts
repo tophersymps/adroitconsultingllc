@@ -6,10 +6,11 @@ export interface PostNotificationPayload {
   date?: string;
   readTime?: string;
   author?: string;
+  status?: "draft" | "published";
 }
 
-export interface PostEmailSendOptions {
-  post: PostNotificationPayload;
+export interface WeeklyDigestSendOptions {
+  posts: PostNotificationPayload[];
   to: string;
   recipientName?: string | null;
   unsubscribeToken: string;
@@ -22,6 +23,35 @@ export interface PostEmailSendResult {
   error?: string;
 }
 
+const MS_PER_DAY = 86_400_000;
+
+const MONTHS: Record<string, number> = {
+  january: 0,
+  jan: 0,
+  february: 1,
+  feb: 1,
+  march: 2,
+  mar: 2,
+  april: 3,
+  apr: 3,
+  may: 4,
+  june: 5,
+  jun: 5,
+  july: 6,
+  jul: 6,
+  august: 7,
+  aug: 7,
+  september: 8,
+  sep: 8,
+  sept: 8,
+  october: 9,
+  oct: 9,
+  november: 10,
+  nov: 10,
+  december: 11,
+  dec: 11,
+};
+
 function escapeHtml(str: string): string {
   return str
     .replace(/&/g, "&amp;")
@@ -29,6 +59,76 @@ function escapeHtml(str: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+function isValidCalendarDate(year: number, monthIndex: number, day: number): boolean {
+  if (monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, monthIndex, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === monthIndex &&
+    check.getUTCDate() === day
+  );
+}
+
+/**
+ * Parse frontmatter date strings (`"YYYY-MM-DD"` or `"Month DD, YYYY"`) into
+ * a UTC midnight timestamp so local timezones never shift a post across days.
+ */
+export function parsePostDateUtcDay(dateStr?: string): number | null {
+  if (!dateStr) return null;
+  const trimmed = dateStr.trim();
+  if (!trimmed) return null;
+
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/.exec(trimmed);
+  if (isoMatch) {
+    const year = Number.parseInt(isoMatch[1]!, 10);
+    const monthIndex = Number.parseInt(isoMatch[2]!, 10) - 1;
+    const day = Number.parseInt(isoMatch[3]!, 10);
+    return isValidCalendarDate(year, monthIndex, day)
+      ? Date.UTC(year, monthIndex, day)
+      : null;
+  }
+
+  const namedMatch = /^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(trimmed);
+  if (namedMatch) {
+    const monthIndex = MONTHS[namedMatch[1]!.toLowerCase()];
+    const day = Number.parseInt(namedMatch[2]!, 10);
+    const year = Number.parseInt(namedMatch[3]!, 10);
+    if (monthIndex === undefined) return null;
+    return isValidCalendarDate(year, monthIndex, day)
+      ? Date.UTC(year, monthIndex, day)
+      : null;
+  }
+
+  return null;
+}
+
+/**
+ * Select published posts published within the last `days` UTC calendar days
+ * (inclusive of `now`'s UTC date, excluding future-dated posts), sorted newest-first.
+ */
+export function selectRecentPublishedPosts<T extends PostNotificationPayload>(
+  allPosts: readonly T[],
+  opts?: { days?: number; now?: Date },
+): T[] {
+  const days = opts?.days ?? 7;
+  const now = opts?.now ?? new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const cutoffUtc = todayUtc - days * MS_PER_DAY;
+
+  const matched: Array<{ post: T; day: number; index: number }> = [];
+  allPosts.forEach((post, index) => {
+    if (post.status === "draft") return;
+    const day = parsePostDateUtcDay(post.date);
+    if (day === null) return;
+    if (day <= todayUtc && day > cutoffUtc) {
+      matched.push({ post, day, index });
+    }
+  });
+
+  matched.sort((a, b) => (b.day !== a.day ? b.day - a.day : a.index - b.index));
+  return matched.map((item) => item.post);
 }
 
 export function resolveSiteUrl(siteUrl?: string): string {
@@ -53,8 +153,11 @@ export function buildOneClickUnsubscribeUrl(token: string, siteUrl?: string): st
   return `${base}/api/email/unsubscribe?token=${encodeURIComponent(token)}`;
 }
 
-export function buildNewPostEmailSubject(post: PostNotificationPayload): string {
-  return `New Field Note: ${post.title}`;
+export function buildWeeklyDigestSubject(posts: readonly PostNotificationPayload[]): string {
+  if (posts.length === 1) {
+    return `Adroit Field Notes Weekly: ${posts[0]!.title}`;
+  }
+  return `Adroit Field Notes Weekly (${posts.length} new posts)`;
 }
 
 function formatGreetingName(recipientName?: string | null): string | null {
@@ -65,114 +168,133 @@ function formatGreetingName(recipientName?: string | null): string | null {
 }
 
 function buildMetadataLine(post: PostNotificationPayload): string {
-  const parts = [post.category?.trim(), post.readTime?.trim()].filter(
-    (part): part is string => Boolean(part),
-  );
-  return parts.join(" · ");
+  return [post.category?.trim(), post.readTime?.trim(), post.date?.trim()]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
 }
 
-export function buildNewPostEmailText(
-  post: PostNotificationPayload,
+export function buildWeeklyDigestText(
+  posts: readonly PostNotificationPayload[],
   unsubscribeToken: string,
   opts?: { recipientName?: string | null; siteUrl?: string },
 ): string {
   const base = resolveSiteUrl(opts?.siteUrl);
-  const postUrl = buildPostUrl(post.slug, base);
   const unsubscribeUrl = buildUnsubscribeUrl(unsubscribeToken, base);
   const firstName = formatGreetingName(opts?.recipientName);
   const greeting = firstName ? `Hi ${firstName},` : "Hi there,";
-  const metaLine = buildMetadataLine(post);
+  const intro =
+    posts.length === 1
+      ? "Here is the new Field Note published this week on Adroit Consulting:"
+      : `Here are the ${posts.length} new Field Notes published this week on Adroit Consulting:`;
 
-  const lines = [
-    greeting,
-    "",
-    "A new Field Note was just published on Adroit Consulting:",
-    "",
-    post.title,
-  ];
+  const lines = [greeting, "", intro, ""];
 
-  if (metaLine) {
-    lines.push(metaLine);
-  }
-
-  if (post.excerpt?.trim()) {
-    lines.push("", post.excerpt.trim());
-  }
+  posts.forEach((post, index) => {
+    const postUrl = buildPostUrl(post.slug, base);
+    const metaLine = buildMetadataLine(post);
+    lines.push(`${index + 1}. ${post.title}`);
+    if (metaLine) {
+      lines.push(`   ${metaLine}`);
+    }
+    if (post.excerpt?.trim()) {
+      lines.push(`   ${post.excerpt.trim()}`);
+    }
+    lines.push(`   Read: ${postUrl}`, "");
+  });
 
   lines.push(
-    "",
-    `Read the full article: ${postUrl}`,
-    "",
     "---",
-    `Unsubscribe from new post emails: ${unsubscribeUrl}`,
+    `Browse all Field Notes: ${base}/field-notes`,
+    `Unsubscribe from weekly digest emails: ${unsubscribeUrl}`,
     `Manage preferences: ${base}/settings`,
   );
 
   return lines.join("\n");
 }
 
-export function buildNewPostEmailHtml(
-  post: PostNotificationPayload,
+export function buildWeeklyDigestHtml(
+  posts: readonly PostNotificationPayload[],
   unsubscribeToken: string,
   opts?: { recipientName?: string | null; siteUrl?: string },
 ): string {
   const base = resolveSiteUrl(opts?.siteUrl);
-  const postUrl = buildPostUrl(post.slug, base);
   const unsubscribeUrl = buildUnsubscribeUrl(unsubscribeToken, base);
+  const fieldNotesUrl = `${base}/field-notes`;
   const settingsUrl = `${base}/settings`;
   const firstName = formatGreetingName(opts?.recipientName);
   const greeting = firstName ? `Hi ${escapeHtml(firstName)},` : "Hi there,";
-  const metaLine = buildMetadataLine(post);
+  const intro =
+    posts.length === 1
+      ? "Here is the new Field Note published this week on Adroit Consulting."
+      : `Here are the ${posts.length} new Field Notes published this week on Adroit Consulting.`;
 
-  const safeTitle = escapeHtml(post.title);
-  const safeExcerpt = post.excerpt?.trim() ? escapeHtml(post.excerpt.trim()) : "";
-  const safeMeta = metaLine ? escapeHtml(metaLine) : "";
-  const safePostUrl = escapeHtml(postUrl);
-  const safeUnsubscribeUrl = escapeHtml(unsubscribeUrl);
-  const safeSettingsUrl = escapeHtml(settingsUrl);
+  const postCards = posts
+    .map((post) => {
+      const postUrl = escapeHtml(buildPostUrl(post.slug, base));
+      const safeTitle = escapeHtml(post.title);
+      const safeMeta = escapeHtml(buildMetadataLine(post));
+      const safeExcerpt = post.excerpt?.trim() ? escapeHtml(post.excerpt.trim()) : "";
+
+      return `
+        <div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; background-color: #f8fafc;">
+          <h3 style="margin: 0 0 6px 0; font-size: 17px; line-height: 1.35;">
+            <a href="${postUrl}" style="color: #0f172a; text-decoration: none;">${safeTitle}</a>
+          </h3>
+          ${
+            safeMeta
+              ? `<p style="margin: 0 0 8px 0; font-size: 12px; color: #64748b;">${safeMeta}</p>`
+              : ""
+          }
+          ${
+            safeExcerpt
+              ? `<p style="margin: 0 0 10px 0; font-size: 14px; line-height: 1.55; color: #334155;">${safeExcerpt}</p>`
+              : ""
+          }
+          <a href="${postUrl}" style="font-size: 13px; font-weight: 600; color: #2563eb; text-decoration: none;">
+            Read article &rarr;
+          </a>
+        </div>
+      `;
+    })
+    .join("");
 
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px;">
       <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #2563eb; margin-bottom: 10px;">
-        Field Notes
+        Weekly Digest &middot; Field Notes
       </div>
-      <p style="margin: 0 0 14px 0; font-size: 14px; color: #475569;">${greeting}</p>
-      <h2 style="margin: 0 0 10px 0; color: #0f172a; font-size: 22px; line-height: 1.3;">
-        ${safeTitle}
-      </h2>
-      ${
-        safeMeta
-          ? `<p style="margin: 0 0 16px 0; font-size: 13px; color: #64748b;">${safeMeta}</p>`
-          : ""
-      }
-      ${
-        safeExcerpt
-          ? `<div style="background-color: #f8fafc; border-left: 4px solid #3b82f6; padding: 16px; border-radius: 4px; margin-bottom: 24px; color: #334155; line-height: 1.6; font-size: 15px;">${safeExcerpt}</div>`
-          : ""
-      }
-      <div style="margin: 24px 0;">
-        <a href="${safePostUrl}" style="background-color: #2563eb; color: #ffffff; padding: 11px 22px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 14px; display: inline-block;">
-          Read the Field Note
+      <p style="margin: 0 0 8px 0; font-size: 14px; color: #475569;">${greeting}</p>
+      <p style="margin: 0 0 20px 0; font-size: 15px; line-height: 1.5; color: #0f172a;">
+        ${escapeHtml(intro)}
+      </p>
+      ${postCards}
+      <div style="margin: 24px 0 8px 0;">
+        <a href="${escapeHtml(fieldNotesUrl)}" style="background-color: #2563eb; color: #ffffff; padding: 11px 22px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 14px; display: inline-block;">
+          Browse all Field Notes
         </a>
       </div>
       <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 28px 0 16px 0;" />
       <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.6;">
-        You are receiving this email because you opted in to new Field Notes updates on Adroit Consulting.
-        <a href="${safeUnsubscribeUrl}" style="color: #2563eb; text-decoration: underline;">Unsubscribe</a>
+        You are receiving the weekly Field Notes digest because you opted in on Adroit Consulting.
+        <a href="${escapeHtml(unsubscribeUrl)}" style="color: #2563eb; text-decoration: underline;">Unsubscribe</a>
         &middot;
-        <a href="${safeSettingsUrl}" style="color: #2563eb; text-decoration: underline;">Manage preferences</a>
+        <a href="${escapeHtml(settingsUrl)}" style="color: #2563eb; text-decoration: underline;">Manage preferences</a>
       </p>
     </div>
   `;
 }
 
 /**
- * Send a branded new-post notification email via Resend with RFC 8058
+ * Send a branded weekly Field Notes digest email via Resend with RFC 8058
  * one-click List-Unsubscribe headers.
  */
-export async function sendNewPostEmail(
-  options: PostEmailSendOptions,
+export async function sendWeeklyDigestEmail(
+  options: WeeklyDigestSendOptions,
 ): Promise<PostEmailSendResult> {
+  if (options.posts.length === 0) {
+    return { sent: false, resendId: null };
+  }
+
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     console.warn(
@@ -204,9 +326,9 @@ export async function sendNewPostEmail(
       body: JSON.stringify({
         from,
         to: [options.to],
-        subject: buildNewPostEmailSubject(options.post),
-        text: buildNewPostEmailText(options.post, options.unsubscribeToken, templateOpts),
-        html: buildNewPostEmailHtml(options.post, options.unsubscribeToken, templateOpts),
+        subject: buildWeeklyDigestSubject(options.posts),
+        text: buildWeeklyDigestText(options.posts, options.unsubscribeToken, templateOpts),
+        html: buildWeeklyDigestHtml(options.posts, options.unsubscribeToken, templateOpts),
         headers: {
           "List-Unsubscribe": `<${oneClickUrl}>`,
           "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",

@@ -18,7 +18,7 @@ describe("UnsubscribeClient", () => {
 
     expect(screen.getByText("Invalid unsubscribe link")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Unsubscribe from new post emails" }),
+      screen.queryByRole("button", { name: "Unsubscribe from weekly digest emails" }),
     ).toBeNull();
     expect(screen.getByRole("link", { name: "Go to Settings" })).toHaveAttribute(
       "href",
@@ -38,12 +38,14 @@ describe("UnsubscribeClient", () => {
     render(<UnsubscribeClient token={SAMPLE_TOKEN} />);
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Unsubscribe from new post emails" }),
+      screen.getByRole("button", { name: "Unsubscribe from weekly digest emails" }),
     );
 
     await waitFor(() => {
       expect(
-        screen.getByText("You have been unsubscribed from new Field Notes emails."),
+        screen.getByText(
+          "You have been unsubscribed from the weekly Field Notes digest.",
+        ),
       ).toBeInTheDocument();
     });
 
@@ -74,7 +76,7 @@ describe("UnsubscribeClient", () => {
     render(<UnsubscribeClient token={SAMPLE_TOKEN} />);
 
     const button = screen.getByRole("button", {
-      name: "Unsubscribe from new post emails",
+      name: "Unsubscribe from weekly digest emails",
     });
     fireEvent.click(button);
 
@@ -83,14 +85,16 @@ describe("UnsubscribeClient", () => {
     });
 
     const retryButton = screen.getByRole("button", {
-      name: "Unsubscribe from new post emails",
+      name: "Unsubscribe from weekly digest emails",
     });
     expect(retryButton).not.toBeDisabled();
 
     fireEvent.click(retryButton);
     await waitFor(() => {
       expect(
-        screen.getByText("You have been unsubscribed from new Field Notes emails."),
+        screen.getByText(
+          "You have been unsubscribed from the weekly Field Notes digest.",
+        ),
       ).toBeInTheDocument();
     });
   });
