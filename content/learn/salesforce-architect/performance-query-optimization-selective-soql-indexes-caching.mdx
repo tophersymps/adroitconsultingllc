@@ -101,6 +101,12 @@ The result: the dashboard query is now selective and uses an index, so the scan 
 
 ![The six fix steps follow the measure-then-index method: identify the slow query, check it against the query plan, measure selectivity with a grouped count, index only the selective territory field, use a two-column index for the sort, and cache the stable lookup lists.](</diagrams/performance-query-optimization-selective-soql-indexes-caching/4-worked-example-case-dashboard.png>)
 
+### The pitfall to avoid
+
+**Assuming an indexed field means an indexed query.** Two failures share this root. The first is writing a filter on an indexed field with an operator the optimizer will not use. `Name != ''` is on an indexed field and is still non-selective, because it matches nearly everything and uses a negative operator. [^7] The field was never the problem. The operator and the selectivity were. The second failure is indexing a low-cardinality field and declaring victory, when the optimizer bypasses it because the filter matches too much of the table. [^2]
+
+The reverse failure lives in the cache. **Caching without a TTL plan, or caching values that change under you.** Platform Cache evicts by least recently used behavior and has hard size limits. [^4] [^5] If you put values with a long TTL into a tiny partition, or you cache data that your own code mutates elsewhere, you get stale reads and silent evictions. Cache the values that are genuinely stable, size the partition to the data, and let the TTL do the rest.
+
 ### The query optimization sequence in five steps
 
 <Steps>
