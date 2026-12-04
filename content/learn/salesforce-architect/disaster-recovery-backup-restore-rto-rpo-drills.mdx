@@ -10,15 +10,24 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Reliability, Disaster Recovery]
 ---
 
-# Lesson 68: Disaster Recovery: Backup, Restore, RTO, RPO, and Drills
-
 A backup you have never restored is not a backup, it is a hope. That is the sentence this lesson hangs on. Most orgs have some copy of their data taking up space somewhere, and most have no idea whether that copy can bring the business back if the data is gone. This lesson is about closing that gap. It defines disaster recovery, separates backup from restore, introduces the two metrics that turn recovery from a feeling into a contract, walks the native Salesforce tooling, and explains why drills are the part most orgs skip and the part that matters most.
 
 The Salesforce system architect exam tests recovery thinking directly. A scenario will describe a business, name the critical data and the acceptable downtime, and expect you to pick the design that meets those targets. That is not a memorization question. It is a question about whether you can translate a business need into an RTO and an RPO, then wire the right backup and restore mechanisms to them. This lesson hands you that translation.
 
+<TLDR>
+
+- Separate backup from restore: storing files does not prove you can recover relationships and records within business limits.
+- Set measurable RTO and RPO targets per business capability with stakeholder approval, never uniformly across the whole org.
+- Match every target to a capable mechanism, pairing platform resilience with Data Export Service, Backup and Recover, or event replication.
+- Prove targets with timed restore drills to a sandbox and keep runbooks updated beyond a single architect.
+
+</TLDR>
+
+## Deep Dive
+
 ![Disaster recovery as a loop: a measurable RTO and RPO drive the backup and restore strategy, and a drill validates both, feeding lessons learned back into the strategy](</diagrams/disaster-recovery-backup-restore-rto-rpo-drills/1-dr-loop.png>)
 
-## Define the terms
+### Define the terms
 
 - **Disaster recovery (DR)**: the organized set of procedures and infrastructure that restore a system to normal operation after a disruptive event. [^1]
 - **Recovery time objective (RTO)**: the acceptable time between a disruption and the restoration of a business process to its operating level. [^3] Salesforce's Well-Architected framework describes it as how quickly recovery must happen for a given capability. [^1]
@@ -30,7 +39,7 @@ The Salesforce system architect exam tests recovery thinking directly. A scenari
 
 The two objectives anchor everything. RTO is about time to recover. RPO is about how much data you are willing to lose in the process. An org that sets neither has no way to know whether a backup is good enough, whether a restore is fast enough, or whether money is being wasted on protection it does not need. The Well-Architected framework flags the undefined case as an anti-pattern: a system described as "reliable" with no measurable RTO or RPO gives the team nothing to build against and the business nothing to hold them to. [^1]
 
-## Backup versus restore, and why the distinction decides recovery
+### Backup versus restore, and why the distinction decides recovery
 
 Backup is the storage side. Restore is the retrieval side. They feel like halves of one thing, and every org does the first half. The second half is where recovery lives or dies.
 
@@ -38,7 +47,7 @@ Consider the common failure. An org runs weekly exports, keeps them in a shared 
 
 The test of a backup strategy is not whether the files exist. It is whether you can bring the business back from them, within the agreed time, losing no more than the agreed amount of data. That is why the next two metrics matter: they give the restore a finish line.
 
-## RTO and RPO: the contract recovery is built on
+### RTO and RPO: the contract recovery is built on
 
 Recall the definitions. RTO is the maximum acceptable time from disruption to restored operation. RPO is the maximum acceptable data loss in time. Salesforce's Well-Architected framework is explicit that these must be set per business capability rather than uniformly across the whole org, and that they require business stakeholder approval. [^1] A uniform "everything must recover in an hour" target is itself an anti-pattern, over-investing in non-critical systems and under-investing in critical ones. [^1]
 
@@ -62,13 +71,13 @@ There is also a platform baseline to respect. The framework notes that a solutio
 
 ![RTO versus RPO mapped to capability: revenue-critical gets minutes to an hour RTO and near-zero RPO, while historical reporting tolerates days of both. Each target points to a backing mechanism, from event streaming down to scheduled exports](</diagrams/disaster-recovery-backup-restore-rto-rpo-drills/2-rto-rpo-buckets.png>)
 
-## What the Salesforce platform already does for you
+### What the Salesforce platform already does for you
 
 Before designing customer-side recovery, understand what the platform provides underneath. Salesforce runs each instance from multiple geographically diverse data centers, so no single site is a point of failure. [^4] On first party infrastructure, an org is actively served from one data center with transactions replicated asynchronously to a paired ready instance in a separate location, and Salesforce regularly conducts site switches between the active and ready locations for maintenance, compliance, and disaster recovery. [^4] On Hyperforce, the model is active across multiple availability zones, with database replication keeping data consistent, and Salesforce runs proactive game days and chaos engineering exercises, including simulated availability zone failures, to validate resilience. [^4] [^5]
 
 What this means for an architect: the platform handles the infrastructure-level disaster, the kind where a single machine, facility, or region fails. That resilience is not a substitute for your own backup and restore discipline. It protects against platform failure, not against the failures that actually destroy customer data: destructive changes, bad integrations, accidental deletion, corruption from a broken migration. You still own the data-level recovery, and that is what this lesson is really about.
 
-## Native recovery tooling: Data Export Service
+### Native recovery tooling: Data Export Service
 
 The built-in, zero cost option is the Data Export Service. Your org can generate backup files of its data on a weekly or monthly basis depending on your edition. [^6] The files come as comma separated value exports, essentially the same shape a data loader uses. Two constraints matter for planning.
 
@@ -78,7 +87,7 @@ The second is the download window and what is inside. Export files are available
 
 The mechanical role of Data Export Service is a baseline, not a recovery solution for critical data. Use it for what it fits: an off-platform copy with a coarse RPO, for data where losing up to a week is acceptable. For customer records and transactions you will pair it with something faster.
 
-## Backup and Recover: the point in time restore layer
+### Backup and Recover: the point in time restore layer
 
 When the RPO requires more than a weekly or monthly export, the platform's answer is Backup and Recover (backed by Own), which you add as a service. [^2] The direction of travel is the important part. It creates daily backups, independently stored, and it can back up data, attached files, metadata, managed packages, and sandboxes. [^2] That upends the RPO floor: instead of a week, you get daily, and the independent storage means the backup survives even the failure of the org it protects.
 
@@ -88,7 +97,7 @@ Here is the honest framing rather than a product pitch. No matter the tool, the 
 
 ![Choosing the backup mechanism from the RPO: near zero data loss needs a replication layer, hours tolerates a scheduled sync and daily backup, days accepts a data export, and a whole org point in time restore calls for a backup service. Never back an aggressive target with a coarse mechanism](</diagrams/disaster-recovery-backup-restore-rto-rpo-drills/4-mechanism-choice.png>)
 
-## Drills: the part everybody skips
+### Drills: the part everybody skips
 
 A backup is only as real as the restore you have actually performed. The Well-Architected framework is unambiguous: backup validation means quarterly restore drills to a Full Sandbox or Developer environment, with restore procedures documented in runbooks, precisely so that test restoration validates backup integrity and completeness before a disaster happens, not after. [^1] It also recommends quarterly partial restore tests for metadata, specific objects, and file subsets, and an annual full recovery drill that restores a complete environment. [^1] After every test, the lessons learned get documented and the runbooks get updated. [^1]
 
@@ -100,7 +109,7 @@ Finally, the knowledge needs a home beyond one person. The framework flags disas
 
 ![The drill loop: schedule a restore drill to a sandbox, execute it under timed conditions, measure the achieved RTO against target, validate data loss against the RPO, then update the runbook with lessons learned](</diagrams/disaster-recovery-backup-restore-rto-rpo-drills/3-drill-loop.png>)
 
-## Worked example: recovery targets for a payments org
+### Worked example: recovery targets for a payments org
 
 A payments company processes merchant onboarding, runs a customer ledger, and keeps a support CRM on Salesforce. The architect must decide what to protect and how hard.
 
@@ -110,9 +119,61 @@ Then wire each target to a mechanism. The merchant ledger gets a Backup and Reco
 
 Now the part that makes the design real. The architect schedules a quarterly restore drill: refresh a Full Sandbox, restore the ledger and support objects from the daily backup into it, time the whole recovery under a stopwatch, and compare the achieved time against the one hour target. [^1] The first drill shows the restore finishes in three hours and that Change Data Capture only covered the two expected objects rather than all ledger fields. Two honest findings, both worth more than a year of unexamined backups. The runbook is updated and the replication scope fixed, before any of it matters for real. [^1]
 
-## The pitfall to avoid
+### The recovery design sequence in five steps
 
-**Protecting the platform while never testing the data.** The whole lesson distills to this. An org can have everything on paper: exports scheduled, a backup service purchased, a diagram of replication flows. None of it is recovery until a drill proves the backups restore within the target RTO and lose no more than the RPO. [^1] The anti-patterns that bite are all the same shape: commitments with no mechanism, mechanisms with no testing, and knowledge held by one person who documented nothing. [^1] Set measurable targets per capability, back each target with a mechanism, then run drills that time the recovery and validate the data loss. Update the runbook after every drill, do the whole thing again next quarter, and the plan stays honest. That is the difference between architecture that protects the business and a folder of files that resembles one.
+<Steps>
+
+<Step title="Classify capabilities with RTO and RPO">
+
+Assign measurable RTO and RPO targets per business capability with stakeholder sign-off instead of applying one uniform org-wide promise.
+
+</Step>
+
+<Step title="Separate platform HA from data recovery">
+
+Rely on multi-data-center and Hyperforce replication for infrastructure failures, while designing your own backup and restore layer for destructive changes, bad integrations, and accidental deletion.
+
+</Step>
+
+<Step title="Match backup mechanisms to RPO limits">
+
+Pair weekly or monthly Data Export Service copies for coarse needs with daily Backup and Recover snapshots or Change Data Capture and event streaming for tighter RPOs.
+
+</Step>
+
+<Step title="Document step-by-step recovery runbooks">
+
+Write down exact restore procedures, object dependencies, and ownership so recovery never depends on one architect's memory under stress.
+
+</Step>
+
+<Step title="Run timed sandbox drills and update runbooks">
+
+Execute quarterly partial restores and annual full recovery drills in a sandbox, measuring achieved RTO and actual data loss against targets, then revise the runbook.
+
+</Step>
+
+</Steps>
+
+**Recovery mechanisms compared by RPO reach and operational scope**
+
+| Mechanism | Achievable RPO | Scope and key constraint |
+| --- | --- | --- |
+| Platform multi-DC / Hyperforce HA | Infrastructure failover only | Protects against site or availability zone failure, not data deletion or bad migrations |
+| Data Export Service | Weekly (7 days) or monthly (29 days) | Zero cost CSV export; 48-hour download window and excludes the Recycle Bin |
+| Backup and Recover | Daily with point-in-time restore | Independently stored across regions for data, files, metadata, packages, and sandboxes |
+| Change Data Capture / event replication | Near-zero (minutes to seconds) | Covers customer records and financial transactions; object scope must be verified in drills |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Protecting the platform while never testing the data.** An org can have exports scheduled, a backup service purchased, and replication diagrams drawn, yet none of it is recovery until a timed sandbox drill proves the backups restore within the target RTO and lose no more than the RPO. [^1]
+- **Setting uniform or unbacked recovery targets.** Promising a uniform one-hour RTO everywhere wastes protection on low-value tools, while promising a 15-minute RTO with four-hour manual restores or zero RPO on daily backups creates commitments no mechanism can meet. [^1]
+- **Relying on Data Export Service for accidental deletion recovery.** Export files disappear after the 48-hour download window and exclude the Recycle Bin, while manual data loader exports are inconsistent, incomplete, and unaudited. [^1] [^7]
+- **Concentrating recovery knowledge in a single architect.** Undocumented recovery plans tested only by one expert fail under real incident stress if that person is unavailable or has left. [^1]
+
+</Callout>
 
 ## Try it
 
@@ -121,6 +182,17 @@ Now the part that makes the design real. The architect schedules a quarterly res
 3. A client wants a near-zero RPO on financial records with backups they already take daily. Is the daily backup sufficient by itself, and what must be added? *(Answer: no. Daily backups cap the RPO at a day. Near-zero RPO needs a replication mechanism such as asynchronous event streaming or Change Data Capture, not just a more frequent backup.)* [^1]
 4. Your runbook claims a two hour RTO, but no one has ever timed a restore. What does the Well-Architected framework say you should do? *(Answer: run a drill. Validate the RTO under timed conditions, measure the achieved time against the target, and compare actual data loss to the RPO. A claim no drill has proven is an untested target.)* [^1]
 5. A destructive change corrupts a set of records, and the team discovers a backup exists but the only person who understood the restore procedure left the company. What failed, beyond the backup? *(Answer: knowledge transfer. Recovery knowledge concentrated in one person who documented nothing, and no drill performed by other backup personnel, so the procedure was never validated and is not usable under stress.)* [^1]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Backup stores a copy, whereas restore proves you can bring records and relationships back within business limits.
+- RTO and RPO must be defined per business capability, approved by stakeholders, and backed by an architecture that can meet them.
+- Salesforce platform high availability protects against infrastructure failure, not against accidental deletion, bad integrations, or broken migrations.
+- Quarterly partial drills, annual full drills, and living runbooks shared beyond one person are what keep a recovery plan honest.
+
+</KeyTakeaways>
 
 ## What's next
 

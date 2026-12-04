@@ -10,13 +10,22 @@ readTime: "15 min read"
 tags: [API Management, Gateway, Rate Limiting, Versioning, Observability, Salesforce]
 ---
 
-## Lesson 72: API Management: Gateway, Throttling, Versioning, and Observability
-
 Lesson 26 showed you how to design a single REST integration: which version to pin, how to page, when to go bulk. Lesson 71 covered moving event streams at scale. This lesson steps back from the individual request and asks a different question: how do you run a whole population of APIs so that their consumers behave, their versions survive releases, and their failures are visible while they happen?
 
 That is API management. It is the operational layer that sits between "I built an endpoint" and "my org runs a portfolio of integrations without surprise." Four ideas carry most of the weight, and this lesson is built around them: the gateway that controls who reaches your APIs and how, throttling that protects the platform from any single consumer, versioning that lets an API change without breaking its tenants, and observability that tells you what is actually happening.
 
-## What API management actually governs
+<TLDR>
+
+- Enforce authentication, routing, and per-consumer rate caps as far out at the gateway boundary as possible so noisy callers get `429` rejections before touching your shared Salesforce API allocation.
+- Protect org stability across all three Salesforce API limits (concurrent 20-second requests, 10-minute REST/SOAP timeouts, and the rolling 24-hour shared request allocation).
+- Treat every API version as an immutable contract: bump major versions for breaking changes, add backward-compatible fields in minor versions, and retire old versions on a published deprecation window.
+- Combine `Sforce-Limit-Info` / `/limits/` telemetry with Event Monitoring (`EventLogFile` and streaming events) and assign thresholds and owners to key signals before an outage occurs.
+
+</TLDR>
+
+## Deep Dive
+
+### What API management actually governs
 
 API management is the discipline of controlling who calls an API, how many times, with which version, and whether anyone notices when it misbehaves. It is not one product or one setting. It is a set of decisions made consistently, the way an architect runs a network of roads rather than builds a single lane.
 
@@ -24,7 +33,7 @@ Think about what an API without management looks like. Any consumer can hit any 
 
 Salesforce does not hand you a single switch called "API management." It gives you the pieces: a gateway (the platform itself is the entry point to your data), limits you can control and observe, versioning rules you choose to follow, and event logs you can stream and query. The architect's job is to assemble these into a policy that makes sense for one org. A small org with two integrations does not need the machinery a large org with hundreds of consumers needs, but the categories are the same.
 
-## The gateway: a single controlled entry point
+### The gateway: a single controlled entry point
 
 An API gateway is the component that sits in front of one or more APIs and handles the concerns every consumer faces the same way: authentication, authorization, rate limiting, routing, and logging. Instead of each endpoint reinventing who is allowed in and how much they can send, the gateway applies one policy at the front door. It is the difference between each store having its own bouncer and one bouncer who checks everyone at the door and then points them to the right counter.
 
@@ -36,7 +45,7 @@ The governing rule is to put policy at the boundary. Authentication and rate lim
 
 ![A gateway sits between consumers and the Salesforce org: per-consumer caps (2,000 and 200 requests an hour) live in the gateway, and a noisy tenant is refused with a 429 at the boundary so the org's shared allocation is spent only on accepted traffic.](</diagrams/api-management-gateway-throttling-versioning-observability/1-gateway-single-entry-point.png>)
 
-## Throttling and rate limiting: protecting the shared resource
+### Throttling and rate limiting: protecting the shared resource
 
 Throttling is the act of limiting how much traffic moves through a system to protect it from overload. Rate limiting is the specific mechanism: a rule that caps requests per unit of time, per consumer. An architect throttles so that one tenant cannot degrade the service for everyone else, and so that a burst does not push the org past a limit it cannot buy its way out of.
 
@@ -48,7 +57,7 @@ That total allocation is enforced on the sum of all calls to the org, not per us
 
 The number that matters when you are planning is not the total, because it scales with licenses and purchased add-ons. Two numbers you can check are the daily figure shown in Setup and the remaining amount in the `Sforce-Limit-Info` response header that comes back on REST calls. [^1] That header turns "mysterious 403s at 2 PM" into a number you can graph before you collide with the ceiling. The picture to hold in your head is a bucket with a fill line: every integration pours in, the line is shared, and a gateway in front of the org is your only cheap way to stop a single faucet from overflowing the whole bucket.
 
-## Versioning: change without breaking your tenants
+### Versioning: change without breaking your tenants
 
 Lesson 26 taught the mechanics: the API version lives in the request path, pins behavior, and old versions expire on a published schedule. This lesson looks at versioning as policy, because the decisions around when to add, change, and retire a version are management decisions, not coding decisions.
 
@@ -62,7 +71,7 @@ Two mistakes are common and worth naming. The first is pretending breaking chang
 
 ![Versioning as policy: a major bump covers breaking changes like field names and response shapes, a minor bump adds backward compatible features, a patch fixes bugs, and old versions move through a deprecation window before being retired on a date, so two consumers on different versions each keep the semantics they coded against.](</diagrams/api-management-gateway-throttling-versioning-observability/3-versioning-retirement.png>)
 
-## Observability: proving an API works, not hoping it does
+### Observability: proving an API works, not hoping it does
 
 Observability is the ability to answer the question "what is happening with my APIs right now" from data, rather than from guesswork or from a consumer calling to complain. It is the layer that converts an API you suspect works into one you can show working, and the layer that finds a slow consumer before the allocation is gone.
 
@@ -72,7 +81,7 @@ What you get from Event Monitoring is the answer to different questions than the
 
 The architect's discipline is to decide what you will watch before you need to watch it. Name the handful of signals that matter for each API: allocation remaining, error rate, top consumer by call count, and longest-running request. Give each a threshold and an owner. A dashboard that shows your three most important endpoints against their remaining allocation, rebuilt on the limits resource and the event logs, is the difference between catching a problem when it is a trend and catching it when it is an outage.
 
-## Worked example: an inventory sync API under management
+### Worked example: an inventory sync API under management
 
 Here is the picture pulled together. Suppose you run a public inventory API that lets retailers read stock levels and submit daily replenishment feeds through a custom Apex REST endpoint. Your org runs several other integrations, and all of them draw from the same shared API allocation.
 
@@ -84,6 +93,62 @@ For observability, you build a dashboard against the limits resource and the eve
 
 Each piece depends on the others. The gateway needs the version paths to route on. Throttling needs the observability to tell you the cap is being hit. Versioning needs the observability to prove the old version is aging out on schedule. Run all four and you have an API you own, rather than an endpoint you hope stays quiet.
 
+### The API management design sequence in five steps
+
+<Steps>
+
+<Step title="Establish the gateway boundary">
+
+Configure connected apps, profiles, and permission sets for baseline org access, and place an external gateway like MuleSoft, Kong, or Apigee in front when per-consumer rate caps are needed.
+
+</Step>
+
+<Step title="Set per-consumer rate and burst limits">
+
+Protect the org's shared 24-hour API allocation and 25-request concurrency ceiling by rejecting over-budget consumers at the gateway with `429 Too Many Requests`.
+
+</Step>
+
+<Step title="Lock the versioning and retirement policy">
+
+Pin consumers to explicit version paths, preserve existing behavior inside each version, use major bumps for breaking shape changes, and enforce published deprecation windows.
+
+</Step>
+
+<Step title="Instrument capacity and event signals">
+
+Monitor `Sforce-Limit-Info` headers and the `/limits/` resource for remaining quota alongside Event Monitoring (`EventLogFile` and streaming events) for caller identity and failure patterns.
+
+</Step>
+
+<Step title="Assign thresholds and response owners">
+
+Attach numeric alert thresholds and named owners to allocation remaining, error rate, top consumer volume, and longest-running requests before an incident hits.
+
+</Step>
+
+</Steps>
+
+**API management pillars and Salesforce enforcement**
+
+| Pillar | Built-in Salesforce mechanism | When to add external tooling |
+| --- | --- | --- |
+| Gateway | Connected apps, profiles, permission sets, and `/services/data/vXX.X/` endpoints | Add MuleSoft, Kong, or Apigee when you need per-consumer caps or pre-org `429` rejection |
+| Throttling | Concurrent request cap (25 prod/sandbox, 5 Dev/trial), 10-min timeout, 24-hour total allocation | Needed externally because Salesforce enforces total org limits rather than per-partner quotas |
+| Versioning | Explicit URL version path pinning and Salesforce API retirement schedule | Apply the same major/minor contract and deprecation window policy to custom Apex REST APIs |
+| Observability | `Sforce-Limit-Info` header, `/limits/` resource, and Event Monitoring (`EventLogFile`) | Stream logs to Splunk, New Relic, or CRM Analytics for cross-system alerting |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Letting noisy tenants drain the shared org allocation.** Because Salesforce's rolling 24-hour API allocation is shared across REST, SOAP, Bulk, Bulk 2.0, and most Connect APIs, omitting per-consumer gateway caps lets one runaway retry loop starve every other integration. [^1]
+- **Making breaking changes inside an existing version.** Altering field names, response shapes, or filter semantics without bumping the major version betrays the version contract and silently breaks existing consumers.
+- **Adding versions without a retirement schedule.** Never deprecating old versions forces the team to maintain outdated code paths indefinitely and blocks clean security or schema evolution. [^2]
+- **Monitoring capacity without caller-level event logs.** Watching only remaining allocation tells you when the bucket is draining, not which partner, endpoint, or permission change caused the 2 AM failure; pair `/limits/` with Event Monitoring signals and named owners. [^3] [^5]
+
+</Callout>
+
 ## Try it for yourself
 
 Pick one API that your org actually exposes: a custom Apex REST endpoint, a Connect REST resource, or a third-party API you consume. Write a one-page API management plan for it with four sections, each driven by a concrete choice.
@@ -94,6 +159,17 @@ Pick one API that your org actually exposes: a custom Apex REST endpoint, a Conn
 4. Observability. Which three signals will you watch, which tool holds them, and what number triggers a call to the consumer's team?
 
 If you cannot fill in any section with a specific answer, that gap is exactly what this lesson is pushing you to close. The value is in having the policy written down before the 2 AM incident forces you to invent it.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- API management is an operational policy layer spanning gateway boundaries, throttling, versioning, and observability across your integration portfolio.
+- Push authentication and per-consumer rate limiting to an external gateway whenever different partners need separate budgets so rejected calls never spend your org's shared 24-hour API allocation.
+- Keep every published API version immutable, reserve major bumps for breaking changes, and enforce scheduled deprecation windows so old versions retire cleanly.
+- Pair `Sforce-Limit-Info` and `/limits/` capacity telemetry with Event Monitoring logs (`ApiEventStream`, `ApiAnomalyEvent`, `ConcurLongRunApexErrEvent`, `BulkApiResultEvent`) backed by clear thresholds and owners.
+
+</KeyTakeaways>
 
 ## What's next
 

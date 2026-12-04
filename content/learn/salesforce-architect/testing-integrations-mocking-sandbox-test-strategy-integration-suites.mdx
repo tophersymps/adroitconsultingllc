@@ -10,15 +10,24 @@ readTime: "12 min read"
 tags: [Architecture, Testing, Integrations]
 ---
 
-# Lesson 29: Testing Integrations: Mocking, Sandbox Test Strategy, and Integration Test Suites
-
 Lesson 28 showed how to design a high-volume event stream that stays inside its allocations. This lesson turns the lens around and asks how you prove that the integrations from the last several lessons actually behave the way you drew them. An integration has two halves you do not control equally. You control your Apex, your triggers, your flows. You do not control the external REST service, the downstream ERP, or the vendor API. That asymmetry is the whole problem of integration testing, and the entire discipline is about managing it.
 
 The short version: mock the callout to test your code in isolation, use a sandbox to test against realistic data and real platform behavior, then assemble integration test suites that prove the seams between systems hold. Those three are not alternatives. They are the bottom, middle, and top of the same strategy, and an architect who skips one ends up with a deployment that fails in a way unit tests never saw coming.
 
+<TLDR>
+
+- Real HTTP callouts do not execute in Apex test context, so `HttpCalloutMock` and the Stub API encode expected success, error, and malformed contracts for fast unit tests.
+- Match each test layer to the right sandbox: Developer sandboxes for fast iteration, Partial Copy for data-dependent integration suites, and Full only for load and staging.
+- Follow the test pyramid with many isolated unit tests, targeted integration suites that exercise real or emulated seams, and few brittle end-to-end tests.
+- Wrap test execution in `Test.startTest()` and `Test.stopTest()` after creating test data so async jobs flush synchronously under fresh governor limits.
+
+</TLDR>
+
+## Deep Dive
+
 ![The three layers of an integration test strategy: integration test suites at the top, sandbox in the middle, and mocking the callout at the bottom, each catching what the layer below it cannot](</diagrams/testing-integrations-mocking-sandbox-test-strategy-integration-suites/1-three-layer-strategy.png>)
 
-## Define the terms
+### Define the terms
 
 - **Mock**: a stand-in object that returns scripted responses instead of calling the real dependency. In Apex, you provide a class that implements `HttpCalloutMock` and return whatever fake `HttpResponse` the test needs. [^1]
 - **Stub**: a broader version of the same idea, used to fake whole Apex classes when the code under test depends on another class rather than on an HTTP call. The Apex Stub API generates a stub at runtime as an anonymous subclass and lets you define its behavior. [^2]
@@ -31,13 +40,13 @@ The short version: mock the callout to test your code in isolation, use a sandbo
 - **Sandbox template**: a saved selection of records and setup that a Partial Copy or Full sandbox refresh uses to decide which data to bring across. [^3]
 - **Test.startTest() and Test.stopTest()**: the calls that wrap the actual exercise of code being tested, giving that section a fresh set of governor limits and running queued asynchronous work synchronously. [^7]
 
-## The problem mocking solves: you cannot hit the real service
+### The problem mocking solves: you cannot hit the real service
 
 The most important constraint in Apex integration testing is that real callouts do not happen in test context. When an HTTP callout is invoked while a test is running, the callout is not made. Instead the runtime returns whatever your mock provided. [^1] Think about what that does to your options. A test that simply calls `Http.send()` against your real integration endpoint would get nothing back, or would fail, because the platform refuses to make the network call. So you have to decide, before you write a single assertion, what the external system would have said.
 
 That decision is the real skill. A mock is not a way to make the test pass. It is a way to encode your contract with the external system into the test. You return the success JSON that the API produces for one test. You return the 500 with an error body for another. You return an unexpected schema for a third. Each mock is a small statement about what your code should do given a specific response, and together they are the closest thing you have to a specification of the seam.
 
-### Mock the HTTP callout
+#### Mock the HTTP callout
 
 Salesforce gives you a direct path for callouts. You write a class that implements `HttpCalloutMock` and defines a `respond` method, which returns the fake `HttpResponse`. Then you register it with `Test.setMock(HttpCalloutMock.class, yourMock)` before the code runs. From that point, any HTTP callout in the test receives your response instead of a real network reply. [^1]
 
@@ -45,7 +54,7 @@ There are two practical habits worth keeping. First, vary the responses. A singl
 
 A note on naming, because it matters on the exam and in teams. A mock and a stub are related but not identical. A stub returns canned data and you do not assert on how it was used. A mock goes one step further and verifies behavior, for example that a given method was called with specific arguments. The Salesforce Stub API can serve both roles. [^2] For the exam, keep the split clean: a stub provides data, a mock verifies interaction.
 
-### Mock whole classes with the Stub API
+#### Mock whole classes with the Stub API
 
 Callouts are not the only dependency you need to fake. Your Apex class might depend on another class in your own codebase, a wrapper around a legacy system, a service layer, or a class with complex setup. The Apex Stub API lets you generate a runtime stub of any class and define how its methods behave. [^2]
 
@@ -55,7 +64,7 @@ That is exactly what ApexMocks, the popular open source library, is built on. Ra
 
 There is a hard ceiling you should know before you reach for the Stub API. It cannot mock static methods, private methods, properties, triggers, inner classes, system types, or batchable classes. [^2] Plan your seams around that. Put your testable logic in instance methods on classes you can stub, and keep the static entry points thin.
 
-## The sandbox test strategy: choose the right copy
+### The sandbox test strategy: choose the right copy
 
 Mocking handles the unit layer, where you test code against faked external systems. But there is a whole class of integration behavior that mocks cannot catch: how the platform itself behaves with real data under real governor limits. That is what sandboxes are for, and the choice of sandbox type is an architectural decision, not an admin task.
 
@@ -69,7 +78,7 @@ The mistake to avoid is treating every sandbox as interchangeable. Refreshing a 
 
 One more habit, and it connects sandboxes to mocks. Unit tests in Apex should not depend on data in the org at all. Salesforce's testing best practices say to create the data the test needs in the test class, and to create it before `Test.startTest`, so tests do not rely on data in a particular organization. [^6] The sandbox is a place to run your full suite against realistic data and to validate deployments. It is not a crutch for a test that forgot to set up its own data. Keep tests self-contained, and the sandbox becomes a staging area for integration verification rather than a dependency of every test.
 
-## Integration test suites: prove the seams
+### Integration test suites: prove the seams
 
 Mocks prove each unit behaves against a faithful fake. Sandboxes prove the platform behaves with real data. The third layer, integration test suites, proves that the seams between the pieces hold. Recall the definition: an integration test takes a small group of units, often two, and tests their behavior as a whole. [^5] The unit of work here is not a single method. It is a handshake: your Apex calling out to a service, a trigger reacting to a DML operation that fires a platform event, a flow that reads a record a batch job just wrote.
 
@@ -81,7 +90,7 @@ Two properties decide whether an integration suite is healthy: placement and hon
 
 In Apex, a few mechanics make these suites behave. Wrap the actual exercise of the code in `Test.startTest()` and `Test.stopTest()`. [^7] The code between those two calls runs with a fresh set of governor limits, which is how you test that a batch job or a large callout-heavy operation stays inside its allocations. The same calls make queued asynchronous work run synchronously at `stopTest`, so you can assert on the result of a `@future` method or a batch job without waiting. [^7] And follow the coverage and setup rules from the testing best practices page: cover each branch, test both valid and invalid inputs, exercise bulk behavior with at least 20 records, and use `runAs` to test different user contexts. [^6]
 
-## Worked example: testing a credit check callout
+### Worked example: testing a credit check callout
 
 A lending org exposes a `CreditCheckService` that calls an external bureau and returns a risk score. The architect designs three layers of tests.
 
@@ -95,15 +104,55 @@ A lending org exposes a `CreditCheckService` that calls an external bureau and r
 
 The pattern is the point. The mock makes the logic testable and fast. The sandbox makes the seam with the real service testable and honest. The load run in Full makes the production behavior testable at scale. Each layer catches what the layer below it cannot.
 
-## The pitfalls to avoid
+### Designing a three-layer integration test strategy
 
-**Mocking the thing you are trying to test.** The classic failure is an integration test that mocks the external service and then claims to have verified the integration. It verified your code against a fake, which is a unit test doing its job. It did not verify the seam. If your goal is to prove the two sides agree, you need the real or emulated endpoint in a sandbox. Do not let the word integration on the suite lull you into skipping the actual handshake.
+<Steps>
 
-**Letting mocks and the real service drift.** A mock built once from memory and never rechecked will quietly teach your code a contract the real API does not honor. Sample real responses, shape your mocks from them, and revalidate whenever the vendor changes the API. Google's advice applies here: keep the fast tests many, but keep them honest. [^5]
+<Step title="Unit test callouts and collaborators with doubles">
 
-**One sandbox for everything.** If every test runs in whatever sandbox is free, you cannot tell which results are real and which are artifacts of missing data. Match the sandbox type to the need: Developer for iteration, Partial Copy for data-dependent integration tests, Full only for the load and staging work that requires the full replica. [^3]
+Implement `HttpCalloutMock` for success, error, timeout, and malformed JSON responses, and stub internal collaborator classes through instance methods with `System.StubProvider`. [^1] [^2]
 
-**Ignoring test start and stop.** Code that runs outside a `startTest`/`stopTest` block shares the limiting context, so a test that should verify a batch job or a callout-heavy path under its own limits will silently not do so. Wrap the thick part of the test, create the data first, and let `stopTest` flush the async work synchronously. [^7]
+</Step>
+
+<Step title="Isolate test setup and execution boundaries">
+
+Create all required records inside the test class before `Test.startTest()`, then wrap the integration call or batch run before `Test.stopTest()` so async jobs flush under fresh governor limits. [^6] [^7]
+
+</Step>
+
+<Step title="Verify real seams in a Partial Copy sandbox">
+
+Apply a sandbox template to bring realistic data into a Partial Copy sandbox and run integration suites against live or emulated vendor endpoints to catch contract drift. [^3]
+
+</Step>
+
+<Step title="Run load and staging checks in a Full sandbox">
+
+Reserve the Full sandbox for scripted performance and callout-volume verification before release, keeping slow end-to-end tests focused on high-value user journeys. [^3] [^5]
+
+</Step>
+
+</Steps>
+
+**Salesforce sandbox types and their integration testing roles**
+
+| Sandbox type | What it copies from production | Best-fit testing layer |
+| --- | --- | --- |
+| Developer | Configuration and metadata only | Fast daily development and mocked Apex unit tests [^3] |
+| Developer Pro | Metadata with larger data allowance for loaded records | Data-dependent customization tests without a full refresh [^3] |
+| Partial Copy | Metadata plus a template-defined subset of records | Integration suites verifying real data shape and seams [^3] |
+| Full | Complete replica of records, attachments, and metadata | Load testing, performance testing, and pre-release staging [^3] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Mocking the thing you are trying to test.** An integration test that mocks the external service only verifies your code against a fake, which is a unit test rather than seam verification. If your goal is to prove the two sides agree, run against the real or emulated endpoint in a sandbox.
+- **Letting mocks and the real service drift.** A mock built once from memory and never rechecked quietly teaches your code a contract the real API does not honor. Sample real responses, shape mocks from them, and revalidate whenever the vendor changes the API. [^5]
+- **One sandbox for everything.** Running tests in whichever sandbox happens to be free blurs real failures with missing-data artifacts. Match the sandbox to the layer: Developer for iteration, Partial Copy for data-dependent integration tests, and Full for load and staging work. [^3]
+- **Ignoring test start and stop.** Code outside `Test.startTest()` and `Test.stopTest()` shares the setup limit context and misses synchronous async flushing, so create test data first and wrap the thick exercise in `startTest`/`stopTest`. [^7]
+
+</Callout>
 
 ## Try it
 
@@ -115,6 +164,17 @@ A healthcare org's `ClaimSubmissionService` calls an external clearinghouse to s
 4. Where do you run the load test that verifies callout limits under high claim volume? *(Only a Full sandbox, which is where Salesforce supports performance and load testing.)* [^3]
 5. A batch job submits a thousand claims per run. How do you test that it stays inside its governor limits and completes? *(Wrap the exercise in `Test.startTest()` and `Test.stopTest()`, create the thousand records first, and let `stopTest` run the batch synchronously against a fresh limit context.)* [^7]
 6. What is the single line that separates your unit tests from your integration tests? *(Whether a real seam is exercised. Unit tests run the code against a mock; integration tests verify the handshake with the real or emulated endpoint in a sandbox.)* [^5]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A complete integration test strategy combines fast mocked unit tests, Partial Copy seam verification against real or emulated endpoints, and Full sandbox load testing.
+- HTTP callouts are blocked in Apex tests, making `HttpCalloutMock` and `System.StubProvider` essential for encoding realistic success, error, and schema failure contracts.
+- Design testable Apex seams around instance methods because the Stub API cannot mock static methods, private methods, triggers, inner classes, or batchable classes.
+- Keep unit tests self-contained with local data setup and `Test.startTest()` / `Test.stopTest()` boundaries so sandbox runs verify real platform behavior rather than compensating for missing setup.
+
+</KeyTakeaways>
 
 ## What's next
 

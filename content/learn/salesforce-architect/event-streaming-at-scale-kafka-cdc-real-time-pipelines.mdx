@@ -10,22 +10,30 @@ readTime: "14 min read"
 tags: [Salesforce, Architecture, Kafka, Event Streaming, Change Data Capture]
 ---
 
-# Lesson 71: Event Streaming at Scale: Kafka, Change Data Capture, and Real-Time Pipelines
-
 An architect moving a business from nightly batch to real time is really changing the source of truth from a snapshot to a story. A warehouse that refreshes at midnight answers "what is the state of the data now." A streaming pipeline answers "what happened, and in what order" the moment it happened, and lets many consumers read that same story without forking it. This lesson is the machinery behind that change: the append-only log that makes ordering and replay possible, change data capture (CDC) that turns database writes into events, and the real-time pipeline that carries events from one system to another at scale.
 
 This lesson builds directly on lesson 28, which covered streaming with the Pub/Sub API and the event-bus allocations inside a Salesforce org. That lesson handled the low end of volume correctly: one, or a few, tightly-controlled streams. The Salesforce System Architect exam scenario that reaches for Kafka-style infrastructure is the one where volume, ordering, and replay become the deciding constraints, or where Salesforce must feed an external streaming platform that other teams already run. You will be asked to reason about which design keeps order where it matters, which delivery guarantee the architecture actually offers, and how a consumer recovers without losing or double-counting events. That is the reasoning this lesson hands you.
 
+<TLDR>
+
+- Partition topics on the business entity key (such as order ID) so events for that entity stay strictly ordered inside one partition while unrelated entities scale in parallel across partitions.
+- Use CDC when you need a complete, non-invasive stream of committed data changes, and use an explicit Platform Event when downstream consumers need the business intent behind a change.
+- Design consumers to be idempotent or deduplicate on a stable event ID because at-least-once delivery makes duplicate deliveries normal after restarts, and size log retention beyond the worst-case lag of your slowest consumer.
+
+</TLDR>
+
+## Deep Dive
+
 ![Kafka is an append-only committed log grouped into partitions; records inside a partition carry monotonic offsets and a key, related events that share a key land in the same partition and stay ordered, and each partition is read by exactly one consumer in a group](</diagrams/event-streaming-at-scale-kafka-cdc-real-time-pipelines/1-kafka-partitions.png>)
 
-## Define the terms
+### Define the terms
 
 - **Event streaming**: the practice of treating data as an ordered, durable sequence of events that consumers read as a continuous flow, rather than as a static snapshot they poll for. Events are published once and read by any number of subscribers, each holding its own position. [^1]
 - **Change data capture (CDC)**: a technique that records individual row-level changes as they are made to a database or platform, turning each insert, update, and delete into an event that other systems can consume. It is a way to make a transactional source publish its changes without the source writing bespoke integration code. [^2]
 - **Real-time pipeline**: the end-to-end chain that takes a source's events, carries them over a streaming transport, and delivers them to consumers with low latency, usually composed of a capture stage, a buffering stage, and one or more consuming stages. [^1]
 - **Append-only log**: a data structure where producers only ever append records in order, and consumers read forward from a position (an offset) they control. Because nothing is edited in place, any consumer can replay from any earlier position. [^4]
 
-## The log: why streaming platforms are built on an append-only structure
+### The log: why streaming platforms are built on an append-only structure
 
 Every serious streaming platform, Kafka foremost among them, is built on a model that looks nothing like a relational table. It is a log: each topic is a named, ordered sequence of records (events), and producers only append to it. Nothing is updated or deleted in place; a record, once written, is immutable until a retention policy drops it. [^4] That immutability is what makes the whole model work, because it means a consumer never fights another consumer over the data, and it can always read the record stream again from an earlier position.
 
@@ -37,7 +45,7 @@ This is the trade that the exam loves. Global order across all records would req
 
 Each record in a partition receives a monotonically increasing offset, its position in that partition's log. A consumer tracks the offset it has read up to, and that stored position is what makes replay and recovery possible. When a consumer dies, it flushes the offsets it has committed, and on restart it resumes from the highest committed offset rather than from the start. [^1] The retention window limits how far back a consumer may go; records older than the window are deleted, so a consumer that stays down past retention cannot replay the full history. Sizing retention is an architect decision, not a default you inherit.
 
-## Consumer groups: scale and fan-out on the same log
+### Consumer groups: scale and fan-out on the same log
 
 The second half of the Kafka model is how readers consume the log. Consumers are organized into consumer groups. Within a group, each partition is assigned to exactly one consumer at a time. [^4] This does two things at once, and they pull in opposite directions.
 
@@ -49,7 +57,7 @@ The log model has one more property that matters more as you scale. Because cons
 
 ![Consumer groups read the same log at different positions: within a group each partition is read by exactly one consumer for load balancing, while a real-time consumer follows the live tip and a batch consumer replays from an older offset, and neither slows the other because each holds an independent offset](</diagrams/event-streaming-at-scale-kafka-cdc-real-time-pipelines/3-consumer-groups.png>)
 
-## Change data capture: turning row changes into events
+### Change data capture: turning row changes into events
 
 There are two ways a system ends up on a stream. The first is to publish events explicitly, with code that calls a publish API when something happens. The second is change data capture, which removes the dependency on that code.
 
@@ -63,7 +71,7 @@ Salesforce's own version of this is Change Data Capture, an object that publishe
 
 The shape of the change event is worth holding onto. It is delivered with a header naming the entity and the change type for create, update, delete or undelete, a diffFields list naming the fields that changed, and record fields carrying the record's current values after the change. There is no before image in the payload, so a subscriber that needs the prior value must already hold it. [^3][^7] The replay ID is the Salesforce equivalent of the Kafka offset: it is the durable position in the event stream, and it is what makes at-least-once recovery safe, because a subscriber that stores its replay ID and reconnects can resume from exactly where it stopped. [^3]
 
-## The Salesforce connection: getting changes onto an external stream
+### The Salesforce connection: getting changes onto an external stream
 
 The pieces above describe a generic streaming platform. The Salesforce System Architect puzzle is how the two worlds connect: how does an external Kafka cluster or similar platform receive Salesforce's change events?
 
@@ -75,7 +83,7 @@ For higher volume and tighter coupling to a cloud event bus, Salesforce provides
 
 You pick between the two the same way you pick between any integration option: by how much control and operation you want. A relay moves the bridge into the platform and off your plate, at the cost of tying you to the destinations the relay supports and giving you less control over the exact outgoing payload. A custom Pub/Sub client gives you full control over the consumer, the transform, and the destination, at the cost of running and monitoring a process that must stay connected, query for the right events, and honor replay. For either, the connectors you should remember are that the stream source on the Salesforce side is CDC (or platform events) and that the durable position on the Salesforce side is the replay ID, while the destination system has its own offset and its own delivery guarantees.
 
-## Real-time pipelines: delivering the stream to consumers
+### Real-time pipelines: delivering the stream to consumers
 
 With the pieces defined, the real-time pipeline is the assembly. It has four stages, and an architect reasons about each.
 
@@ -93,7 +101,7 @@ The pipeline also inherits the availability reality of every distributed system.
 
 ![A real-time pipeline from Salesforce into a streaming platform: change data capture turns row changes into events, the Pub/Sub API or an event relay carries them over an open connection to a Kafka topic, and both a live real-time consumer and a replay-from-offset batch consumer read the same committed log without slowing each other down](</diagrams/event-streaming-at-scale-kafka-cdc-real-time-pipelines/2-real-time-pipeline.png>)
 
-## Worked example: real-time order replication to a data platform
+### Worked example: real-time order replication to a data platform
 
 A retailer keeps orders in Salesforce and wants every order change visible in its data platform within seconds, so its pricing, inventory, and analytics teams can react live. The architect builds a streaming pipeline.
 
@@ -106,15 +114,61 @@ A retailer keeps orders in Salesforce and wants every order change visible in it
 
 That is the pipeline's value in one scene: one durable stream, multiple independent consumers, each with its own position, serving uses from seconds-latency to nightly batch, with a documented recovery for every failure a consumer can hit.
 
-## The pitfalls to avoid
+### Designing a scalable streaming pipeline in five steps
 
-**Assuming global order.** The exam scenario that says "all order events must be processed in the order they happened" and expects a single ordered topic is usually a trap. Global order means one partition, which caps throughput. The correct design partitions on the business entity and guarantees order only within that entity's key. [^4]
+<Steps>
 
-**Confusing CDC events with business intent.** A change event says what happened to the data. It does not carry the reason, the user, or the intent. If a downstream consumer needs to act on why a case changed, feed it an explicit business event, not a CDC record of the row change. [^2][^3]
+<Step title="Choose CDC or an explicit business event">
 
-**Ignoring the delivery guarantee until it bites.** At-least-once is the default, and it means duplicates are normal. A consumer that cannot tolerate a duplicate but does not deduplicate or make its sink idempotent will count the same event twice. Design for the guarantee up front, not when production shows double-counted orders. [^1][^4]
+Select CDC when downstream systems need committed record state without source-side publish code, and select an explicit platform event when consumers need the business intent behind a change.
 
-**Setting a retention window the slowest consumer cannot meet.** If the slowest batch consumer can be down longer than the retention window, replay becomes impossible and events are permanently lost. Size retention to the lag your slowest legitimate consumer must be able to bridge, and alert when a consumer's lag threatens to exceed it.
+</Step>
+
+<Step title="Select the Salesforce transport bridge">
+
+Use a custom Pub/Sub API subscriber (gRPC and HTTP/2 with binary Avro) for full transform and destination control into platforms like Kafka, or an event relay for native delivery into Amazon EventBridge.
+
+</Step>
+
+<Step title="Partition topics on the ordering entity">
+
+Key each event by the business entity whose sequence must hold (such as order ID) so related events land in one partition while unrelated entities scale in parallel across partitions.
+
+</Step>
+
+<Step title="Assign independent consumer groups and retention">
+
+Give real-time and batch consumers separate consumer groups and offsets so slow readers never block the live tip, and size log retention longer than the slowest consumer's maximum outage.
+
+</Step>
+
+<Step title="Make sinks safe for at-least-once delivery">
+
+Track both the Salesforce replay ID and Kafka consumer offsets for reconnect recovery, and make downstream writes idempotent or deduplicated on a stable event ID.
+
+</Step>
+
+</Steps>
+
+**Capture and transport choices for Salesforce event pipelines**
+
+| Mechanism | Role in pipeline | Key trade-off |
+| --- | --- | --- |
+| Change Data Capture (CDC) | Non-invasive state capture | Captures all row changes with `diffFields` and current values, but carries no before image or business intent |
+| Platform Events | Explicit business event capture | Preserves business reason and custom payload, but requires publish logic at the point of action |
+| Pub/Sub API subscriber | Custom bridge to external streams | Gives full control over transforms and Kafka keying, at the cost of operating a stateful client tracking `ReplayId` |
+| Event Relay | Managed bridge to Amazon EventBridge | Removes forwarder operations from your team, at the cost of supported destinations and payload control |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Assuming global order.** The exam scenario that says "all order events must be processed in the order they happened" and expects a single ordered topic is usually a trap. Global order means one partition, which caps throughput; partition on the business entity and guarantee order only within that entity's key. [^4]
+- **Confusing CDC events with business intent.** A change event says what happened to the data, not the reason, the user, or the intent. If a downstream consumer needs to act on why a case changed, feed it an explicit business event rather than a CDC record of the row change. [^2][^3]
+- **Ignoring the delivery guarantee until it bites.** At-least-once is the default, and it means duplicates are normal. A consumer that cannot tolerate a duplicate but does not deduplicate or make its sink idempotent will count the same event twice. [^1][^4]
+- **Setting a retention window the slowest consumer cannot meet.** If the slowest batch consumer can be down longer than the retention window, replay becomes impossible and events are permanently lost. Size retention to the lag your slowest legitimate consumer must be able to bridge, and alert when lag threatens to exceed it.
+
+</Callout>
 
 ## Try it
 
@@ -123,6 +177,17 @@ That is the pipeline's value in one scene: one durable stream, multiple independ
 3. A business asks for "the reason the case status changed." Does Change Data Capture answer this, and if not, what does? *(Answer: no. CDC records the state change, not the intent behind it. Feed an explicit business intent captured at the point of the action, which on Salesforce is a platform event.)* [^2][^3]
 4. A fast consumer and a slow batch consumer read the same topic. Why does the fast consumer not have to wait for the slow one? *(Answer: consumers hold independent offsets and read different positions in the immutable log. The fast consumer follows the live tip while the batch consumer replays from an older offset, and neither blocks the other.)* [^4]
 5. You are enabling CDC on an object to feed a Kafka cluster. What two delivery positions does the design need to track, and why do they differ? *(Answer: the Salesforce replay ID on the capture side, so a subscriber resumes after a disconnect, and the consumer offset on the streaming side, so each Kafka consumer resumes from where it stopped. They differ because they are the durable positions of two different transports.)* [^3][^4]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Append-only logs split into keyed partitions let a streaming platform guarantee per-entity order inside each partition while scaling throughput across partitions and serving fast and slow consumer groups simultaneously.
+- CDC captures complete row-level changes without source publish code (emitting `diffFields` and current values, though Salesforce CDC has no before image), whereas explicit platform events capture business intent.
+- Between Salesforce and an external stream, choose the Pub/Sub API when you need full transform control into targets like Kafka, or choose an event relay for managed forwarding into Amazon EventBridge.
+- End-to-end resilience pairs Salesforce `ReplayId` tracking and consumer offsets with retention windows sized for slow consumers and idempotent or deduplicated sinks for at-least-once delivery.
+
+</KeyTakeaways>
 
 ## What's next
 

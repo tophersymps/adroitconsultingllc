@@ -10,17 +10,26 @@ readTime: "10 min read"
 tags: [Salesforce, Architecture, Security]
 ---
 
-# Lesson 11: Security Architecture: The Sharing Model, OWD, Role Hierarchy, Sharing Rules, and Manual Sharing
-
 Your integration can write a record to Salesforce, but that says nothing about who can see it. Object permissions say a user *may* touch Accounts; the sharing model says which Accounts. Get the sharing model wrong and the result is either a sales team that can't see its own territory or, worse, a field user who can see everyone's compensation. This lesson is the deep dive every architect needs on the four record-level controls: **org-wide defaults (OWD)**, the **role hierarchy**, **sharing rules**, and **manual sharing**. Learn how they stack, and learn the one rule that decides every access question: sharing only ever opens access, and the most permissive path wins. [^1]
 
-## The two layers you keep apart
+<TLDR>
+
+- Object permissions set the ceiling on what a user can touch; OWD, the role hierarchy, sharing rules, and manual sharing only ever open record-level access from the baseline up, with the most permissive path winning.
+- Set OWD separately for internal and external users to match what the most restricted user should see, because sharing rules and hierarchies can only widen Private or Public Read Only objects.
+- Keep the role hierarchy focused on data-access roll-up (around ten branches deep) rather than job titles, and use owner-based or criteria-based sharing rules for horizontal cross-branch access.
+- Remember that View All and Modify All bypass the entire sharing model, and manual shares are dropped automatically when a record changes owner.
+
+</TLDR>
+
+## Deep Dive
+
+### The two layers you keep apart
 
 Before any record-level logic runs, a user must clear **object-level security**. If a profile or permission set grants Read on the Account object, the user can read Accounts that the sharing model exposes. OWD and its friends *modify* those object permissions for records a user doesn't own. [^2] So OWD can never hand a user more than their object permission already allows. It is a filter on top, not a grant on its own.
 
 Think of it as a funnel, widest at the top. Object permission says yes or no on the whole object. OWD sets the baseline for records you don't own. Then the role hierarchy, sharing rules, and manual sharing open up specific records to specific people. Each lower layer can only widen, never tighten, the funnel. [^1]
 
-## Org-wide defaults: the baseline you lock down
+### Org-wide defaults: the baseline you lock down
 
 OWD is "the default access that users have to records they don't own." It's the safety floor. For most objects you set one of these levels: [^1]
 
@@ -35,7 +44,7 @@ Two practical details. First, OWD is set separately for internal and external us
 
 The other thing OWD unlocks: sharing rules and the role hierarchy can only operate on objects whose OWD is Private or Public Read Only. Set an object to Public Read/Write and there is no point configuring granular sharing for it, because everyone already has access. [^1]
 
-## The role hierarchy: managers inherit
+### The role hierarchy: managers inherit
 
 The role hierarchy makes sure a manager always has the same access as their reports, regardless of OWD. It works like an org chart for data access: users higher in the hierarchy inherit the record access of the people below them. If your report can read a record, you can read it too. [^3]
 
@@ -49,7 +58,7 @@ Three behaviors to remember:
 
 A common trap: people treat the role hierarchy as the place to solve every sharing problem, then cram business units into it until it stops making sense. Keep the hierarchy lean. Salesforce's own guidance suggests keeping it to no more than about ten levels of branches. When the hierarchy can't express the pattern you need, that's what sharing rules are for. [^3]
 
-## Sharing rules: automatic exceptions for groups
+### Sharing rules: automatic exceptions for groups
 
 Sharing rules are the workhorse for granting access that OWD and the hierarchy don't cover. They extend access to records a user "can't normally see" based on who owns the record or on criteria. There are two types: [^2]
 
@@ -60,7 +69,7 @@ The one-sentence contract, worth repeating: **sharing rules can never restrict a
 
 A few operational facts. You can define up to 300 sharing rules per object, including up to 50 criteria-based rules. Once you create a rule you can't change who it shares with; you delete and recreate it. And beware the side effects: sharing an Opportunity can also open up its related Account, and sharing a Case or Contact can open the related Account, because those related records may become visible too. [^4]
 
-## Manual sharing: one record, on demand
+### Manual sharing: one record, on demand
 
 Manual sharing is the most granular control: a record owner, or a user with sufficient permission, shares a single record with another specific user or group. It's the Share button on a record. It exists for the cases no automatic rule can predict, the "hey, I need this one deal visible to finance" moments. [^2]
 
@@ -68,17 +77,17 @@ The catch is durability. Manual shares are fragile by design. When a record's ow
 
 ![The four record-level controls at a glance: OWD sets the baseline, the role hierarchy lets managers inherit, sharing rules open access by owner or criteria, and manual sharing shares one record on demand, with most permissive wins across all of them](</diagrams/security-architecture-sharing-model-owd-role-hierarchy-sharing-rules/2-four-controls.png>)
 
-## The two special bypasses
+### The two special bypasses
 
 Every architect also needs to know that **View All** and **Modify All** object permissions ignore sharing rules and settings entirely. A profile with View All on Account can see every Account in the org regardless of OWD, the hierarchy, or sharing rules. That's the documented, deliberate behavior: these are the "admin override" permissions. When you troubleshoot "why can this user see a record they shouldn't," check these permissions before you go hunting through sharing rules, because they short-circuit everything below them. [^3]
 
-## Putting it together: the access funnel
+### Putting it together: the access funnel
 
 For any user and any record, the platform resolves access by taking the most permissive value available across every mechanism that grants access, bounded by the user's object permissions. Object permission first. If the object is readable, the effective record access is the widest of: OWD, the role hierarchy roll-up, any matching sharing rule, any manual share, and the View All / Modify All bypass. Because every layer only opens access, the final answer is the loosest one that applies. That's why "most permissive wins" isn't a bug; it's the design, and it's why locking OWD down matters: it sets the ceiling that the openers can never exceed downward. [^1]
 
 ![The access funnel: object permission says yes or no on the whole object, OWD sets the baseline for records you don't own, then the role hierarchy, sharing rules, and manual sharing open specific records, and the effective access is the widest value across all of them](</diagrams/security-architecture-sharing-model-owd-role-hierarchy-sharing-rules/1-access-funnel.png>)
 
-## Worked example: a regional sales and service org
+### Worked example: a regional sales and service org
 
 A manufacturer runs Sales and Service out of Salesforce. The architect needs to let each team work without exposing everything. Here's the design:
 
@@ -90,11 +99,60 @@ A manufacturer runs Sales and Service out of Salesforce. The architect needs to 
 
 ![Worked example: a regional sales and service org, where a Private OWD baseline, a role hierarchy for managers, an owner-based rule for the cross-branch matrix, a criteria-based rule for the enterprise book, and manual sharing as the exception valve let each team work without exposing everything](</diagrams/security-architecture-sharing-model-owd-role-hierarchy-sharing-rules/3-worked-example.png>)
 
-## The pitfall to avoid
+### Designing the sharing model in five steps
 
-**Treating sharing as something you can tighten later.** Because sharing rules and manual sharing only open access, the moment someone sets an OWD to Public Read/Write "so everyone can just see the accounts," you have permanently removed your ability to restrict that object for anyone. You cannot layer a sharing rule on top to hide records. The fix is always forward-only: lock down first, open selectively, and never start from a wide-open OWD expecting to carve out exceptions. [^1]
+<Steps>
 
-The second classic failure is the **hierarchy-as-org-chart** trap. Someone builds a role for every title, mirroring the company directory, and suddenly a regional manager sees records from an unrelated line of business because the roles happen to share a parent. Roles are access levels, not job boxes. Keep them semantic, and put anything that doesn't fit the hierarchy into a sharing rule or a public group.
+<Step title="Verify object-level permissions first">
+
+Confirm which profiles and permission sets grant Read or Edit on the object, and audit View All or Modify All overrides before tuning record sharing.
+
+</Step>
+
+<Step title="Lock down internal and external OWD baselines">
+
+Set OWD separately for internal and external users to match the most restricted user's needs, scheduling large OWD changes during low-traffic windows because recalculation runs automatically.
+
+</Step>
+
+<Step title="Build a lean role hierarchy for vertical roll-up">
+
+Model branches around data-access inheritance rather than job titles, keeping the tree shallow (around ten levels) and disabling Grant Access Using Hierarchies on custom objects where managers should not inherit.
+
+</Step>
+
+<Step title="Add sharing rules for horizontal exceptions">
+
+Use owner-based rules to share across hierarchy branches and criteria-based rules to share by non-lookup, non-encrypted, non-formula field values, remembering that rules only ever open access.
+
+</Step>
+
+<Step title="Reserve manual sharing for temporary one-offs">
+
+Use manual shares only for ad hoc single-record exceptions that are acceptable to lose if record ownership changes.
+
+</Step>
+
+</Steps>
+
+**Record-level sharing mechanisms compared**
+
+| Control | How it opens access | Key constraint or operational rule |
+| --- | --- | --- |
+| Org-wide defaults (OWD) | Sets baseline access for non-owners (Private, Public Read Only, Public Read/Write, Controlled by Parent) | Changing OWD triggers sharing recalculation; granular sharing only applies to Private or Public Read Only |
+| Role hierarchy | Grants managers upward inheritance matching subordinates' access levels | Flows up, never sideways; standard objects always inherit, while custom objects can disable it |
+| Sharing rules | Grants group access by record owner or field criteria | Up to 300 rules per object (50 criteria-based); cannot target lookup, encrypted, or formula fields |
+| Manual sharing | Grants single-record access on demand via the Share button | Dropped automatically whenever record ownership changes |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating sharing as something you can tighten later.** Because sharing rules and manual sharing only open access, the moment someone sets an OWD to Public Read/Write "so everyone can just see the accounts," you have permanently removed your ability to restrict that object for anyone. You cannot layer a sharing rule on top to hide records. The fix is always forward-only: lock down first, open selectively, and never start from a wide-open OWD expecting to carve out exceptions. [^1]
+- **Treating the role hierarchy as an org chart.** Someone builds a role for every title, mirroring the company directory, and suddenly a regional manager sees records from an unrelated line of business because the roles happen to share a parent. Roles are access levels, not job boxes. Keep them semantic, and put anything that doesn't fit the hierarchy into a sharing rule or a public group. [^3]
+- **Relying on manual sharing for durable compliance.** Manual shares are tied to the owner's context and are dropped automatically when the record changes owner, silently breaking access postures built on ad hoc shares. [^3]
+
+</Callout>
 
 ## Try it
 
@@ -102,6 +160,17 @@ The second classic failure is the **hierarchy-as-org-chart** trap. Someone build
 2. Two reps in the same role must see each other's open cases. Does the role hierarchy give them access? *(Answer: No. Access flows up, not sideways between peers. Use a sharing rule or a team.)*
 3. A user can see records you know they shouldn't. You check OWD, the hierarchy, and sharing rules and find no path. What's the likely culprit? *(Answer: An object-level View All or Modify All permission, which bypasses the entire sharing model.)*
 4. Your compliance team relies on a manual share to let an auditor see one sensitive record. The record's owner is transferred next week. What happens? *(Answer: The manual share is dropped on ownership change; the auditor loses access. Manual sharing is not a durable access mechanism.)*
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Record-level sharing only widens access within the ceiling of a user's object permissions, and the most permissive path across OWD, hierarchy, sharing rules, manual shares, and View All/Modify All always wins.
+- Lock down internal and external OWD to the most restricted user first, because you cannot use sharing rules to hide records on a Public Read/Write object.
+- Keep the role hierarchy lean and aligned to data-access inheritance rather than job titles, using owner-based or criteria-based sharing rules for cross-branch collaboration.
+- Audit View All and Modify All overrides when troubleshooting unexpected visibility, and never depend on manual shares for durable compliance across ownership transfers.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,11 +10,19 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Experience Cloud]
 ---
 
-# Lesson 41: Experience Cloud Architecture: Sites, Communities, Licensing, and Sharing
-
 Lesson 40 closed the general-systems thread with agents and state. This lesson leaves that thread and lands on a concrete Salesforce product that carries much of the same stateful-agent surface we just studied. Experience Cloud is where external people reach your org: customers logging in for self-service, partners working a shared pipeline, guests reading a public knowledge base. The product has its own vocabulary and its own architecture mechanics, and three decisions shape everything that follows. The first is the framework your site runs on. The second is licensing, which is where orgs burn money and leak access. The third is the sharing architecture that decides exactly which records an outsider sees. Get the three in the right order and a portal is clean. Get them backwards and you rebuild it later, usually after someone saw data they should not have.
 
-## Define the terms
+<TLDR>
+
+- Choose the Experience Cloud framework to fit the site's shape: **LWR** (enhanced LWR sites) pre-compiles at publish time for sub-second CDN performance, while **Aura** fits mature sites that depend on audience targeting, page variations, or generic record pages.
+- License by **user behavior**, not page count: community licenses attach to users across sites, with member-based billing for frequent users, login-based billing for occasional visitors, and guest access reserved strictly for unauthenticated public surfaces.
+- Match the sharing mechanism to the license tier: every external license supports account/contact **sharing sets**, while **Customer Community Plus** and **Partner Community** add external roles and role-based sharing rules.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 The vocabulary drifted when Salesforce renamed the product, so pin the words down first. [^1]
 
@@ -28,7 +36,7 @@ The vocabulary drifted when Salesforce renamed the product, so pin the words dow
 
 Keep one structural fact in front of you: a site is not a separate application bolted onto your org. It is an extension of the org. Users interact with selected data and functionality through the site, and their exact access is governed by the license they hold and by the org's sharing model. [^2]
 
-## Decision one: the framework
+### Decision one: the framework
 
 The framework is the first architectural fork because it decides how page rendering, performance, security, and your development workflow all work. Salesforce describes two families of Experience Builder sites, plus Visualforce sites for legacy work. [^1]
 
@@ -42,7 +50,7 @@ The decision rule is not "LWR is better." It is a match between the framework an
 
 ![A side-by-side comparison of the LWR and Aura frameworks across page assembly, load speed, component changes, record detail pages, and audience targeting, with the decision rule that the framework must match the site's shape rather than LWR being simply better](</diagrams/experience-cloud-architecture-sites-communities-licensing-sharing/1-lwr-vs-aura.png>)
 
-## Decision two: licensing
+### Decision two: licensing
 
 The architect's first licensing instinct is usually wrong. People assume the decision is about pages or bandwidth, when the decision is about users. Community licenses attach to a user, not to a site. A user holding one can access multiple sites in your org, and you can move users between sites and reassign unused licenses across any site. [^2]
 
@@ -62,7 +70,7 @@ Second, guest users cost nothing per user. A public knowledge base that unauthen
 
 Salesforce is pointed about the anti-pattern here, the same warning Lesson 13 carried: internal licenses are not suited to secure an external-facing portal, and the strong recommendation is to not use them for external use cases. An internal license grants far more capability than an outsider should hold, so putting community users on internal licenses is how a portal leaks. External licenses are the only ones sized to a portal's needs. [^2]
 
-## Decision three: the sharing architecture
+### Decision three: the sharing architecture
 
 Experience Cloud does not invent a second sharing engine. It reuses the org's sharing platform, the same one you studied in Lessons 11 and 36, and adds an external-facing layer. The design goal is a controlled window: an external user sees their own account's records and nothing else. The tools you reach for are sharing sets, external roles, sharing rules, and the guest user profile. [^4] [^5]
 
@@ -76,7 +84,7 @@ The guest user profile is the last piece, and it is the easiest to get wrong. A 
 
 ![The controlled-window sharing architecture: an external user reaches the site through the org's sharing platform, where sharing sets key records to the user's account or contact, external roles enable role-based sharing, and the guest profile is locked down because anything it grants is public](</diagrams/experience-cloud-architecture-sites-communities-licensing-sharing/3-controlled-window.png>)
 
-## A worked example: a partner portal and a customer service site
+### A worked example: a partner portal and a customer service site
 
 A manufacturer needs two external surfaces. Sales partners log in to see their deal pipeline and register opportunities. End customers log in to track cases and read knowledge. Here is how the three decisions land.
 
@@ -88,15 +96,63 @@ A manufacturer needs two external surfaces. Sales partners log in to see their d
 
 The result is two portals, built on the frameworks that fit, licensed by user behavior, and shared so that a partner sees the channel and a customer sees only their own account.
 
-## The pattern: a decision sequence
+### The pattern: a decision sequence
 
 Pull it together into the sequence an architect runs for any Experience Cloud build.
 
-1. Ask who is connecting. Machines use APIs (Lesson 13). External people use sites. Guests use the public surface. [^2]
-2. Choose the framework by resetting the build. New build or a controlled migration: LWR. Mature Aura site with heavy audiences and page variations: evaluate migration honestly rather than flip to LWR on the strength of the speed claims. [^1] [^3]
-3. Size licensing by user behavior, not by page count. Member-based for active users, login-based or guest access for occasional visitors, and never internal licenses for external people. [^2]
-4. Map sharing to the license. Sharing sets for account and contact relationship access on any tier. Add roles and sharing rules when you need role-based visibility, which means Customer Community Plus or Partner. [^4] [^5]
-5. Subject the guest profile to its own review. It is unauthenticated and public, so grant it only the objects and records that must be readable to the world. [^5] [^6]
+<Steps>
+
+<Step title="Ask who is connecting">
+
+Route machines to APIs (Lesson 13), external people to authenticated sites, and unauthenticated visitors to the public guest surface. [^2]
+
+</Step>
+
+<Step title="Choose the framework to fit the build">
+
+Pick LWR for a new build or controlled migration, and evaluate mature Aura sites with heavy audience targeting or page variations honestly before migrating. [^1] [^3]
+
+</Step>
+
+<Step title="Size licensing by user behavior">
+
+Match member-based licenses to frequent users, login-based licenses or guest access to occasional visitors, and never assign internal licenses to external users. [^2]
+
+</Step>
+
+<Step title="Map sharing to the license tier">
+
+Use sharing sets for account and contact relationship access on any external tier, and step up to Customer Community Plus or Partner Community when you need roles and sharing rules. [^4] [^5]
+
+</Step>
+
+<Step title="Lock down the guest user profile">
+
+Review the unauthenticated guest profile separately and grant access only to the specific objects and published public records that must be readable worldwide. [^5] [^6]
+
+</Step>
+
+</Steps>
+
+**Experience Cloud license and sharing comparison**
+
+| Access tier | Sharing and role model | Key capabilities and constraints |
+| --- | --- | --- |
+| Guest user | Public guest user profile only (no roles) | Unauthenticated and zero per-user license cost; exposes granted data to the public internet [^5] [^6] |
+| Customer Community | Sharing sets keyed to account or contact; no roles | Built for high-volume B2C cases and knowledge; works with person accounts; sharing sets do not roll up [^2] [^4] |
+| Customer Community Plus | Sharing sets plus 1 external role per user and sharing rules | Adds reports, dashboards, and standard role-based sharing; works with person accounts [^2] [^4] |
+| Partner Community | Sharing sets plus up to 3 external roles and sharing rules | Broadest CRM object access including opportunities and leads; cannot be used with person accounts [^2] [^4] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Assigning internal licenses to external portal users.** Internal licenses grant far more capability than an outsider should hold and create data-leak risk; Salesforce strongly recommends external licenses for all external-facing use cases. [^2]
+- **Over-permissioning the guest user profile.** Because guest users are unauthenticated, anything granted to the guest profile is open to anyone on the public internet; keep defaults at zero and explicitly expose only public records such as published knowledge. [^5] [^6]
+- **Expecting sharing sets to roll up a hierarchy.** A sharing set maps access by matching the user's account or contact across sites (one set per profile), but access granted by a sharing set never rolls up through a role hierarchy. [^4] [^5]
+- **Assuming LWR is a drop-in upgrade for complex Aura sites.** LWR requires republishing for component changes, restricts Record Detail to object-specific pages, replaces Aura audience targeting with narrower visibility rules, and does not support page variations. [^3]
+
+</Callout>
 
 ## Try it
 
@@ -108,6 +164,17 @@ A regional bank wants a customer portal where account holders log in to submit c
 4. The bank suggests giving customer accounts the spare internal licenses to save money. What does Salesforce recommend, and why is it the wrong call?
 
 A reasonable answer: for a new build use LWR, and design around the republish cadence and object-specific record pages. Occasional self-service customers fit Customer Community, and if the volume is large with light activity, login-based billing or plain guest access for the public page. You would move someone to Customer Community Plus if they need to see reports or get role-based visibility across an account. Sharing: a sharing set keyed to the account or contact gives each customer their own cases, and the guest profile gets read-only knowledge with the data controls that keep it from touching any logged-in record. Internal licenses are the anti-pattern Salesforce explicitly discourages, because they carry far more access than an external portal should expose.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Experience Cloud sites extend your org's data and security model rather than running as separate apps, so framework, licensing, and sharing decisions must be made in order.
+- LWR pre-compiles sites into CDN-cacheable assets at publish time for sub-second loads, trading away Aura's runtime page variations, audience targeting, and generic record detail pages.
+- External licenses attach to users across sites and scale from Customer Community (sharing sets) to Customer Community Plus (reports, dashboards, and 1 role) to Partner Community (sales objects and up to 3 roles, no person accounts).
+- Every external surface needs an explicit boundary: never assign internal licenses to external users, and treat the unauthenticated guest profile as a public door locked down by default.
+
+</KeyTakeaways>
 
 ## What's next
 

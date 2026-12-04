@@ -10,13 +10,22 @@ readTime: "9 min read"
 tags: [Architecture, Integration, Reliability, LLMs]
 ---
 
-# Lesson 10: Sync vs Async, Queues, and Eventual Consistency: The Laws That Shape Agent Pipelines
-
 Lesson 5 introduced the general-systems frame: architecture is components, relationships, and principles, and AI agent patterns are remixes of patterns engineers have used for decades. This lesson stays in that mode and takes the next step. It covers three operating laws that govern every pipeline that spans more than one system: synchronous calls block, asynchronous calls decouple, and distributed systems converge only eventually. Once you internalize those three, you can read any integration, and any agent pipeline, and see why it is shaped the way it is.
 
 Here is the thesis, stated plainly. **There is no such thing as a free asynchronous system.** Every time you replace a synchronous call with a queue, you trade a simple, predictable blocking exchange for a faster, more decoupled one that can silently reorder, delay, or even drop work. And every time you accept eventual consistency, you accept a window in which the data you show is not the latest data. Salesforce enforces these laws with governor limits. LLM agent pipelines inherit them from the model APIs and message queues underneath. The architect who ignores them builds systems that fail at the worst moment.
 
-## Define the terms
+<TLDR>
+
+- Synchronous calls block the caller for the entire round trip; use them only when the caller genuinely needs the result before proceeding.
+- Asynchronous calls decouple producers and consumers via bounded queues, trading immediate responses for higher resource headroom and load leveling.
+- Distributed systems settle into eventual consistency, creating an inconsistency window where reads can briefly lag behind recent writes.
+- Safe async and multi-agent pipelines require idempotent consumers, sequence fields for ordering, replay for recovery, and reconciliation for convergence.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Synchronous call**: a blocking request/response operation. The caller sends a request and waits for the result before doing anything else. Salesforce's integration guide: synchronous timing is "blocking and real time," where "the result is returned to the caller immediately." [^1]
 - **Asynchronous call**: a nonblocking, queue-based, or message-based request. The same guide: "the caller makes the request and continues without waiting for a response," with results and faults delivered through other one-way operations. [^1]
@@ -27,7 +36,7 @@ Here is the thesis, stated plainly. **There is no such thing as a free asynchron
 
 One reminder from lesson 9, because it matters throughout: **idempotency** is the property that makes async safe. If an operation can be replayed without side effects, then a delayed, reordered, or duplicated message is harmless. Without it, async turns every retry into a data-integrity risk. [^1]
 
-## The first law: synchronous calls block, and blocking has a price
+### The first law: synchronous calls block, and blocking has a price
 
 A synchronous call is simple and strong. The caller submits a request, the remote system processes it, and the caller gets the answer back in the same transaction. This is Salesforce's request/reply pattern, the default for process and data integration. [^1]
 
@@ -35,7 +44,7 @@ The price is that the caller is tied up for the full round trip. The longer the 
 
 So synchronous is right when the caller genuinely needs the result before it can proceed. You need the payment authorization before you confirm the order. You need the identity check before you grant access. Forcing async there would mean confirming an order before you know whether the payment cleared, which is worse than waiting.
 
-## The second law: asynchronous calls decouple, and decoupling needs a buffer
+### The second law: asynchronous calls decouple, and decoupling needs a buffer
 
 The reason to go async is decoupling. The producer and consumer no longer have to be up at the same time, run at the same speed, or share a failure domain. Azure's messaging guidance describes the broker's role as decoupling: the producer sends into a queue, and "the consumer is ready, it can retrieve messages from the queue and perform the work." [^2]
 
@@ -49,7 +58,7 @@ The governor limits make the tradeoff explicit. Salesforce gives async transacti
 
 ![A comparison table of synchronous versus asynchronous calls, showing that async trades the immediate response for more headroom: 200 SOQL queries, 12 MB of heap, and 60,000 ms of CPU versus 100, 6 MB, and 10,000 ms for sync](</diagrams/sync-async-queues-eventual-consistency-agent-pipelines/1-sync-vs-async.png>)
 
-## The third law: distributed systems settle into eventual consistency
+### The third law: distributed systems settle into eventual consistency
 
 Once work leaves a single transactional store and flows through queues, buses, and replicas, you lose the guarantee that every observer sees the latest value immediately. That is the third law.
 
@@ -59,7 +68,7 @@ The classic definition of eventual consistency is the guarantee that "if no new 
 
 Salesforce's own platform events bus is a distributed system with exactly these properties, and the architects are explicit about it: "The event bus is a distributed system and doesn't have the same guarantees as a transactional database." [^1] Publish is queued and buffered, not synchronous, and "in rare cases, the event message might not be persisted in the distributed system," meaning an event can be lost and is then unrecoverable. [^1] That is why lesson 9's replay and idempotency machinery exists: it is the mitigation for a bus that does not promise strict ordering or guaranteed delivery.
 
-## Why these laws hit agent pipelines
+### Why these laws hit agent pipelines
 
 Now the payoff. A multi-agent pipeline is a distributed system, and it obeys the same three laws. The processing units are LLM calls and tool functions instead of shell commands, but the mechanics are identical.
 
@@ -71,7 +80,7 @@ Eventual consistency governs agent state. In a multi-agent system, shared memory
 
 The design consequence is not "never go async." It is that every async and eventually-consistent choice must come with the mechanisms that make it safe: a queue with bounded capacity, idempotent consumers, sequence fields for ordering, replay for recovery, and reconciliation for convergence. [^1]
 
-## Worked example: order fulfillment across four systems
+### Worked example: order fulfillment across four systems
 
 A retailer takes orders in Salesforce, authorizes payment with a processor, dispatches from a warehouse system, and notifies the customer by email. The architect maps each leg to the right law.
 
@@ -89,9 +98,53 @@ Now run the same scenario as an agent pipeline. A checkout assistant agent autho
 
 ![Order fulfillment across four systems: payment authorization is synchronous, warehouse dispatch and customer notification are async via queue, order status is eventually consistent, and the async legs carry idempotency](</diagrams/sync-async-queues-eventual-consistency-agent-pipelines/3-order-fulfillment.png>)
 
-## The pitfall to avoid
+### Designing a safe multi-system pipeline
 
-**Treating the queue and the bus as a transactional database.** The single most damaging mistake is assuming that a queued or published message is durable, ordered, and immediately visible, the way a committed database row is. Salesforce's platform event bus "doesn't have the same guarantees as a transactional database." [^1] Build on that assumption and a message can be lost, delivered out of order, or read as stale, and the system shows it immediately. The alternative is the discipline of this lesson: idempotent consumers, sequence fields, replay, and reconciliation, so that the eventual system converges to the truth instead of compounding the errors. [^3]
+<Steps>
+
+<Step title="Identify steps that require an immediate answer">
+
+Keep a leg synchronous when the caller cannot proceed without the result, such as payment authorization before confirming an order or an identity check before granting access.
+
+</Step>
+
+<Step title="Move non-blocking work onto a bounded queue">
+
+Offload high-volume or slow downstream work to an asynchronous queue so bursts accumulate safely and consumers drain messages at their own pace without exhausting synchronous CPU, heap, or timeout budgets.
+
+</Step>
+
+<Step title="Attach idempotency keys and sequence fields">
+
+Give every queued or published message a unique identifier and ordering field so consumers can deduplicate replays and converge cleanly when messages arrive out of order.
+
+</Step>
+
+<Step title="Size the inconsistency window and add reconciliation">
+
+Define how long downstream read models may lag behind recent writes and schedule a reconciliation mechanism to re-sync any diverged state or recover lost bus events.
+
+</Step>
+
+</Steps>
+
+**Synchronous vs. asynchronous pipeline execution trade-offs**
+
+| Execution model | When to choose | Salesforce governor headroom | Primary operational risk |
+| --- | --- | --- | --- |
+| Synchronous request/reply | Caller needs the result before proceeding | 100 SOQL, 6 MB heap, 10,000 ms CPU | Blocks caller and burns transaction timeout |
+| Asynchronous Apex queue | Downstream work can run in background | 200 SOQL, 12 MB heap, 60,000 ms CPU | Delayed execution and enqueue depth caps |
+| Platform event bus | Decoupled multi-subscriber broadcast | Queued and buffered distributed bus | Rare unpersisted message loss and reordering |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating the queue and the bus as a transactional database.** Assuming a queued or published message is durable, ordered, and immediately visible ignores that Salesforce's platform event bus "doesn't have the same guarantees as a transactional database." [^1] Without idempotent consumers, sequence fields, replay, and reconciliation, lost, reordered, or stale reads compound errors across the pipeline. [^3]
+- **Forcing synchronous calls when the caller does not need the answer.** Blocking on slow downstream work ties up the caller's CPU, heap, and transaction time up to Salesforce's 120-second cumulative callout cap, turning downstream latency into caller timeouts. [^5]
+- **Ignoring queue capacity and backpressure.** Replacing synchronous calls with async workers without tracking queue depth or Salesforce's 50-job synchronous enqueue limit (and 1-job limit from async transactions) lets bursts overwhelm the buffer. [^8]
+
+</Callout>
 
 ## Try it
 
@@ -102,6 +155,17 @@ Work through this decision sequence for a pipeline you know, whether a Salesforc
 3. For each eventually-consistent read, estimate the inconsistency window and name the reconciler that closes it. If the status screen can show stale data, who re-syncs it, and how often?
 4. Prove the pipeline is safe under reordering. If two messages arrive in the wrong order, does the consumer still converge? Carry a sequence field and an idempotency key on every message. [^1]
 5. Pick one synchronous leg and one async leg, and write one line each describing the failure mode if that leg's law is ignored. The sync leg fails if the caller times out mid-round-trip. The async leg fails if a message is lost or applied twice.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Synchronous calls block the caller for the full round trip and belong only on legs where the caller cannot proceed without an immediate answer.
+- Asynchronous queues decouple producers from consumers and unlock higher Salesforce governor headroom, at the cost of buffering, delay, and possible message loss.
+- Distributed systems, event buses, and shared agent memory converge eventually, requiring bounded inconsistency windows and active reconciliation.
+- Every asynchronous integration or multi-agent pipeline depends on idempotency keys, sequence fields, and replay to remain safe under retries and reordering.
+
+</KeyTakeaways>
 
 ## What's next
 

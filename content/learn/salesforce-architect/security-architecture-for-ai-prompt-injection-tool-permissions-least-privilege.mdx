@@ -10,15 +10,24 @@ readTime: "15 min read"
 tags: [Architecture, AI at Work, Security]
 ---
 
-# Lesson 45: Security Architecture for AI: Prompt Injection, Tool Permissions, and Least Privilege
-
 Lesson 44 taught you to read Apex the way a reviewer does. The discipline was simple: find the interpreter, find the untrusted input, find the user context, and check that the access decision is made by code on the server. This lesson takes that same discipline outside the platform's walls and applies it to the class of system that now sits in front of most of your integrations: an AI agent that reads, reasons, and acts.
 
 The move from a search screen to an agent changes the threat model more than most architects expect. A search screen has one interpreter, SOQL, and one untrusted input, the user's field and term. An agent has a second interpreter no firewall or WAF inspects, the language model itself, and it has tools. Everything that made the search screen secure, parameterized queries, access-level enforcement, server-side authorization, has to be rebuilt for a component that treats instructions and data as the same kind of thing. Get it wrong and the agent does not just return a row you did not expect. It takes an action your org never intended, using the identity and access you gave it, and it does it for a person who was never supposed to be able to ask.
 
 Here is the thesis, stated plainly. **The model is not the dangerous part. The tools are.** A language model that can only generate text can be tricked into saying anything, and the damage stops at the chat window. The moment that model can call a tool, read a record, or trigger an action, a tricked model becomes a tool that acts under your credentials. So the two questions that decide whether an agent is safe are the same two questions you answered for the search screen, restated for autonomy: which identity does this agent run as, and what can that identity reach and do through the tools it holds? Least privilege is the answer to both.
 
-## Define the terms
+<TLDR>
+
+- Prompt injection cannot be reliably prevented at the model layer because LLMs process system instructions, user inputs, and retrieved data in a single undifferentiated token stream.
+- The blast radius of a hijacked agent is determined by its identity, its tool set, and its autonomy rather than by the system prompt alone.
+- Apply least privilege across three boundaries: size the agent user identity to the minimum records and fields, scope every tool's parameters and actions via allowlists, and place high-impact actions behind human approval gates.
+- Layer input/output validation and full audit logging of reads and tool calls so any injection attempt is bounded, inspectable, and recoverable.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 Precision matters here, because the vocabulary is newer than the discipline it describes.
 
@@ -36,7 +45,7 @@ Precision matters here, because the vocabulary is newer than the discipline it d
 
 Hold one idea before everything else. In a classic application, the interpreter is a query parser with a well-defined grammar, and the defense is to keep user data out of that grammar. In an AI system, the interpreter is the model, and its grammar is natural language. There is no reliable way to mark a token as "data, not instruction," because the model reads the whole context as instructions with varying authority. That is why prompt injection has stayed at the top of OWASP's LLM list across every edition. [^1]
 
-## Why AI breaks the classic security model
+### Why AI breaks the classic security model
 
 A security reviewer spends years learning one core instinct: separate untrusted data from trusted code. Input validation, parameterized queries, encoded output, these all implement that split. An AI agent violates it at the foundation. The data you fetch to answer a question arrives in the same context, processed by the same model, as the instructions that define the task. There is no boundary in the token stream.
 
@@ -50,7 +59,7 @@ First, **you cannot reliably detect injection in the prompt.** Filters and promp
 
 Second, **the blast radius is decided by the tools and the identity, not by the model.** The most carefully hardened system prompt in the world does nothing if the agent user can read every object and call an email tool that sends to any address. The instruction that slips through is only as harmful as the access beneath it. This is the bridge to the rest of the lesson: when you cannot fully stop the injection, you shrink what an injection can accomplish, and you shrink it with least privilege.
 
-## The model is not the danger; the tools are
+### The model is not the danger; the tools are
 
 It is worth being precise about where the risk concentrates, because a lot of AI security discussion is aimed at the wrong target. A model with no tools is a text generator. It can be jailbroken into saying a hostile thing, which matters for content safety but does not move data or change state. The moment you give it a tool, you give it a hand that reaches into your systems. The OWASP Agentic Top 10 is built around exactly this shift: the dangers appear when models get tools, permissions, and autonomy. [^3]
 
@@ -58,7 +67,7 @@ Look at the two agentic risks that map most directly onto the search-screen less
 
 This reframing tells you where to spend your effort. You can spend it trying to make the model refuse every hostile instruction, which you will lose. Or you can spend it making the tool set, the identity, and the actions so narrow that even a fully tricked model cannot do real damage. The second is the defensible architecture, and least privilege is its load-bearing wall.
 
-## Tool permissions and the permission boundary
+### Tool permissions and the permission boundary
 
 A tool is a contract. It declares what it does, what arguments it takes, and what it changes. The security question is not whether the tool is useful. It is whether the agent can call it at the moment the agent is being manipulated.
 
@@ -74,7 +83,7 @@ The permission boundary is where the Salesforce agent-user model becomes a worke
 
 ![The permission boundary as three decisions between the model and live systems: which tools exist at all, what each tool may do, and who authorizes a call, with the agent user identity bounding the whole path](</diagrams/security-architecture-for-ai-prompt-injection-tool-permissions-least-privilege/2-permission-boundary.png>)
 
-## Least privilege, and its agentic cousin, least agency
+### Least privilege, and its agentic cousin, least agency
 
 Least privilege is not a setting. It is a method for sizing an identity, and for an agent it has to be applied at three levels at once, because an agent is three things: an identity that runs, a set of tools it can call, and a degree of autonomy over when it calls them.
 
@@ -88,7 +97,7 @@ These three sit on top of the excessive-agency risk OWASP has carried since its 
 
 A useful way to think about it, and one that connects to the search-screen lesson, is that the model is the untrusted input and everything else is the trust boundary. You cannot make the model trustworthy, so you make the boundary small. The agent user is the permission model, the tools are the query allowlist, and the human approval gate is the server-side authorization check. Same discipline, new interpreter.
 
-## Worked example: the support agent with too many keys
+### Worked example: the support agent with too many keys
 
 Make it concrete with an agent you will recognize. A company deploys a customer-facing support agent on its public website, built on the platform's agent runtime, connected to its CRM. The agent's purpose is to answer questions and open cases. Along the way someone configured it generously: the agent user can read Case, Account, Contact, Knowledge, and Opportunity; and the agent holds tools to open a case, look up an account, and send an email from a template.
 
@@ -106,7 +115,7 @@ Walk the failure through the three boundaries, and the fixes name themselves.
 
 The architectural lesson generalizes beyond the CRM example. Any agent that reads and acts has three degrees of freedom you can restrict, what it can see, what it can do, and what it can decide on its own. Restrict all three and a fully successful injection has nowhere to go. The model gets tricked, the prompt is hostile, and the system answers with a refusal, an empty result, or a request for a human, because the reach simply is not there.
 
-## The defense stack, in layers
+### The defense stack, in layers
 
 No single control catches every injection, so the defensible position is layers that assume the model will be tricked and make that event survivable. From the model outward:
 
@@ -124,19 +133,62 @@ No single control catches every injection, so the defensible position is layers 
 
 Each layer is necessary and none is sufficient. The system prompt gets you partial detection. Tool scoping and identity least privilege shrink the reach. Human approval stops the expensive actions. Monitoring tells you what happened. Together they make prompt injection an inconvenience rather than a breach.
 
-## The pitfalls
+### Sizing an agent permission boundary in five steps
 
-**Believing a hardened system prompt is a defense.** It reduces the success rate of simple injections, and it does not stop them. OWASP keeps prompt injection at number one for the reason that the model cannot reliably separate instructions from content. Plan for the boundary to fail. [^1]
+<Steps>
 
-**Hardening the model and ignoring the identity.** A flawless refusal policy means nothing if the agent user can read every object and call a destructive tool. The blast radius is set by the access, not by the prompt. [^6]
+<Step title="Size the dedicated agent identity">
 
-**Giving an agent a shared or broad identity.** A customer-facing agent runs as one user for every anonymous conversation. A permission set that is fine for an internal employee agent becomes a shared, always-on identity reachable by anyone on the site. Size the agent user for the most hostile caller, because that is the lowest common denominator. [^6]
+Assign the agent a dedicated user identity granted only the objects, fields, and records required for its task, assuming the most hostile caller on public or shared channels.
 
-**Treating a read-only agent as harmless.** A read tool on sensitive data is still exfiltration when a tricked agent can be steered to query and then send it. Read access is not inert; it is the half of the formula for a leak. [^1]
+</Step>
 
-**Autonomy without observability.** An agent that acts on its own, with no record of what it read or called, turns every failure into a post-incident mystery. Least agency and monitoring are two halves of the same control. [^3]
+<Step title="Prune the tool set to essential capabilities">
 
-**Confusing agency with capability.** The goal is not to make the agent powerless. It is to match the agency and the access to the task, and to require a human for the actions where the cost of being wrong is high. Restraint here is a feature, not a limitation. [^2] [^3]
+Remove any write, delete, or outbound communication tool the task does not strictly require, since every tool expands the agent's attack surface.
+
+</Step>
+
+<Step title="Constrain each tool's parameter space">
+
+Enforce server-side allowlists on fields, queries, and targets such as deriving email recipients from the active record rather than trusting model-generated values.
+
+</Step>
+
+<Step title="Gate high-impact actions behind human approval">
+
+Require a human confirmation step before executing irreversible state changes, financial actions, or sensitive outbound messages so a tricked model cannot act silently.
+
+</Step>
+
+<Step title="Validate model output and log every tool call">
+
+Parse and validate model outputs as untrusted payloads before passing them to downstream tools, and record every read, tool invocation, and argument for incident reconstruction.
+
+</Step>
+
+</Steps>
+
+**Three levels of least privilege for AI agents**
+
+| Control boundary | What it restricts | Failure mode if omitted | Concrete enforcement |
+| --- | --- | --- | --- |
+| Identity | Objects, fields, and records the agent user can reach | Prompt injection exfiltrates unrelated data such as opportunities | Dedicated agent user with minimal profile and permission sets |
+| Tools | Which capabilities exist and what parameters they accept | Tool misuse steers writes or outbound emails to arbitrary targets | Minimal tool list with parameter allowlists tied to active records |
+| Autonomy (least agency) | Which actions the agent may trigger without confirmation | Agent goal hijack executes irreversible or high-impact state changes | Human approval gates on sensitive or customer-visible actions |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Believing a hardened system prompt is a defense.** It reduces the success rate of simple injections, and it does not stop them. OWASP keeps prompt injection at number one for the reason that the model cannot reliably separate instructions from content. Plan for the boundary to fail. [^1]
+- **Hardening the model and ignoring the identity.** A flawless refusal policy means nothing if the agent user can read every object and call a destructive tool. The blast radius is set by the access, not by the prompt. [^6]
+- **Giving an agent a shared or broad identity.** A customer-facing agent runs as one user for every anonymous conversation. A permission set that is fine for an internal employee agent becomes a shared, always-on identity reachable by anyone on the site. Size the agent user for the most hostile caller, because that is the lowest common denominator. [^6]
+- **Treating a read-only agent as harmless.** A read tool on sensitive data is still exfiltration when a tricked agent can be steered to query and then send it. Read access is not inert; it is the half of the formula for a leak. [^1]
+- **Autonomy without observability.** An agent that acts on its own, with no record of what it read or called, turns every failure into a post-incident mystery. Least agency and monitoring are two halves of the same control. [^3]
+- **Confusing agency with capability.** The goal is not to make the agent powerless. It is to match the agency and the access to the task, and to require a human for the actions where the cost of being wrong is high. Restraint here is a feature, not a limitation. [^2] [^3]
+
+</Callout>
 
 ## Try it
 
@@ -147,6 +199,17 @@ Take an agent you run or plan to run, and work it through the three boundaries. 
 3. Where is the autonomy? Which actions can the agent take without a human? Which of those would be costly if a tricked model took them? *(High-impact and irreversible actions belong behind a human approval gate.)* [^3]
 4. Trace one indirect injection. A hidden instruction arrives inside a support message or a knowledge article. What is the most harmful action the agent could take with its current identity and tools? *(That answer is your residual risk, and it is what the controls shrink.)* [^1] [^3]
 5. Can you reconstruct what the agent did last week? Which tools it called, with what arguments, and what they returned? *(If not, you cannot learn from a failure, and OWASP treats observability as non-negotiable for agents.)* [^3]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Because LLMs cannot reliably separate instructions from untrusted content, security architecture must assume prompt injection will succeed and contain the blast radius.
+- Tools and the executing identity, rather than the system prompt, define what a hijacked agent can read, modify, or exfiltrate.
+- Enforce least privilege across identity scope, tool parameter allowlists, and least agency with human approval gates on high-impact actions.
+- Treat model outputs as untrusted data and log all record reads and tool invocations so agent behavior remains auditable.
+
+</KeyTakeaways>
 
 ## What's next
 

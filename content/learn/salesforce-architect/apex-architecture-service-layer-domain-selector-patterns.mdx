@@ -10,13 +10,22 @@ readTime: "13 min read"
 tags: [Architecture, Apex, Patterns]
 ---
 
-# Lesson 31: Apex Architecture: Service Layer, Domain, and Selector Patterns
-
 Lesson 30 covered testing, mocking, and sandboxes, which is how you prove the Apex code you already wrote behaves. This lesson steps back and asks a harder question that comes first: where does that Apex code even live? On Salesforce you have a handful of places to put code, and the decision about which code goes where is an architectural one. Get it right and a requirement change touches one class. Get it wrong and the same change reaches into a trigger, a controller, a batch class, and an API endpoint, in four slightly different ways.
 
 Apex is not like writing a standalone application where you choose your own structure. The platform hands you triggers that fire on record events and classes that you expose in various ways. A trigger has no class hierarchy and no inheritance, so it is a poor place for any nontrivial logic.[^1] The way to keep a real application maintainable is to impose a structure on top of the raw capabilities: a service layer, a domain layer, and a selector layer. This is the Apex Enterprise Patterns approach, and it is the closest thing Salesforce has to an official answer for large, process-centric code bases.[^2]
 
-## Define the terms
+<TLDR>
+
+- Keep triggers thin by routing record events straight to a domain class instead of placing business rules inside trigger bodies where controllers, batch jobs, and APIs cannot reuse them.
+- Expose one `public static` method per business process in the service layer so entry points orchestrate through a single boundary and commit multi-object changes with a Unit of Work.
+- Co-locate validation, defaults, and calculations for a single SObject inside its domain class so triggers and service methods execute the same rules.
+- Centralize all SOQL queries in per-object selector classes with set-based criteria, compile-time field references, and explicit sharing and permission handling.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Service layer**: the entry point for business processes. A service class exposes one method per operation, such as `applyDiscounts`, and orchestrates the steps across multiple objects. It is what controllers, batch classes, and APIs call, so business logic is not scattered across those entry points.[^2]
 - **Domain layer**: the behavior of a single object, co-located in one class per object. Validation, defaulting, and calculation for Opportunity live in an `Opportunities` class, not in the trigger and not in the controller. Triggers route to the domain class, which is what keeps a trigger to a few lines.[^1]
@@ -28,7 +37,7 @@ Apex is not like writing a standalone application where you choose your own stru
 
 ![The three-layer Apex stack: every entry point routes to the service layer, which delegates behavior to the domain and queries to the selector, all behind a thin trigger that stays to a routing call.](</diagrams/apex-architecture-service-layer-domain-selector-patterns/1-three-layer-stack.png>)
 
-## Why a trigger is the wrong home for logic
+### Why a trigger is the wrong home for logic
 
 Start with the constraint that forces the whole architecture. A trigger is Apex code that runs before or after record changes, and it is the most natural-looking place to put "when an account is updated, do X." But a trigger is not a class. It cannot inherit, it cannot factor logic through other methods the way a class can, and the platform invokes it in bulk, for a whole set of records at once, not one record at a time.[^5]
 
@@ -38,7 +47,7 @@ The consequence is practical. Logic that lives directly in a trigger becomes cod
 
 Salesforce has a rule of thumb for when you even need this structure. If your app is heavily data-centric and you can deliver most of it declaratively, with flows, validation rules, and formula fields, you may not need Apex at all.[^4] The moment you are process-centric, with complex calculations, validations, or a richer UI, and you have more than one way into your functionality, a batch job, a UI, and an API, the structure pays for itself. That is exactly the situation the exam and real architect work keep pointing at: multiple entry points, shared logic, and requirements that evolve.
 
-## The service layer: one method per business process
+### The service layer: one method per business process
 
 The service layer is the front door to your business logic. Its job is to expose a consistent, meaningful operation, one method per process, that anything outside can call: a Lightning component controller, a Visualforce controller, a batch class, a REST endpoint. Everything that needs to run a business process goes through a service method, so the logic lives in exactly one place.[^2]
 
@@ -68,7 +77,7 @@ Notice what the method does not do. It does not contain the discount math; that 
 
 The `fflib` implementation of this pattern goes further and uses a Unit of Work, which tracks all the changes a process wants to make and commits them as one. That is how a service that updates opportunities and their line items stays consistent. The unit of work is part of the service layer module's toolkit, worth knowing because it keeps multi-object processes atomic.[^2]
 
-## The domain layer: object behavior in one place
+### The domain layer: object behavior in one place
 
 Where the service layer orchestrates a process across objects, the domain layer holds the behavior of a single object. Think of it as the home for everything an Opportunity does: its complex validation, its defaults, its calculations. Instead of that behavior being spread across triggers, controllers, and batch classes, it all lives in one `Opportunities` class, and every entry point delegates to it.[^1]
 
@@ -86,7 +95,7 @@ trigger OpportunitiesTrigger on Opportunity (
 
 That is the pattern in its cleanest form. The trigger reads the platform's context variables through the handler base class and delegates every event to the domain class. A trigger this thin contains no business rules, so there is nothing to duplicate and nothing to drift.[^1]
 
-## The selector layer: every query in one place
+### The selector layer: every query in one place
 
 The third layer answers a simpler-sounding problem: where do the SOQL queries go? The answer the pattern gives is a selector class per object, and it matters more than it first appears. If queries live inline wherever they are needed, three bad things happen. Queries get copied and pasted until they drift, with criteria lost along the way. Callers receive records without knowing which fields were queried, which produces the runtime error `System.SObjectException: SObject row was retrieved via SOQL without querying the requested field`. And security checks get applied inconsistently, which is hard to test for. The selector layer centralizes all three concerns.[^3]
 
@@ -96,17 +105,62 @@ Put all three layers together and a real flow looks like this. A user edits an o
 
 ![The applyDiscounts flow across all three layers: a controller calls the service, the selector fetches records, the domain runs the discount math, and the unit of work commits, so a user edit and a trigger path reach the same behavior.](</diagrams/apex-architecture-service-layer-domain-selector-patterns/3-applydiscounts-flow.png>)
 
-## The pitfalls to avoid
+### The Apex Enterprise Patterns flow in five steps
 
-**Business logic in triggers.** The most common mistake, and the one the patterns exist to prevent. Logic in a trigger cannot be reused by controllers, batch, or APIs, so it gets copied, and the copies drift. Keep triggers to a routing call and nothing more.[^1]
+<Steps>
 
-**A service that does everything.** A service method that contains the query, the math, and the DML all inline defeats the purpose. The service should orchestrate. Push the query down to the selector and the behavior down to the domain, and the service stays readable and the pieces stay reusable.[^1]
+<Step title="Confirm process complexity earns Apex layers">
 
-**Queries scattered across the code base.** When every class queries what it needs, two callers can query the same object differently, and a change to the data model ripples through every copy. Centralize them in the selector so a schema change touches one class.[^3]
+Reserve the full three-layer stack for process-centric applications with multiple entry points and complex rules rather than simple data-centric apps best built declaratively.
 
-**Writing single-record code.** Every trigger and batch is bulk by default, so a method that only handles one record breaks the first time a data load hits. Write every layer against collections, and use set-based criteria in the selector to keep callers bulkified.[^5]
+</Step>
 
-**Applying the patterns where they are not needed.** For a small data-centric app you can deliver declaratively, a full service, domain, and selector stack is overhead. Match the structure to the complexity. When there are multiple entry points and evolving requirements, the patterns earn their weight. When there is one small finite trigger, they do not.[^4]
+<Step title="Route entry points to a service method">
+
+Have controllers, batch classes, and REST endpoints call a single `public static` service method that validates parameters and opens a Unit of Work.
+
+</Step>
+
+<Step title="Query records through a selector">
+
+Fetch required SObjects and child relationships from a per-object selector using set-based criteria, predictable field sets, and explicit sharing rules.
+
+</Step>
+
+<Step title="Delegate object logic to the domain class">
+
+Instantiate the domain class with the queried collection (and route thin triggers through `fflib_SObjectDomain.triggerHandler`) so both UI edits and batch services share one rule set.
+
+</Step>
+
+<Step title="Commit changes through the Unit of Work">
+
+Register inserts, updates, and deletes across related objects and call `commitWork()` once so the multi-object transaction succeeds or fails atomically.
+
+</Step>
+
+</Steps>
+
+**Apex Enterprise Pattern layers and responsibilities**
+
+| Layer | Primary responsibility | Key constraint |
+| --- | --- | --- |
+| Thin trigger | Routes record events to the object's domain handler | Contains no business rules or SOQL queries |
+| Service layer | Orchestrates one business process across objects and commits via Unit of Work | Stays thin and delegates SOQL to selectors and object rules to domains |
+| Domain layer | Encapsulates validation, defaults, and calculations for one SObject | Must handle bulk record collections identically from triggers or services |
+| Selector layer | Centralizes SOQL queries per SObject with predictable field sets | Enforces bulk set-based criteria, compile-time field safety, and sharing defaults |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Business logic in triggers.** The most common mistake, and the one the patterns exist to prevent. Logic in a trigger cannot be reused by controllers, batch, or APIs, so it gets copied, and the copies drift. Keep triggers to a routing call and nothing more.[^1]
+- **A service that does everything.** A service method that contains the query, the math, and the DML all inline defeats the purpose. The service should orchestrate. Push the query down to the selector and the behavior down to the domain, and the service stays readable and the pieces stay reusable.[^1]
+- **Queries scattered across the code base.** When every class queries what it needs, two callers can query the same object differently, and a change to the data model ripples through every copy. Centralize them in the selector so a schema change touches one class.[^3]
+- **Writing single-record code.** Every trigger and batch is bulk by default, so a method that only handles one record breaks the first time a data load hits. Write every layer against collections, and use set-based criteria in the selector to keep callers bulkified.[^5]
+- **Applying the patterns where they are not needed.** For a small data-centric app you can deliver declaratively, a full service, domain, and selector stack is overhead. Match the structure to the complexity. When there are multiple entry points and evolving requirements, the patterns earn their weight. When there is one small finite trigger, they do not.[^4]
+
+</Callout>
 
 ## Try it
 
@@ -117,6 +171,17 @@ A lending org needs a service operation that runs a credit check on a set of acc
 3. The process queries accounts and needs their related agreements. Where does the query belong, and what should the method be named? *(In an `AccountsSelector`, named something like `selectByIdWithAgreements`, so the caller knows exactly what fields and relationships it gets.)* [^3]
 4. A data import inserts 10,000 accounts through the Bulk API, and each one fires the trigger. Your domain logic does one query per account. What breaks, and how does the pattern fix it? *(The trigger is bulk, so per-record work blows past governor limits; the selector uses set-based criteria so the domain logic processes the whole collection at once.)* [^5]
 5. The business rule for scoring changes. How many places do you touch if the architecture is done right? *(One. The scoring rule lives in the `Accounts` domain class, so a change to the rule changes that single class and both the trigger and the service pick it up.)* [^1]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Separate Apex into thin triggers, a service layer for cross-object orchestration, a domain layer for per-object rules, and a selector layer for all SOQL queries.
+- Route both triggers and service methods into the same domain class so UI edits, batch jobs, and API calls never drift on object behavior.
+- Centralize queries in bulkified selectors with descriptive method names, compile-time field references, and consistent sharing defaults to prevent missing-field exceptions.
+- Match the weight of the pattern to the application: adopt the full three-layer stack for multi-entry, process-centric builds, and stay declarative for simple data-centric apps.
+
+</KeyTakeaways>
 
 ## What's next
 

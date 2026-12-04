@@ -10,13 +10,22 @@ readTime: "10 min read"
 tags: [Salesforce, Architecture, Data, RAG]
 ---
 
-# Lesson 17: Large Data Volumes: Archiving, Big Objects, Skinny Tables, and Indexing Strategy
-
 Lesson 16 ended with data finally loaded into the org. Now the data starts growing, and volume becomes the next problem. A Salesforce org breaks under scale in two ways that look unrelated until you see the cause. Storage runs out because every record, field, and file is billed. Queries get slow because the database can no longer scan the whole table cheaply. This lesson is the architect's toolkit for both: archiving to shed cold data, big objects for bulk historical storage, skinny tables to cut the read cost on hot tables, and an indexing strategy that keeps the queries that remain running fast.
 
 The framing to hold onto is a tiering decision. Not all data is equal. A Case a customer just opened is hot; it must be fast, searchable, and reportable. A Case closed three years ago is cold; it needs to exist for compliance, but nobody queries it daily. Treating both the same way is how orgs hit a wall at a few million records. The architect's job is to put each kind of data where it belongs.
 
-## Define the terms first
+<TLDR>
+
+- Fix query selectivity before adding storage features: standard indexes trigger under 30%/15% thresholds and custom indexes under 10%/5% thresholds, or the optimizer ignores them.
+- Request skinny tables through Salesforce Support only for read-heavy hot objects holding millions of records where avoiding the standard-to-custom field join justifies copy overhead.
+- Move append-only or closed historical records into custom big objects (up to 100 per org, written idempotently via async Apex with full-batch retry, no Shield Platform Encryption or REST API).
+- Tier data by active operational need versus compliance retention so hot sObject tables stay small and every archived dataset has a designed SOQL or external retrieval path.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **Large data volume (LDV)**: a deployment whose data volume is large enough that default query behavior and storage degrade without deliberate design. Salesforce maintains a whole best-practices guide for these systems, and the techniques in this lesson come from it. [^3] [^4]
 - **Index**: a database structure the query optimizer can use to find rows without scanning every row in the table. Salesforce maintains indexes automatically on common fields and lets you request custom indexes on others. [^4]
@@ -25,7 +34,7 @@ The framing to hold onto is a tiering decision. Not all data is equal. A Case a 
 - **Big object**: a horizontally scalable, non-transactional store for very large data sets, built to give consistent performance whether it holds 1 million or 1 billion records. [^1]
 - **Archiving**: moving rarely used data out of the active tables into lower-cost or bulk storage while keeping it accessible. It is the alternative to deletion when you still need the records. [^5] [^6]
 
-## Indexing: make the queries that remain cheap
+### Indexing: make the queries that remain cheap
 
 Before you add any storage, fix the queries. An index lets the query optimizer find a small set of rows without scanning the whole table. Salesforce maintains indexes on standard fields for most objects: RecordTypeId, Division, CreatedDate, SystemModstamp (Last Modified Date), Name, Email for contacts and leads, foreign key relationships, and the record ID primary key. [^4] If your query filters on one of those, you already have an index to lean on.
 
@@ -39,7 +48,7 @@ Compound logic follows the same idea. With AND, the optimizer uses indexes unles
 
 So the indexing strategy is: identify the queries that matter, confirm the filter field can be indexed, check that the filter is selective against the thresholds, and only then invest in a custom index. Indexing a low-selectivity field is wasted effort, because the optimizer will ignore it.
 
-## Skinny tables: cut the read cost on hot tables
+### Skinny tables: cut the read cost on hot tables
 
 Indexes make queries fast by narrowing what is read. Skinny tables make queries fast by shrinking how much work each read costs. Here is the mechanism. For each object table you can see, Salesforce keeps separate database tables for standard fields and custom fields, and that split ordinarily forces a join when a query touches both kinds of fields. A skinny table holds both kinds of fields together and omits soft-deleted records, so a read-only operation that references only fields in the skinny table avoids the extra join and runs faster. [^3]
 
@@ -51,7 +60,7 @@ The canonical example from the docs is a year filter. Building an annual or year
 
 Salesforce's own warning is worth taking seriously: skinny tables are not a magic wand. They hold copies of live data, and maintaining those copies has overhead. Used in the wrong context, a skinny table makes performance worse, not better. [^3] Reserve them for genuinely read-heavy, high-volume tables, not as a blanket fix for every slow report.
 
-## Big objects: the bulk historical store
+### Big objects: the bulk historical store
 
 Big objects are the storage tier built for massive data. A big object stores and manages very large data sets on the platform, and it is designed to give consistent performance at 1 million, 100 million, or even 1 billion records. [^1] That scale comes from a different architecture: big objects run on a horizontally scalable, distributed, non-transactional database, in contrast to the relational, transactional database that backs ordinary sObjects. [^1] You use a big object to archive data out of other objects, or to bring a massive external data set in for a complete customer view. [^1]
 
@@ -63,7 +72,7 @@ Big objects behave differently from sObjects, and those differences are requirem
 
 The write path needs a design decision up front. Because the big object database is non-transactional and favors consistency over availability, a batch can partially fail, with some records written and others not. Salesforce's guidance is blunt: do not try to figure out which records succeeded. Retry the entire batch until it succeeds, and do the writing from asynchronous Apex (for example the Queueable interface) so you isolate DML and handle database lifecycle events cleanly. [^2]
 
-## Archiving: the storage and performance lever
+### Archiving: the storage and performance lever
 
 Archiving is the tier that keeps the hot tables small. Salesforce bills data storage tightly, and the limits are a hard architectural input. Enterprise allocates 10 GB of data storage plus 20 MB per user license; Performance and Unlimited start at 10 GB with larger per-user allocations. [^5] When an org approaches 100% of that, the guidance from Salesforce is to review outdated records and archived items and either archive or delete to free space. [^7]
 
@@ -73,7 +82,7 @@ So the archiving strategy is tiering with a retrieval plan. Hot data stays in sO
 
 ![Tiering every record into hot or cold storage: data still queried or reported on day to day stays in indexed sObjects, while data that only needs to exist moves to a big object or external archive, with big objects providing consistent performance up to a billion records and queryable history](</diagrams/large-data-volumes-archiving-big-objects-skinny-tables-indexing/2-storage-tiering.png>)
 
-## Worked example: a 40 million record event history
+### Worked example: a 40 million record event history
 
 A telecom operator runs a custom object, `UsageEvent__c`, that ingests one record per device event and has grown to 40 million rows. Cases number 3 million, with 2.4 million closed. Reports over the event object time out, storage is at 90%, and the Cases list view is slow. The architect's plan:
 
@@ -87,11 +96,55 @@ The result is a system where the hot objects stay small and selective, the bulk 
 
 ![A telecom operator tames a 40 million record event history in five steps: index the hot queries first, add a two-column index for the list view, put a skinny table on the read-heavy Cases object, archive closed history to a big object that shrinks the hot table by over a million rows, and tier the append-only event data into a big object keeping just 90 days active](</diagrams/large-data-volumes-archiving-big-objects-skinny-tables-indexing/3-worked-example.png>)
 
-## The pitfall to avoid
+### Taming large data volumes in four steps
 
-**Reaching for storage features to mask a query that should be indexed, or indexing a field the optimizer will ignore.** Two failures hide behind the same symptom, a slow report. The first is skipping selectivity: adding a custom index on a low-cardinality field like a two-value status and declaring the indexing work done, when the optimizer will bypass it because it matches too much of the table. [^4] The second is throwing a skinny table or a big object at a query that is slow simply because it filters on a non-indexed field. A skinny table makes a correct read cheaper; it does not make an unscanned, non-selective query correct.
+<Steps>
 
-The reverse failure is just as common: **archiving without a retrieval plan.** Moving 40 million records into a big object is only a win if someone can still find a record when a regulator asks for it. Design the query path, the async write path with its retry, and the access pattern before you move a single row. [^2] Archive the data because you decided where it lives, not because storage was full and the deadline was tomorrow.
+<Step title="Audit query filters for index eligibility and selectivity">
+
+Verify that critical reports, list views, and SOQL queries filter on standard or custom-indexed fields that stay below the 30%/15% standard or 10%/5% custom selectivity thresholds.
+
+</Step>
+
+<Step title="Add targeted custom or two-column indexes">
+
+Mark eligible high-cardinality fields as External IDs or request custom indexes (including two-column indexes when list views filter on one field and sort on another).
+
+</Step>
+
+<Step title="Apply skinny tables selectively to hot read-heavy objects">
+
+Request a Salesforce Support skinny table up to 200 columns only when millions of active rows cause standard-to-custom field join bottlenecks on stable read-only workloads.
+
+</Step>
+
+<Step title="Tier cold and append-only records into big objects or archives">
+
+Move inactive compliance records and massive append-only histories out of transactional sObjects via async Apex batch retries or Archive, documenting the SOQL retrieval path first.
+
+</Step>
+
+</Steps>
+
+**Large data volume toolkit compared by purpose and platform rules**
+
+| LDV lever | Primary role | Key thresholds and limits | Operational constraints |
+| --- | --- | --- | --- |
+| Custom Indexes | Speed up selective row lookups | Less than 10% of first 1M, less than 5% after | Excludes long/rich text, non-deterministic formulas, encrypted fields |
+| Skinny Tables | Eliminate standard/custom joins on hot reads | Max 200 scalar columns, no cross-object fields | Requested via Support; carried automatically only to Full sandboxes |
+| Big Objects | Store 1M to 1B+ non-transactional rows | Max 100 custom big objects per org | No triggers, flows, sharing rules, Shield encryption, or REST API |
+| Archiving | Shed cold data from active storage | Enterprise starts at 10 GB plus 20 MB/user | Must pair retention with a defined retrieval and write-retry path |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Indexing low-cardinality fields.** Adding a custom index on a two-value status or broad filter wastes effort because the query optimizer bypasses any index above the selectivity threshold. [^4]
+- **Using skinny tables or big objects to hide non-selective queries.** Skinny tables reduce join overhead on valid reads, not full-table scans caused by missing or non-selective filters. [^3]
+- **Archiving without a retrieval plan.** Moving millions of records to a big object without designing the async write-retry path and SOQL query path leaves compliance teams unable to find records on demand. [^2]
+- **Treating big objects like transactional sObjects.** Assuming partial batch failures can be rolled back or handled with triggers, flows, or REST API calls breaks archive jobs under non-transactional semantics. [^1] [^2]
+
+</Callout>
 
 ## Try it
 
@@ -102,6 +155,17 @@ A logistics org has 20 million tracking events in a custom object, 2 million clo
 3. The open-Shipment dashboard queries many fields and is slow despite good indexes. What lever fits? *(A skinny table on the Shipment object, if the dashboard references a stable field set, because it avoids the standard/custom join. Request it through Support.)* [^3]
 4. How do you write to a big object safely? *(From asynchronous Apex, retrying the entire batch on partial failure, since big objects are non-transactional.)* [^2]
 5. What do you do with Shipments closed more than two years ago? *(Archive them to a big object (or external archive) and remove them from the active table, with a defined retrieval path.)* [^1] [^6]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Large data volume performance starts with query selectivity; the optimizer only uses indexes below strict standard (30%/15%) and custom (10%/5%) thresholds.
+- Skinny tables accelerate read-heavy hot tables by combining standard and custom fields and omitting soft-deleted rows, but require Support management and carry write-copy overhead.
+- Big objects scale to a billion records on a non-transactional store with idempotent writes, asynchronous full-batch retries, and no Shield Platform Encryption or REST API support.
+- Data tiering separates active operational records in indexed sObjects from cold compliance or append-only history in big objects or archives with explicit retrieval paths.
+
+</KeyTakeaways>
 
 ## What's next
 

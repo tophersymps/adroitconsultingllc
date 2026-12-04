@@ -10,15 +10,23 @@ readTime: "13 min read"
 tags: [Salesforce, Architecture, Data, Integration, Platform Engineering]
 ---
 
-# Lesson 54: Federated Data: Salesforce Connect, External Objects, and When Not to Use Them
-
 Every integration lesson in this course up to now has shared one quiet assumption: the data you need in Salesforce winds up inside Salesforce. Lesson 16 took you through ETL and ELT pipelines that extract from a source, transform, and load a copy into the org. Lesson 53 built an integration hub that aggregates results from several systems and composes them on the Salesforce record. In both cases the working model was bring the data in, then use it locally.
 
 This lesson drops that assumption. **Federated data** is the architecture where Salesforce does not copy external data at all. It queries it in place, live, at the moment a user (or a report, or a Flow) asks for it. The record you see is not a snapshot that was synced an hour ago. It is whatever the source system says right now, pulled over the wire on demand and shown through a Salesforce interface. The mechanism that delivers this on the platform is **Salesforce Connect**, and the mechanism you build on top of it is the **external object**. [^1] [^2]
 
 Federation is powerful and it is seductive, and half of this lesson is about resisting it. The second half exists because the exam wants the architect who can say no with a reason attached. So we will build the case for federation, then carve out precisely when it fails.
 
-## Replication versus federation: two ways the data can be somewhere else
+<TLDR>
+
+- **Federation leaves data at the source** and pushes SOQL filters (`WHERE`, `ORDER BY`, `LIMIT`) down to the external system via Salesforce Connect, avoiding duplicate storage and sync drift in exchange for live network round trips.
+- **Size every design to hard callout budgets:** federated queries count toward the **100 callouts** and **120-second** cumulative callout budget per transaction (and **50,000 SOQL rows**), and async contexts such as Batch Apex restrict callouts.
+- **Reject federation when** you need low-latency write-backs, multi-object joins across external tables, native Salesforce AI/Agentforce grounding, or high-frequency high-volume lookups.
+
+</TLDR>
+
+## Deep Dive
+
+### Replication versus federation: two ways the data can be somewhere else
 
 Start with the distinction the whole lesson turns on. When your Salesforce org needs external data, you have two broad architectural options, and they differ in a way that matters more than any implementation detail.
 
@@ -30,7 +38,7 @@ The architecture itself reduces to a single principle: **the data stays at the s
 
 ![Replication moves a copy into the org and owns its alignment forever, while federation leaves the data at the source and queries it live, trading away storage for a live connection](</diagrams/federated-data-salesforce-connect-external-objects/1-replication-vs-federation.png>)
 
-## What Salesforce Connect actually is
+### What Salesforce Connect actually is
 
 Salesforce Connect is the paid platform feature that makes federation work. It is the reason the org can turn an external system into what behaves, from the user's side, like just another object in Salesforce. It does this through a stack with three recognizable layers.
 
@@ -44,7 +52,7 @@ A useful way to hold this in your head: the external data source is the pipe and
 
 ![Salesforce Connect stacks three layers, none of which store data: the external object users query, the adapter that translates, and the external data source that defines the connection](</diagrams/federated-data-salesforce-connect-external-objects/2-salesforce-connect-layers.png>)
 
-## Query pushdown: the computation moves to the data
+### Query pushdown: the computation moves to the data
 
 The phrase "query the data in place" is doing real work, and the mechanism behind it is **query pushdown**. When a user runs a SOQL query against an external object, Salesforce does not pull the whole external table down and filter it locally. It reads your SOQL, translates the meaningful parts, and pushes them to the external system. [^1]
 
@@ -56,7 +64,7 @@ This is the property that makes federation feasible at all. If every query dragg
 
 It is also the property that sets the performance guardrail you must design around. The query is only as fast as the external system's ability to answer it, plus a network round trip. If the source cannot push the filter down, or answers slowly, your user waits.
 
-## Authentication and identity: the trust chain
+### Authentication and identity: the trust chain
 
 Federated access is still secure access, and the modern configuration strings together a specific chain of components. The architect guide lays it out as a dependency chain you should be able to recite for troubleshooting: the **Auth Provider** manages the OAuth handshake with the external system; the **External Credential** holds the access and refresh tokens in Salesforce's encrypted credential store and injects them into outbound callouts; the **Named Credential** defines the endpoint and references the External Credential; and the **External Data Source** references the Named Credential. If a federated query fails, you walk that chain from the outside in. [^1]
 
@@ -64,7 +72,7 @@ The chain supports two identity models, and choosing between them is a governanc
 
 This matters for the security lessons you already have. Lesson 27's named-credential and certificate work, and Lesson 13's external-access and OAuth material, are exactly the foundations this chain sits on. Federation does not give you an excuse to skip them; it multiplies their importance, because now two security models are both enforcing access, simultaneously, on every query. [^1] [^5]
 
-## The hard constraints that shape the design
+### The hard constraints that shape the design
 
 Before any "when to use" judgment, an architect needs the numbers that bound the whole pattern. These come straight from the platform and they do not soften with intent.
 
@@ -74,7 +82,7 @@ The design consequences write themselves. Do not query an external object inside
 
 There is also a subtlety that trips people who come from replication. Zero-copy does not mean zero network traffic. Every query moves a result set from the source to Salesforce across the wire. For frequent access or heavy result sets, that egress and the latency it adds are real costs to budget, not abstractions to wave away. Federation trades away your storage copy in exchange for a live connection, and a live connection is exactly as reliable as the source it reaches. [^1]
 
-## When federation is the right call
+### When federation is the right call
 
 Salesforce's own architecture guidance is refreshingly concrete about where this pattern earns its keep. Use it when the read-only, on-demand nature of external objects is an asset, not a compromise.
 
@@ -90,7 +98,7 @@ Salesforce's own architecture guidance is refreshingly concrete about where this
 
 Read that last one carefully. It is the tell that separates a good federation use case from a stretch. Federation shines when the source is already authoritative and well run. It does not fix a source that is messy; it just gives you a live window onto the mess.
 
-## When NOT to use it (the part the exam actually asks)
+### When NOT to use it (the part the exam actually asks)
 
 This is the section to study twice. The architect guidance lists four reasons federation is the wrong choice, and each one maps to a class of requirement you will meet in real orgs and on the exam.
 
@@ -106,7 +114,7 @@ To those four, add the practical ones the pattern itself implies. If the data mu
 
 ![Federation is the wrong call for writes, multi-object joins, Salesforce AI needing native data, and high-frequency access: the four reasons the exam wants the architect to recite](</diagrams/federated-data-salesforce-connect-external-objects/4-when-not-to-use.png>)
 
-## Worked example: live credit status on the Account page
+### Worked example: live credit status on the Account page
 
 Put the decision to work with the scenario that appears in the architect guidance itself, because it is the clearest example of federation winning.
 
@@ -116,18 +124,70 @@ The federated answer touches every pattern in this lesson. The team exposes the 
 
 Now the honest version, because the exam rewards the person who sees the edge. This works because the access is read-only, the volume per user is a single row on a single page, the freshness requirement is the whole point, and the source is authoritative. Change any one of those four facts and the same setup becomes the "when NOT to use it" list you just read. If someone needed to write the credit decision back into the finance system from Salesforce, or wanted to join the credit view against three other external tables with full query flexibility, or wanted Agentforce to ground a reply on that credit data, or wanted every rep polling it once a second, the external object would stop being the clean answer. That is the discipline the section demands: federation is a precise tool, and the precise conditions for it are the conditions above.
 
-## The decision questions
+### The decision questions in six steps
 
 When a requirement involving external data arrives at your review, run it through these questions in order.
 
-1. Is this read-only, or does it write back to the source? Writes send you to another pattern.
-2. Is the data freshness that matters satisfied by live access, or could a scheduled copy look wrong? Freshness-critical favors federation.
-3. Does the query need joins across multiple external objects, or can the source pre-materialize the shape you need?
-4. Is the access frequency low enough that a live callout per access stays inside budget, or is this a high-volume stream?
-5. Will Salesforce AI or Agentforce need to act on this data as native data?
-6. Is the source authoritative, governed, and reliable enough to sit on the critical path?
+<Steps>
+
+<Step title="Verify read-only versus write-back">
+
+Check whether the workflow is read-only or must write back to the source, because write-back requirements point to another integration pattern.
+
+</Step>
+
+<Step title="Evaluate freshness versus scheduled lag">
+
+Confirm whether live access is essential to prevent costly stale reads, or if a scheduled copy is acceptable.
+
+</Step>
+
+<Step title="Check multi-object join complexity">
+
+Determine if queries need joins across multiple external objects, or if the source can pre-materialize the joined shape into a single view.
+
+</Step>
+
+<Step title="Measure access frequency against callout budgets">
+
+Verify that live callout volume stays within the 100-callout and 120-second transaction budget rather than firing high-frequency streams.
+
+</Step>
+
+<Step title="Confirm whether Salesforce AI or Agentforce needs native data">
+
+Check whether Einstein Copilot, predictive scoring, or Agentforce actions must activate on the data, since they currently require native Salesforce objects.
+
+</Step>
+
+<Step title="Assess source authority and availability">
+
+Ensure the source system is already governed, clean, and reliable enough to sit directly on the user experience critical path.
+
+</Step>
+
+</Steps>
 
 Answer honestly and the pattern picks itself. Roughly, replication wins for writes, joins, high volume, and AI-native needs. Federation wins for read-heavy, fresh, strict-governance, dual-security, authoritative-source access. The architect who can run that filter without reaching for a hammer is the one who gets the credit limit right.
+
+**Replication versus federation architecture options**
+
+| Pattern | When to choose | Key trade-off |
+| --- | --- | --- |
+| Replication (ETL / ELT) | Writes, multi-object joins, high-volume access, local search, or Agentforce/AI grounding | Consumes org storage, expands compliance surface, and creates sync lag and drift [^3] |
+| Federation (Salesforce Connect) | Read-heavy lookups needing live freshness, strict data residency, or dual-layer security on an authoritative source | Zero org storage, but adds live network latency and 100-callout / 120-second transaction limits [^1] [^4] |
+| Tiered (federated + replicated fallback) | Mission-critical read flows that need live accuracy plus resilience during source outages | Combines live external-object reads with a lightweight replicated fallback for critical fields [^1] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Querying external objects in loops or async Batch Apex.** Every federated query counts against the 100-callout and 120-second cumulative callout budget per transaction, and Batch Apex and most async contexts restrict callouts; keep external object reads synchronous, filtered, and outside loops. [^4]
+- **Expecting SOQL joins across multiple external objects.** External objects do not support multi-object joins like native objects; pre-materialize joined views in the source system or use replication when ad-hoc joins are required.
+- **Selecting federation for Agentforce grounding or high-frequency lookups.** Einstein Copilot, predictive scoring, and Agentforce actions require native Salesforce objects, and workloads firing hundreds of queries per minute will exhaust governor limits. [^1]
+- **Using named principal for regulated or personal data.** A shared service account prevents the source system from enforcing per-user row-level security or keeping a per-user audit trail; use per-user principal OAuth tokens when user-level source enforcement matters. [^1]
+
+</Callout>
 
 ## Try it
 
@@ -138,6 +198,17 @@ Answer honestly and the pattern picks itself. Roughly, replication wins for writ
 5. A requirement must let an Agentforce action read external credit data as though it were native. What does this lesson tell you about federation for that requirement?
 
 For question 3, the answer is the callout budget and the join limitation: multiple external-object queries per transaction stack callouts toward the 100-per-transaction cap, and SOQL across multiple external objects does not support joins, so the aggregation would have to be reshaped at the source. That pairing is exactly what a reviewer should catch.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Federation ships the query to the data rather than copying data into Salesforce, using an external data source, an OData/SQL/custom Apex adapter, and a zero-storage external object.
+- Query pushdown translates `WHERE`, `ORDER BY`, and `LIMIT` clauses to the source system, so performance and availability depend directly on the source's query engine and network latency.
+- Troubleshooting external access follows the dependency chain from Auth Provider to External Credential, Named Credential, and External Data Source, with per-user principal required for regulated per-user enforcement.
+- Choose replication over federation whenever requirements include low-latency writes, complex multi-object joins, high-frequency lookups, local indexing, or native Salesforce AI and Agentforce activation.
+
+</KeyTakeaways>
 
 ## What's next
 

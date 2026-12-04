@@ -10,13 +10,22 @@ readTime: "9 min read"
 tags: [Salesforce, Architecture, Data]
 ---
 
-# Lesson 16: Data Migration Strategy: ETL vs ELT, Tools, Validation, Cutover, and Rollback
-
 Lessons 14 and 15 covered how to model data and where it lives. This lesson is the moment the model becomes real: moving the actual records into a Salesforce org. A migration is the riskiest data operation a system architect runs, because it touches everything at once. A schema mistake is invisible until a user opens the org. A load mistake is visible immediately, to everyone, with no good undo button.
 
 This lesson walks the full lifecycle: the ETL and ELT approaches, the Salesforce tool options, dependency-ordered loading with external IDs, validation, and the cutover and rollback plan that keeps a bad load from becoming a data disaster.
 
-## Define the terms first
+<TLDR>
+
+- Choose ETL when smaller datasets require scrubbing or heavy transforms before leaving the source, and choose a staging-first ELT shape when high volumes require repeatable transforms before loading Salesforce.
+- Match the tool to object coverage and scale: Data Import Wizard caps at 50,000 records and excludes objects like Opportunities and Cases, Data Loader scales up to 150 million records with Bulk API 2.0 for one-time loads, and enterprise ETL handles recurring syncs.
+- Preserve relationships and prevent duplicates by loading parents before children and mapping custom External ID fields for upserts (noting polymorphic fields like Activity Related To and Name cannot map to External IDs).
+- Protect cutover by backing up the target org beforehand, freezing source changes, validating counts and samples, and keeping the source as system of record until validation passes.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **Data migration**: moving data from a source system into Salesforce (or between orgs), as a one-time, project-scoped event. It is distinct from ongoing data integration, which is a continuous, operational sync. [^1]
 - **ETL (Extract, Transform, Load)**: pull data from the source, transform and clean it on a separate processing step, then load the cleaned result into the target. Transformation happens before the data reaches Salesforce. [^7] [^8]
@@ -26,7 +35,7 @@ This lesson walks the full lifecycle: the ETL and ELT approaches, the Salesforce
 - **Cutover**: the defined point where the org stops relying on the source system and goes live on the new one. It usually includes a freeze on new source changes. [^5]
 - **Rollback**: the plan to return the org to a known-good state if the migration fails validation. In practice this means restoring from a backup taken before the load.
 
-## ETL versus ELT: pick the shape before you pick the tool
+### ETL versus ELT: pick the shape before you pick the tool
 
 The difference is the order of the middle step. ETL transforms data on its own processing step before loading. ELT loads the raw data first and transforms it inside the target. [^8] The reason the choice matters is scale and rework.
 
@@ -38,7 +47,7 @@ For a Salesforce migration specifically, the ELT framing is usually a pipeline: 
 
 ![ETL transforms data on its own processing step before loading it into Salesforce, while ELT lands the raw data in a staging store first and transforms it in place, so the choice is really where the transformation happens](</diagrams/data-migration-strategy-etl-elt-tools-validation-cutover-rollback/1-etl-vs-elt.png>)
 
-## The tools Salesforce gives you
+### The tools Salesforce gives you
 
 Salesforce offers several ways to get records in. The right one depends on volume, object coverage, and whether the load is one-time or recurring. [^2]
 
@@ -57,7 +66,7 @@ Here is the architect-level nuance from the Salesforce decision guide: Data Impo
 
 ![The four data entry tools compared by where they run, their volume limits, and the objects they cover, with Data Loader standing out as the only one that handles all objects at scale for a one-time migration](</diagrams/data-migration-strategy-etl-elt-tools-validation-cutover-rollback/2-tool-comparison.png>)
 
-## The migration method
+### The migration method
 
 The Salesforce guidance on planning, executing, and validating a load breaks down into a dependable sequence. [^5]
 
@@ -73,7 +82,7 @@ External IDs deserve their own paragraph, because relationships are where most m
 
 ![The dependency-ordered load sequence runs parents before children Users into Accounts into Opportunities, while External ID fields carry the legacy key and transfer the source record ID so relationships and upsert resolve the records together across separate files](</diagrams/data-migration-strategy-etl-elt-tools-validation-cutover-rollback/3-migration-sequence.png>)
 
-## Worked example: a 1.2 million record migration
+### Worked example: a 1.2 million record migration
 
 A mid-market manufacturer runs on a 15-year-old CRM and is moving to a greenfield Salesforce org. The source holds roughly 250,000 Accounts, 800,000 Contacts, and 150,000 Opportunities, plus a custom object for service contracts. The team needs to decide the tools, order, and safety net.
 
@@ -84,23 +93,70 @@ A mid-market manufacturer runs on a 15-year-old CRM and is moving to a greenfiel
 5. **Validation.** After each object, they build a report that counts records and compare it to the source count. They spot-check a sample against the old system and pull the Data Loader error log to fix and re-run any failed rows. [^5]
 6. **Cutover and rollback.** The team exports a full backup of the empty target org first. They schedule a single weekend freeze on the source, run the load, validate, and only then open the org to users. If validation fails, they restore from the backup and re-run, because a restore beats trying to unpick 800,000 partially loaded Contacts by hand. [^6]
 
-## Cutover planning
+### Cutover planning
 
 Cutover is a window, not a moment. The realistic shape is a freeze on source changes, a load window sized for the largest object, and a validation pass before anyone else gets in. The Salesforce best-practice sequence makes the freeze explicit: you cannot produce a consistent set of records if the source keeps changing under you, and you cannot validate a load you never finished. [^5]
 
 Two things make cutover predictable. First, rehearsal: run the entire sequence in a sandbox, end to end, and time it. Second, an incremental delta pass: because the freeze ends, a large migration often loads the bulk, reopens the source briefly, then loads only the rows that changed during the freeze. That last pass is where upsert on External ID earns its keep, because it can only touch the changed rows and will not duplicate the ones already loaded. [^5] [^6]
 
-## Rollback
+### Rollback
 
 Rollback is not a tool, it is a discipline you decide before you load. The external ID guidance from Salesforce is blunt: always back up your data before performing any Data Loader operation. [^6] That backup is your rollback. The source system should stay the system of record until validation passes, so the migration is reversible in two directions: re-load from the source if the target is wrong, or restore the target from the backup if you loaded garbage and want a clean slate.
 
 The realistic answer is that most bad loads are not full restore events. They are a failed batch of rows, an object that came in short, or a mapping that flipped two columns. Those get fixed by reading the error log and re-running the affected records. Full rollback is the escape hatch for the load that corrupted relationships at scale, and having the backup on hand is what makes it a decision instead of a panic. [^5] [^6]
 
-## The pitfall to avoid
+### Executing a safe Salesforce data migration in five steps
 
-**Loading everything in the wrong order with no external IDs, then declaring victory on record count.** Two classic failures hide behind a passing count. The first is parent-child order: load Contacts before Accounts, and the relationship field has nothing to point at. The second is skipping external IDs, which means relationships resolve to nothing and the source's identity is gone. The count can look perfect while every Account shows zero Contacts. [^5]
+<Steps>
 
-The other failure is tool misjudgment. Reaching for an enterprise ETL platform for a one-time 50,000 row load burns budget and setup time for a job the Data Import Wizard finishes in an afternoon, while building a recurring daily sync on Data Loader scripts ignores the decision guide's warning that neither wizard nor loader is a sound base for a data integration strategy. [^1] Match the tool to the job, and match the safety net to the risk.
+<Step title="Scope objects, build templates, and back up the target">
+
+Decide the exact object and field scope, export schema templates, and take a full backup of the target org before loading any records.
+
+</Step>
+
+<Step title="Add External ID fields to preserve legacy keys">
+
+Create custom External ID fields on target objects so upserts remain idempotent and child records can resolve parent relationships across separate load files.
+
+</Step>
+
+<Step title="Rehearse in sandbox and load parents before children">
+
+Time the full run in a sandbox, validate one record and a small slice first, then load in dependency order (such as Users, Accounts, Contacts, Opportunities) during a source freeze.
+
+</Step>
+
+<Step title="Validate counts, spot-check samples, and drain error logs">
+
+Compare target record counts against the source, verify sample records in the UI, and resolve failed rows from loader error CSVs before opening the org.
+
+</Step>
+
+<Step title="Complete delta upserts or trigger backup rollback">
+
+Use External ID upserts for any delta changes after the source freeze, keeping the source system authoritative until validation passes so you can re-load or restore from backup if needed.
+
+</Step>
+
+</Steps>
+
+**Comparing ETL, staging-first ELT, and enterprise integration approaches**
+
+| Approach | Where transformation runs | Best fit and key trade-off |
+| --- | --- | --- |
+| ETL | Separate processing step before loading Salesforce | Fits smaller datasets needing heavy cleanup or PII scrubbing before leaving source; transform stage bottlenecks at high volume and raw data is discarded |
+| Staging-first ELT | Intermediate data lake, warehouse, or staging store | Fits large volumes needing repeatable transforms and delta re-runs; requires staging compute and privacy controls over raw staged data |
+| Enterprise ETL or ESB | Dedicated platform (MuleSoft, Boomi, or Data 360 pipeline) | Fits recurring operational syncs with ongoing governance; adds licensing and setup overhead compared to Data Loader for a one-time load |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Loading in the wrong order or skipping External IDs while trusting record counts.** Loading Contacts before Accounts breaks parent lookups, and omitting External IDs destroys cross-file relationship resolution and source identity even when record counts match. [^5]
+- **Misjudging the migration tool against the job.** Using an enterprise ETL platform for a simple 50,000-row one-time load wastes budget, whereas building a recurring daily sync on Data Loader scripts ignores Salesforce guidance that neither Data Import Wizard nor Data Loader is a base for ongoing integration. [^1]
+
+</Callout>
 
 ## Try it
 
@@ -111,6 +167,17 @@ You are migrating 60,000 records across Accounts, Contacts, and Cases into a fre
 3. How do you preserve the Account to Contact relationship across separate files? *(Put the source Account ID in an External ID field on both objects and map the Contact's parent lookup to it.)*
 4. What is your validation pass after each object? *(Count records against source, spot-check a sample, review the loader error log and re-run failures.)*
 5. What is your rollback? *(Full export backup of the target before loading, source kept as system of record until validation passes.)*
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Choose ETL for smaller datasets requiring pre-load scrubbing and staging-first ELT with Bulk API 2.0 for high-volume migrations requiring repeatable transformations and delta runs.
+- Match import tooling to volume, object support, and cadence: Data Import Wizard caps at 50,000 records and excludes objects like Cases and Opportunities, Data Loader scales to 150 million records for one-time loads, and enterprise ETL serves recurring syncs.
+- Dependency-ordered loading (parents before children) paired with custom External ID fields enables idempotent upserts and cross-file relationship resolution, except on polymorphic lookups.
+- Rehearsing the source freeze in a sandbox, validating counts and error logs before go-live, and taking a pre-load backup keep bad loads recoverable without manual unpicking.
+
+</KeyTakeaways>
 
 ## What's next
 

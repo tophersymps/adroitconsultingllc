@@ -10,13 +10,22 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Apex, Triggers]
 ---
 
-# Lesson 33: Bulkification & Trigger Frameworks: Limits-Aware Design That Scales
-
 Lesson 32 told you where the automation should live: Flow for low density, Apex for high density, external for cross-system. This lesson assumes you made that call and Apex is the answer. Now the question is whether the code survives real data. A trigger that works perfectly when a human saves one account can fail with a `System.LimitException` the first time someone runs a data load and drops 5000 records on it. The difference is bulkification, and it is not a style preference. It is the difference between code that runs and code that dies at the 101st query.
 
 The core idea is a ceiling. Salesforce runs millions of orgs on shared hardware, so it enforces per-transaction governor limits that cap how much work any single unit of Apex may do. Your job as architect is to design inside those limits from the start, and to organize triggers so the code that touches the platform stays tiny while the logic lives somewhere you can test it. Bulkification is how you fit the work under the ceiling. The trigger framework is how you keep it governable.
 
-## Define the terms
+<TLDR>
+
+- Triggers execute in batches of 200 records against a shared per-transaction governor budget (100 synchronous SOQL queries, 150 DML statements, 6 MB heap, 10 seconds CPU).
+- Always treat `Trigger.new` as a collection: collect keys, query once with `IN :collection`, aggregate in memory, and issue DML once on lists.
+- Keep one thin trigger per object that delegates to a handler class for routing and a helper or service class for testable, reusable logic.
+- Guard every framework with a static recursion flag so self-referencing DML does not re-enter the trigger indefinitely.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Bulkification**: writing Apex so it handles a collection of records at once instead of one record at a time. Salesforce defines it as making sure the code properly handles more than one record at a time, because a single instance of the code may be invoked by a batch of records and must process them all as a bulk.[^1]
 - **Governor limit**: a per-transaction cap on platform resources such as SOQL queries, DML statements, heap memory, and CPU time, enforced at runtime to stop any single Apex transaction from monopolizing shared resources.[^2]
@@ -27,7 +36,7 @@ The core idea is a ceiling. Salesforce runs millions of orgs on shared hardware,
 - **Helper (service) class**: the class that holds reusable business logic, callable from the handler and from anywhere else in the org, which is what makes the logic testable and reusable.[^5]
 - **Recursion guard**: a static flag that tracks whether the framework is already executing, so a DML call inside a trigger does not re-fire the same trigger endlessly.[^6]
 
-## The ceiling: governor limits are a design constraint, not an error
+### The ceiling: governor limits are a design constraint, not an error
 
 Governor limits exist because the platform is multitenant. Salesforce is explicit that these limits ensure runaway code does not monopolize resources on a shared platform.[^4] Reading them as a nuisance misses the point: they are the contract that every Apex solutions shares, and designing under them is part of the job.
 
@@ -45,7 +54,7 @@ The most important limit for a trigger author is the **Apex trigger batch size o
 
 ![A 2000-record load fires the trigger 10 times, each firing a fresh transaction with its own governor budget of 100 SOQL, 150 DML, 6 MB heap, and 10 seconds of CPU](</diagrams/bulkification-trigger-frameworks-limits-aware-design/1-trigger-batch-governor-budget.png>)
 
-## Bulkify: always assume the trigger sees a collection
+### Bulkify: always assume the trigger sees a collection
 
 The first rule of bulkification is to stop writing triggers for a single record. Salesforce's guidance is direct: always assume the trigger operates on a collection of records so that it works in all circumstances.[^4] It does not matter that the user interface usually saves one record. When the origin is a bulk DML operation or the API, the trigger operates on a record set.[^4]
 
@@ -70,7 +79,7 @@ trigger MyTriggerBulk on Account (before insert) {
 
 That iteration is still cheap, because it touches no database. The expensive failures come when SOQL and DML sit inside loops, and those are the next two sections.
 
-## Bulk SOQL: query once, bind the collection
+### Bulk SOQL: query once, bind the collection
 
 The pattern that destroys triggers is a SOQL query inside a loop over `Trigger.new`. A query written per parent runs once per parent, and with a large batch it exhausts the SOQL budget.[^4]
 
@@ -105,7 +114,7 @@ One query returns the opportunities for every account in the trigger, regardless
 
 ![Bulk SOQL queries once and binds the whole collection in the WHERE clause, so 150 accounts cost one query instead of 150, and the same rule applies to DML: one call on the collected list](</diagrams/bulkification-trigger-frameworks-limits-aware-design/2-bulk-soql-dml.png>)
 
-## Bulk DML: one call on the collection
+### Bulk DML: one call on the collection
 
 DML follows the same shape. Apex allows up to 150 DML calls per transaction, so an `update` issued once per record in a loop dies on any batch large enough.[^4] The anti-pattern updates one opportunity at a time:
 
@@ -135,7 +144,7 @@ One `update` statement handles every opportunity, no matter how many qualified i
 
 A useful detail: because triggers already batch records 200 at a time, you do not gain extra efficiency from a SOQL `for` loop's internal record batching inside a trigger. The SOQL `for` loop still looks clean, but a standalone query would run the same number of times because the trigger itself batching is doing that job already.[^4]
 
-## The trigger framework: one trigger per object
+### The trigger framework: one trigger per object
 
 Bulkification gets the code under the limit. The trigger framework keeps it governable, and the two go together. A trigger that accumulates every rule, all its DML, and its validation logic into one file becomes impossible to order, test, or reason about. Salesforce's own best practice is to keep a single, thin trigger per object, and Salesforce community architecture extends that into a named framework.[^5][^1]
 
@@ -170,13 +179,13 @@ The benefit is direct: the trigger stays a thin, readable router; the logic live
 
 ![The trigger framework keeps one thin trigger per object that only routes events, delegating to a handler class for orchestration and a helper or service class for reusable business logic, with a recursion guard flag in the handler](</diagrams/bulkification-trigger-frameworks-limits-aware-design/3-trigger-framework-layers.png>)
 
-## Recursion: the guard the framework carries
+### Recursion: the guard the framework carries
 
 A trigger that performs DML on the same object it fires on will re-enter itself. Account on before update runs an update, which fires before update again, forever, until a governor limit stops the runaway. The standard guard is a static flag in the handler: set it when the framework starts executing, check it before doing work, clear it when done, so the recursive call returns immediately.[^6]
 
 Static variables live for the duration of the transaction and are shared across instances, which is exactly what a recursion guard needs: the nested invocation must see that the outer one is already in flight.[^6] This guard is one more thing a framework gives you for free once it is written once, and one more runaway that bulk logic shielding alone does not prevent.
 
-## Worked example: an order-to-fulfillment trigger, bulkified
+### Worked example: an order-to-fulfillment trigger, bulkified
 
 A distributor needs, after an order is inserted, to update the related inventory quantities and create a fulfillment task per order line. Orders arrive through a Bulk API load of thousands at a time. The architect wires it through a framework and bulkifies each layer.
 
@@ -196,17 +205,61 @@ A distributor needs, after an order is inserted, to update the related inventory
 
 The result is a trigger that survives a 10,000-record load because every database touch is amortized across the whole batch, and every layer from trigger to service is independently testable. The framework route it inherited from Lesson 32's density decision, and the bulkification is what lets that decision hold up at real volume.
 
-## The pitfalls to avoid
+### The five-step bulkification and framework pattern
 
-**SOQL or DML inside a loop.** The single largest cause of `System.LimitException`. A query or a statement inside a per-record `for` loop makes resource use scale with batch size, and the governor budget does not. Query once, bind the collection, aggregate in memory, and issue DML on lists.[^1][^4]
+<Steps>
 
-**Assuming single-record input.** Triggers that index `Trigger.new[0]` or otherwise assume one record work on a UI save and break on a data load or API batch. Write for the collection and every origin works.[^4]
+<Step title="Maintain one thin trigger per object">
 
-**Letting the trigger become the logic.** Logics that live entirely in the trigger body cannot be unit tested, ordered, or reused, and they tend to swallow every new rule until they are unreadable. Move logic to handler and service classes behind a single trigger per object.[^5][^6]
+Route all trigger events (`before insert`, `after update`, and so on) from a single trigger file so execution order is explicit and no logic sits inside the trigger body.
 
-**Multiple triggers on one object.** Order of execution becomes uncontrollable and all the triggers share the same governor budget, so redundant queries compound. One entry point per object, as Lesson 32 established, is also the trigger-framework rule.[^6]
+</Step>
 
-**Forgetting that triggers batch at 200.** If you size an assumption to "a few records," a real load reveals the batch behavior. Design the budget for the largest realistic batch, not the demo.[^4]
+<Step title="Delegate context to a handler class">
+
+Pass `Trigger.new`, `Trigger.old`, `Trigger.newMap`, and `Trigger.oldMap` to a handler class that checks a static recursion guard flag before orchestrating work.
+
+</Step>
+
+<Step title="Collect keys and query once per dependency">
+
+Gather parent or related IDs into a `Set<Id>` and issue a single SOQL query using `WHERE ... IN :ids` rather than querying inside a per-record loop.
+
+</Step>
+
+<Step title="Aggregate and transform in memory">
+
+Build `Map` and `List` structures in memory from the queried records so every calculation runs in Apex collections without touching the database again.
+
+</Step>
+
+<Step title="Issue one bulk DML call per SObject list">
+
+Accumulate all records to insert or update into lists and execute one DML statement per list, keeping statement count independent of the 200-record batch size.
+
+</Step>
+
+</Steps>
+
+**Trigger framework layers and bulkification responsibilities**
+
+| Layer | Responsibility | Key guardrail |
+| --- | --- | --- |
+| Single object trigger | Registers events and delegates trigger context variables | Never contains queries, DML, or business logic[^5][^6] |
+| Trigger handler class | Routes events and invokes service methods | Carries the static recursion guard flag across the transaction[^5][^6] |
+| Helper / service class | Executes collection-based queries, memory aggregation, and bulk DML | Accepts collections so logic is reusable and unit-testable[^1][^5] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **SOQL or DML inside a loop.** The single largest cause of `System.LimitException`. A query or a statement inside a per-record `for` loop makes resource use scale with batch size, and the governor budget does not. Query once, bind the collection, aggregate in memory, and issue DML on lists.[^1][^4]
+- **Assuming single-record input.** Triggers that index `Trigger.new[0]` or otherwise assume one record work on a UI save and break on a data load or API batch. Write for the collection and every origin works.[^4]
+- **Letting the trigger become the logic.** Logics that live entirely in the trigger body cannot be unit tested, ordered, or reused, and they tend to swallow every new rule until they are unreadable. Move logic to handler and service classes behind a single trigger per object.[^5][^6]
+- **Multiple triggers on one object.** Order of execution becomes uncontrollable and all the triggers share the same governor budget, so redundant queries compound. One entry point per object, as Lesson 32 established, is also the trigger-framework rule.[^6]
+- **Forgetting that triggers batch at 200.** If you size an assumption to "a few records," a real load reveals the batch behavior. Design the budget for the largest realistic batch, not the demo.[^4]
+
+</Callout>
 
 ## Try it
 
@@ -223,6 +276,17 @@ A custom object carries high record volume and the org wants to add automation. 
 5. A load of 1000 records fires a trigger. How many times does the trigger execute, and why does a per-firing budget make each one safe? *(Five times, because triggers batch at 200 records. Each firing is a transaction with its own governor budget, so per-firing spend is what must stay under the limits.)* [^4]
 
 6. Where does the business logic belong so it can be called from a Flow invocable method and a unit test alike? *(A helper or service class, per Lesson 31's layering, which the trigger handler calls.)* [^5][^7]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Triggers always run in batches of up to 200 records against a shared per-transaction governor budget (100 synchronous SOQL queries, 150 DML statements, 6 MB heap, and 10,000 ms CPU).
+- Bulkification eliminates per-record scaling by binding `Trigger.new` or collected ID sets in a single SOQL query, aggregating in maps, and issuing DML once per list.
+- A three-layer trigger framework keeps one thin trigger per object, a handler for event routing and recursion guarding, and a service class for reusable, unit-testable logic.
+- Static recursion flags persist across the transaction so self-referential DML inside a trigger exits cleanly instead of causing runaway execution.
+
+</KeyTakeaways>
 
 ## What's next
 

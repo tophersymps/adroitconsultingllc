@@ -10,11 +10,20 @@ readTime: "9 min read"
 tags: [Salesforce, Architecture, Integration]
 ---
 
-# Lesson 6: Integration Patterns: Request-Reply, Fire-and-Forget, and Batch (Inbound & Outbound)
-
 Lesson 4 gave you the mechanisms (REST, SOAP, Bulk API 2.0, Pub/Sub API). This lesson is about the *patterns*: the recurring integration archetypes that Salesforce's own consulting architects use as reference points during architectural reviews. [^1] The pattern is the design decision; the API is just the plumbing. Get the pattern wrong and no amount of clever Apex saves you.
 
-## The three archetypes
+<TLDR>
+
+- Choose the outbound pattern from the selection matrix: process plus synchronous maps to request-reply, process plus asynchronous maps to fire-and-forget, and data plus asynchronous maps to batch data synchronization.
+- Reserve request-reply for small-volume, real-time calls using External Services or Apex callouts via Named Credentials, enforcing idempotency and holding Salesforce commits until a successful response arrives.
+- Use Flow-driven platform events, Pub/Sub API, Change Data Capture, or Event Relay for fire-and-forget, selecting Publish After Commit when subscribers query committed records and expecting replay-based recovery within 72 hours.
+- Schedule batch data synchronization outside business hours with Bulk API 2.0, ETL control tables, watermarking, and child records grouped by parent key to avoid lock contention.
+
+</TLDR>
+
+## Deep Dive
+
+### The three archetypes
 
 The Salesforce Integration Patterns guide frames each pattern with context, problem, forces, and solution. The three patterns for outbound integrations (Salesforce → another system):
 
@@ -30,7 +39,7 @@ The selection matrix is an exam favorite: **process + synchronous → request-re
 
 ![The three outbound integration archetypes compared by what happens, type, and timing, with the selection matrix rule that maps process and data integrations to request-reply, fire-and-forget, or batch](</diagrams/integration-patterns-request-reply-fire-forget-batch/1-three-archetypes-selection-matrix.png>)
 
-## Request-reply: "I need the answer now"
+### Request-reply: "I need the answer now"
 
 In this pattern, Salesforce calls a remote system, blocks until the remote process completes, and uses the response to update state, usually in the same transaction. The canonical example from the guide: a user submits a payment to an external gateway, and the payment result is immediately returned and displayed. [^1]
 
@@ -44,7 +53,7 @@ The limits that shape this pattern (Apex, Summer '26 / API 67.0): **100 callouts
 
 Two design obligations: **idempotency** (the remote operation must be safe to repeat, typically by passing a unique message ID and upserting instead of blind-inserting) and **don't commit until success** (Salesforce changes aren't committed until a successful response arrives, and retries handle failure). [^1]
 
-## Fire-and-forget: "Deliver the message, don't wait"
+### Fire-and-forget: "Deliver the message, don't wait"
 
 Here Salesforce hands off work and moves on. The remote system acknowledges receipt, processes asynchronously, and may optionally call back later. The recommended vehicles, per the guide: **Flow-driven platform events** (declarative, triggered by record changes), the **Pub/Sub API** for external consumers (gRPC/HTTP2, Avro-encoded messages), **Change Data Capture (CDC)** for record create/update/delete/undelete streams, and **Event Relay** to stream events natively to Amazon EventBridge. Legacy outbound messaging is explicitly suboptimal: "all new solutions should use Flow with Pub/Sub API." [^1]
 
@@ -56,7 +65,7 @@ Three realities you must design around:
 
 **State management** is where fire-and-forget gets interesting: because the process is asynchronous, storing the remote system's key can't happen in the original transaction; the remote system must **call back** to Salesforce with the created ID (via REST, SOAP, or another event). [^1]
 
-## Batch data synchronization: "Move the mountain at 2 AM"
+### Batch data synchronization: "Move the mountain at 2 AM"
 
 Batch is for large volumes where timeliness doesn't matter but throughput and safety do. The guide's problem statement is the exam definition: *how do you import data into Salesforce and export data out, considering that imports/exports can interfere with end users during business hours and involve large amounts of data?* [^1]
 
@@ -67,7 +76,7 @@ Batch is for large volumes where timeliness doesn't matter but throughput and sa
 
 **When batch is the wrong answer:** if you need transaction management across Salesforce entities, all-or-nothing updates spanning multiple objects, the guide recommends the Remote Call-In pattern with Apex instead of batch synchronization. [^1]
 
-## Worked example: all three patterns in one architecture
+### Worked example: all three patterns in one architecture
 
 A consumer-goods company runs Salesforce as the front office; the ERP is the order master. The architect's design:
 
@@ -79,9 +88,55 @@ Same org, three patterns, three different answers, because the questions (does t
 
 ![A worked example showing all three patterns in one architecture: a synchronous credit check, a fire-and-forget order handoff with a platform event and callback, and a nightly batch sync](</diagrams/integration-patterns-request-reply-fire-forget-batch/2-worked-example-three-patterns.png>)
 
-## The pitfall to avoid
+### The pattern selection sequence in four steps
 
-**Choosing a pattern by inertia instead of by the selection matrix.** The recurring failures: a synchronous callout stuffed in a trigger (it can't be synchronous there; the platform forces async, so you've built fire-and-forget by accident); REST in a loop for a bulk problem (burning the API allocation from Lesson 4); assuming platform events behave like transactions (they can't be rolled back, and with Publish Immediately the subscriber can see an event before the data commits); and batch jobs running during business hours, causing lock contention that fails partial loads. Each one is a pattern mismatch, not a coding bug.
+<Steps>
+
+<Step title="Classify the integration as process or data">
+
+Determine whether the interaction invokes remote business logic (process) or synchronizes record sets between systems (data), and confirm whether Salesforce is initiating outbound or receiving inbound calls.
+
+</Step>
+
+<Step title="Decide whether the caller must block for an answer">
+
+Require synchronous execution only when the user or transaction needs the remote response immediately, which maps process integrations to request-reply rather than fire-and-forget.
+
+</Step>
+
+<Step title="Select the recommended Salesforce vehicle">
+
+Use External Services or Apex callouts via Named Credentials for synchronous request-reply, Flow-driven platform events with Pub/Sub API or CDC for fire-and-forget, and Bulk API 2.0 or CDC for batch data synchronization.
+
+</Step>
+
+<Step title="Design around the governing limits and failure mode">
+
+Enforce idempotency and commit-after-success for request-reply, Publish After Commit and 72-hour replay IDs for fire-and-forget, and off-hours scheduling, watermarking, control tables, and parent-grouped child imports for batch.
+
+</Step>
+
+</Steps>
+
+**Implementation vehicles, limits, and obligations by outbound pattern**
+
+| Pattern | Recommended vehicles | Key platform limits | Primary design obligation |
+| --- | --- | --- | --- |
+| Request and Reply | External Services, HTTP Callout action, Apex via Named Credentials | 100 callouts/tx, 120 s cumulative timeout, 6 MB sync payload | Idempotent remote calls and commit only after success |
+| Fire and Forget | Flow platform events, Pub/Sub API, CDC, Event Relay | 250k published events/hr default, 72-hour event replay window | Publish After Commit for committed data and remote callback |
+| Batch Data Synchronization | ETL with Bulk API 2.0 ingest/query, CDC for near-real-time | Above 2,000 records, up to 1 TB/day query, 5 default CDC entities | Off-hours window, watermarking, control tables, parent grouping |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Choosing a pattern by inertia.** Picking an integration mechanism out of habit instead of applying the selection matrix creates pattern mismatches that no amount of Apex can rescue.
+- **Stuffing a synchronous callout in a trigger.** Trigger callouts must run asynchronously, so attempting synchronous request-reply from a trigger accidentally builds fire-and-forget.
+- **Using REST in a loop for bulk data.** Sending high-volume synchronization through individual REST calls burns daily API allocations instead of using Bulk API 2.0.
+- **Treating platform events as database transactions.** Platform events cannot be rolled back, and using Publish Immediately lets subscribers look up records before the publishing transaction commits.
+- **Running batch jobs during business hours.** Unscheduled or ungrouped batch imports trigger lock contention with active users and fail partial child loads.
+
+</Callout>
 
 ![The pitfall of choosing a pattern by inertia: four pattern mismatches and why each fails, from a synchronous callout in a trigger to batch jobs during business hours](</diagrams/integration-patterns-request-reply-fire-forget-batch/3-pitfall-pattern-mismatches.png>)
 
@@ -93,6 +148,17 @@ Classify each integration and name the pattern + primary tool:
 2. Every Account update must notify the data warehouse within seconds, but the warehouse doesn't need a custom payload. *(Answer: Fire-and-forget: Change Data Capture, declarative, streamed via Pub/Sub API.)*
 3. 250,000 historical orders from a legacy CRM must be imported once, overnight, with restart-on-failure. *(Answer: Batch data synchronization: ETL tool with control tables and watermarking, loading via Bulk API.)*
 4. A rep closes a deal; the ERP must eventually create the order, then write the order number back to Salesforce. *(Answer: Fire-and-forget: platform event with Publish After Commit + callback to update the record.)*
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat the pattern as the primary architectural decision and the API as plumbing dictated by whether the interaction is process or data and synchronous or asynchronous.
+- Keep request-reply strictly for small-volume, user-facing operations where 100 callouts per transaction, 120 seconds cumulative timeout, and 6 MB sync payloads are sufficient.
+- Account for asynchronous realities in fire-and-forget by pairing Publish After Commit with replay-ID recovery and callback updates for remote keys.
+- Protect org concurrency during batch synchronization by running ETL jobs off-hours with control tables, watermark timestamps, and child records grouped by parent key.
+
+</KeyTakeaways>
 
 ## What's next
 

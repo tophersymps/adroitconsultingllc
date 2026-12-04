@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [Salesforce, Architecture, Security]
 ---
 
-# Lesson 13: Security, Part 3: External Access, OAuth, SAML/SSO, Connected Apps, and Communities
-
 Lessons 11 and 12 covered the inside of the org: who sees which records, who can do which things, and how a user proves they are who they say they are. This lesson turns outward. External access is the set of doors you cut into the fortress so machines and outsiders can get in without undoing everything you locked down on the inside. Two very different kinds of outsiders exist, and confusing them is a classic architect failure.
 
 **External systems** need to read and write data through APIs. They authenticate with OAuth flows, and the doorway they walk through is a connected app. **External people**, customers and partners, need to log into a portal, not into your employee org. They authenticate through SAML single sign-on or the community's own identity, and the doorway is an Experience Cloud site. A single connected app can serve both purposes in some configurations, but the decision about which population you are serving should come first, because it decides everything downstream. [^1]
 
-## The connected app: the doorway to the API
+<TLDR>
+
+- Classify the visitor first: external machines integrate via APIs through an external client app or connected app using OAuth, while external customers and partners log into an Experience Cloud site.
+- Choose OAuth flows by whether a human is present: use web server flow when a person logs in through a browser (subject to MFA), use JWT bearer or client credentials for server-to-server jobs, and avoid username-password flow.
+- Use SAML single sign-on when an enterprise or partner identity provider is the source of truth for user identity, mapping assertions via fields like Federation ID.
+- Assign external Experience Cloud licenses (Customer Community, Customer Community Plus, or Partner Community) rather than internal licenses, and bound records with sharing sets and external roles.
+
+</TLDR>
+
+## Deep Dive
+
+### The connected app: the doorway to the API
 
 A connected app is "a framework that enables a third-party application to integrate with Salesforce by using APIs and standard protocols, such as SAML, OAuth, and OpenID Connect." It tells Salesforce which authentication protocol the external application uses, where that application runs, and what policies govern its access. When you log into the Salesforce mobile app and see your own org's data, you are using a connected app. [^1]
 
@@ -26,7 +35,7 @@ First, the connected app is where you attach **security policies**: who can use 
 
 Second, **the connected-app model is changing.** As of Spring '26, creating new connected apps is restricted. Salesforce recommends external client apps instead, and tells you to contact Support if you must still create a connected app. Existing connected apps keep working. If you are building a fresh integration today, external client apps are the recommended replacement. The OAuth flows this lesson covers apply to both; the distinction is the management model, not the protocol. [^1]
 
-## OAuth 2.0: the protocol for machine access
+### OAuth 2.0: the protocol for machine access
 
 OAuth 2.0 is "an open protocol that authorizes a client application to access data from a protected resource through the exchange of tokens." An authorizing server grants access tokens to the client, and a resource server validates those tokens before allowing the client into the protected API. [^2]
 
@@ -44,7 +53,7 @@ Salesforce supports several OAuth flows, and the flow you pick depends on the sh
 
 A useful design rule: **if a person will ever see the flow, use a flow that redirects and shows a login. If no person is involved, use a server-to-server flow.** Force a UI login only when it is genuinely a human, because MFA enforcement makes interactive logins heavier than they used to be.
 
-## SAML and SSO: how employees and partners sign in once
+### SAML and SSO: how employees and partners sign in once
 
 Single sign-on lets a user authenticate once against a trusted identity provider and then reach multiple applications, including Salesforce, without logging in again. Salesforce Identity implements SSO with SAML. [^5]
 
@@ -57,7 +66,7 @@ Two roles matter in the SAML relationship:
 
 The step an architect needs to know cold is creating a SAML single sign-on setting in Salesforce, which is the Salesforce side of a service-provider configuration. You create the setting with the information from your identity provider, including the identity provider's certificate and issuer, and you decide how the SAML assertion identifies the user, for example the Federation ID on the User object. [^6]
 
-## Experience Cloud: the portal for external people
+### Experience Cloud: the portal for external people
 
 Experience Cloud is the product that hosts the communities customers and partners log into. A site is "an extension of your Salesforce org that allows users (external and internal) to interact and have selected access to data and functionality." The exact access depends on the license the user holds. [^7]
 
@@ -75,7 +84,7 @@ Salesforce is blunt about the anti-pattern: "We highly discourage the use of int
 
 A community does not exist in isolation. It is governed by the same sharing model from Lesson 11, but with an external-facing layer on top: sharing sets and external roles grant community users access to records in a way that never surfaces the internal role hierarchy. The data your community user can see is still bounded by object permissions and the sharing model; a community license does not grant blanket access.
 
-## Choosing the right door for the right visitor
+### Choosing the right door for the right visitor
 
 Put the decision tree together. Ask what is knocking:
 
@@ -87,7 +96,7 @@ Put the decision tree together. Ask what is knocking:
 
 The trap to avoid is mixing them: letting a community sit on internal licenses, or running a machine integration on a flow that requires an interactive MFA login and then watching it fail at 3 a.m. when no human is around to approve it.
 
-## Worked example: standing up a customer portal
+### Worked example: standing up a customer portal
 
 A manufacturer wants a self-service portal where customers track their orders and a nightly job where their ERP syncs order status into Salesforce. Here is the external-access design.
 
@@ -97,6 +106,62 @@ A manufacturer wants a self-service portal where customers track their orders an
 4. **Build the community.** Create an Experience Cloud site for customers. Assign a Customer Community license to each customer user. If a subset of customers needs to see reports, plan a Customer Community Plus upgrade for them rather than giving everyone the more capable license. [^7]
 5. **Lock the community to the sharing model.** Configure sharing sets and external roles so a customer sees only their own account's records and nothing else. The internal role hierarchy never reaches them, which is exactly what you want. The customer's view is bounded by object permissions and external sharing, not by what an employee could see.
 6. **Apply MFA where it belongs.** The interactive community login can be subject to MFA. The ERP flow is not, because no UI login happens. [^3]
+
+### Designing external access in five steps
+
+<Steps>
+
+<Step title="Classify the caller population">
+
+Determine whether the visitor is an external system calling an API, an internal employee authenticating via enterprise SSO, or an external customer or partner entering a portal.
+
+</Step>
+
+<Step title="Select external client apps and OAuth flows for machines">
+
+Stand up an external client app (replacing new connected apps) with security policies like IP ranges and scopes, and choose JWT bearer or client credentials for unattended jobs or web server flow for user-facing web apps.
+
+</Step>
+
+<Step title="Configure SAML SSO where an external IdP owns identity">
+
+Register the identity provider's issuer and certificate in a SAML single sign-on setting and map assertions to Salesforce users via a matching identifier such as Federation ID.
+
+</Step>
+
+<Step title="Provision Experience Cloud with the right external license">
+
+Choose guest access for public content or assign Customer Community, Customer Community Plus, or Partner Community licenses based on whether users need records, reports, or broader CRM objects.
+
+</Step>
+
+<Step title="Lock external data behind sharing sets and external roles">
+
+Enforce object permissions, sharing sets, and external roles on the portal so community users see only their own account's records without exposing the internal role hierarchy.
+
+</Step>
+
+</Steps>
+
+**OAuth 2.0 flows compared by caller pattern**
+
+| OAuth flow | Caller pattern | Interactive UI and MFA | Architectural guidance |
+| --- | --- | --- | --- |
+| Web server flow | Browser-based web app with a backend server | Requires user login and triggers MFA | Use when an interactive human approves access and the backend exchanges an auth code |
+| JWT bearer flow | Server-to-server integration | No UI login and no MFA prompt | Prefer for unattended integrations using a signed token verified with a registered public key |
+| Client credentials flow | Server-to-server integration | No UI login and no MFA prompt | Prefer for backend integrations exchanging app credentials for tokens as an execution user |
+| Username-password flow | Legacy or special-case client | No UI login | Avoid and block on connected apps because it passes user credentials back and forth |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Using internal licenses for external portal users.** Internal licenses carry far more capability than an outsider should hold and create an access-leakage risk; Salesforce strongly discourages them for external-facing sites. [^7]
+- **Running machine integrations on interactive or password-passing flows.** Wiring a batch job to an interactive flow causes 3 a.m. failures on MFA prompts, while using the username-password flow passes raw credentials back and forth and should be blocked on connected apps. [^4]
+- **Treating a connected app as a plain token dispenser.** Leaving off IP range restrictions, user permissions, and token expiration policies misses the primary control point at the API doorway; for new integrations, build on external client apps. [^1]
+- **Assuming community licenses grant isolated data by default.** Experience Cloud sits on the org's object permissions and sharing model, so without explicit sharing sets and external roles, external users either see nothing or risk broader exposure than intended.
+
+</Callout>
 
 ## Try it
 
@@ -108,6 +173,17 @@ You are asked to wire up two things: a logistics provider that needs to push shi
 4. Someone proposes using internal Salesforce licenses for the partner users to keep licensing cheap. What is the risk, and what does Salesforce say about it?
 
 A reasonable answer: the logistics provider uses JWT bearer or client credentials, because it is a server-to-server job with no human, and the username-password flow is discouraged because it moves credentials around. Resellers get a Partner Community license, since they need CRM data and reports beyond the Customer tiers. If the company has a real identity service, SAML single sign-on is the cleaner option, because identity stays in one place. Internal licenses for external users are the anti-pattern Salesforce explicitly discourages, because they carry far more access than an outsider should hold and are not suited to secure an external-facing portal.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Separate external systems from external people before designing authentication: API callers enter through external client apps (or existing connected apps) with OAuth, while customers and partners enter through Experience Cloud.
+- Match OAuth flows to human presence, reserving web server flow for browser logins subject to MFA and choosing JWT bearer or client credentials for unattended server-to-server integrations.
+- Implement SAML single sign-on with an external identity provider when employees or partners already have a central source of identity, mapping users via fields like Federation ID.
+- License external portal users strictly with Experience Cloud external licenses and enforce record isolation using object permissions, sharing sets, and external roles.
+
+</KeyTakeaways>
 
 ## What's next
 

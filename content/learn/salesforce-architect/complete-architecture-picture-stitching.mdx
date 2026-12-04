@@ -10,13 +10,22 @@ readTime: "15 min read"
 tags: [Salesforce, Architecture, CTA, Certifications]
 ---
 
-# Lesson 84: The complete architecture picture: stitching integration, security, data, lifecycle
-
 Lesson 83 was about turning a design into something a sponsor will fund. This lesson is about the design holding together when the funding arrives, because the four threads a Salesforce solution always contains are rarely designed by one person at one time. Integration is decided in a workshop with the enterprise team. Security is inherited from the identity program or decided late by a security architect who joins in month four. Data modeling happens when someone finally asks how many records are involved, which is often after the object model is already signed off. Lifecycle and deployment planning gets squeezed into the last three weeks before go-live.
 
 Salesforce's own framework makes the case for treating these as one design rather than four documents. It describes the platform's constraints as genuinely different from generic cloud architecture, naming a multitenant platform with governor limits, decades of business logic in Customer 360, declarative automation, metadata-driven configuration and managed sharing models. [^1] Those are not four topics; they are one set of constraints that appears in a different costume depending on which thread you are discussing.
 
-## Define the terms
+<TLDR>
+
+- Integration, security, data, and lifecycle form one coupled system where every decision in one thread lands as a constraint on the other three.
+- Choose integration patterns from behavior first (request/reply, fire-and-forget, batch sync, UI update, or virtualization) and name the failure path for every flow.
+- Enforce zero trust, least privilege across the four-layer access model, and defense in depth, applying STRIDE threat modeling inside design including ISV and Experience Cloud boundaries.
+- Size data models for LDV operations, align archive access control when moving records to Big Objects, and choose a DevOps operating model priced to your team and compliance risk.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Trust boundary**: a point where data or control crosses between systems, networks or privilege levels. The security guidance is explicit that multi-org data flows and external integrations each create additional trust boundaries that need authentication and authorization at every crossing. [^2]
 - **Defense in depth**: layering controls so that the failure of one control does not compromise the whole system. The framework pairs preventive controls, such as CRUD and field-level security enforcement, with detective controls such as Event Monitoring, and responsive controls such as step-up authentication. [^2]
@@ -31,9 +40,11 @@ Salesforce's own framework makes the case for treating these as one design rathe
 - **Sandbox tier**: the sequence of environments a change passes through. The DevOps guidance prices the leanest, the scale-optimized and the governance-optimized versions as trade-offs rather than a maturity ladder. [^5]
 - **Observability from version one**: instrumenting the solution as part of designing it, on the argument that the data model, integration patterns and component boundaries are all shaped by what you plan to measure. [^5]
 
-## The four threads and where they touch
+### The four threads and where they touch
 
 Most seam failures are one thread's decision landing as another thread's constraint. This table is the one I keep on a second monitor during design review.
+
+**Cross-thread dependency map for Salesforce solution reviews**
 
 | Thread | Decision | What it forces on the other threads |
 | --- | --- | --- |
@@ -47,7 +58,7 @@ Read the table left to right and the pattern is obvious. A decision in any row i
 ![Four threads with their core decisions: Integration chooses which system is authoritative for each fact and which pattern moves it, Security decides who can reach each record and through which layer of access, Data owns volume, retention and where each record lives over time, and Lifecycle owns how a change reaches production, with each decision drawn as a constraint landing on another thread](</diagrams/complete-architecture-picture-stitching/1-four-threads-seam-map.png>)
 
 
-## Integration: choose the pattern before the tool
+### Integration: choose the pattern before the tool
 
 Salesforce publishes the classic pattern set for this problem, and it is more useful than a product comparison because it forces the discussion onto behavior first: remote process invocation in request and reply or fire and forget form, batch data synchronization, remote call in, UI update based on data changes, and data virtualization. [^3] The document is written for designers and architects working out how to connect the platform to other applications, and it comes with a selection matrix specifically so that the pattern is chosen before the implementation.
 
@@ -66,7 +77,7 @@ Three requirements, three different patterns, no middleware invented for its own
 ![Integration pattern routing: each requirement question maps to one pattern from the published set, and the distributor worked case shows order status mapped to a UI update on a data change, nightly pricing mapped to batch data synchronization, and pricing history mapped to data virtualization](</diagrams/complete-architecture-picture-stitching/2-integration-pattern-selection.png>)
 
 
-## Security: one identity spine, controls at every layer
+### Security: one identity spine, controls at every layer
 
 The security thread starts with the shared responsibility line. Salesforce secures the infrastructure and the platform, and the architect is responsible for security on the platform, including identity and access management, data governance, and integration security. [^2] When a sponsor asks who owns a control, that sentence is the answer, and it is also the fastest way to end an unproductive argument about whether the platform is "secure".
 
@@ -90,7 +101,7 @@ That list is the same list the integration and lifecycle threads are working on.
 ![Trust boundaries drawn as crossings: multi-org data flows, external integrations, custom Apex and Lightning components, Experience Cloud sites and third-party packages each cross a boundary, above the shared responsibility split and the six STRIDE categories applied to this platform](</diagrams/complete-architecture-picture-stitching/3-trust-boundaries.png>)
 
 
-## Data: volume and retention decide more than the model does
+### Data: volume and retention decide more than the model does
 
 Data design that stops at the entity relationship diagram is missing the half that breaks. The volume guidance defines the shape of the problem: tens of thousands of users, tens of millions of records, or hundreds of gigabytes of record storage counts as a large data volume. [^6] The same guidance names what actually degrades, which is narrower than people expect. It is loading and updating large numbers of records, either directly or through integrations, and extracting data through reports, queries or views. [^6]
 
@@ -107,7 +118,7 @@ Put the data decisions next to the security decisions and a familiar conflict ap
 ![Where a record lives and whose rules protect it: the live object protected by the sharing model, the Big Objects archive that needs its own access story and evidence, and virtualized external data governed by the external system's rules, with the volume shape and the retention questions that belong in the design](</diagrams/complete-architecture-picture-stitching/4-retention-lanes.png>)
 
 
-## Lifecycle: the pipeline is part of the architecture
+### Lifecycle: the pipeline is part of the architecture
 
 Deployment is the thread most often described as a project activity rather than an architectural one, and the framework's DevOps guidance treats it as design. Its design principles read like architecture requirements: evolve with observability, standardize operational procedures in source control alongside application code, embrace a DevOps culture, automate repetition, and learn from every operational event. [^5] The observability principle is worth quoting to a sponsor, because it makes instrumentation a design input rather than a later project: observable systems reveal how they actually behave under real conditions, and instrumentation and telemetry decisions shape data models, integration patterns and component boundaries. [^5]
 
@@ -123,7 +134,7 @@ Choose one on purpose and write down why. A 900-person company with one administ
 
 Lifecycle also sets the calendar the other threads live on. Release windows in February, June and October, preview instances 4 to 5 weeks earlier, and no rollback for a managed package all belong in the deployment plan, exactly as lesson 83 priced them. [^7]
 
-## Worked example: stitching the threads on one program
+### Worked example: stitching the threads on one program
 
 A specialty insurer is replacing a claims intake spreadsheet with Service Cloud. Claims arrive by email, by broker upload and by phone. A policy administration system owns policy, premium and payment data. The regulator requires ten years of retention on claim documents with an audit trail. Six hundred adjusters work cases, brokers upload in bursts during renewal season, and the security architect insists on single sign-on from the corporate identity provider.
 
@@ -140,19 +151,54 @@ Now read the constraints back into a build order. Identity first, because broker
 
 That is the whole technique. For each thread, name the decision; for each decision, name what it forces elsewhere; then sequence by dependency rather than by whoever is available.
 
-## Exam traps
+### The cross-thread stitching sequence in five steps
 
-**Answering in only one thread.** A scenario that mentions an external system of record, a regulator and a mobile workforce is testing whether you link the threads. A response that covers integration patterns and stops is half a design.
+<Steps>
 
-**Defaulting to middleware.** Adding an integration platform is a pattern choice with a maintenance cost, and the decision guidance puts existing tools and landscape ahead of new components for exactly that reason. [^4]
+<Step title="Establish systems of record and integration patterns">
 
-**Treating the shared responsibility line as rhetoric.** The split of platform security and solution security is a scored distinction. Say who owns which control.
+Assign one authoritative owner per fact, choose the behavioral pattern before the middleware, and document the failure path for delayed events or partial batches.
 
-**Confusing volume with record count.** Tens of millions of records matters less than which operations run over them, because the guidance identifies loading, updating and extraction as the processes that degrade. [^6]
+</Step>
 
-**Choosing a pipeline by aspiration.** Lean, scale-optimized and governance-optimized each carry a real cost. Name the cost you are accepting. [^5]
+<Step title="Lock the identity spine and threat boundaries">
 
-**Threat modeling after the design.** The guidance is explicit that threat modeling belongs inside design, and that third-party and ISV code crosses your trust boundary at install time or runtime. [^2]
+Apply zero trust, least privilege across organization, object, field, and record layers, and STRIDE threat modeling across integrations, custom code, Experience Cloud, and ISV packages.
+
+</Step>
+
+<Step title="Design data volume, selectivity, and retention together">
+
+Verify query selectivity and LDV loading strategies early, and define access controls for any Big Object or external archive alongside the retention requirement.
+
+</Step>
+
+<Step title="Select a staffed DevOps model and observability baseline">
+
+Match lean, scale-optimized, or governance-optimized release processes to team size and compliance needs, and build instrumentation into version one.
+
+</Step>
+
+<Step title="Order delivery by cross-thread dependencies">
+
+Sequence implementation around constraining dependencies (such as identity models, external IDs, and full-sandbox volume testing) aligned to seasonal release preview windows.
+
+</Step>
+
+</Steps>
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Answering in only one thread.** A scenario that mentions an external system of record, a regulator and a mobile workforce is testing whether you link the threads. A response that covers integration patterns and stops is half a design.
+- **Defaulting to middleware.** Adding an integration platform is a pattern choice with a maintenance cost, and the decision guidance puts existing tools and landscape ahead of new components for exactly that reason.[^4]
+- **Treating the shared responsibility line as rhetoric.** The split of platform security and solution security is a scored distinction. Say who owns which control.
+- **Confusing volume with record count.** Tens of millions of records matters less than which operations run over them, because the guidance identifies loading, updating and extraction as the processes that degrade.[^6]
+- **Choosing a pipeline by aspiration.** Lean, scale-optimized and governance-optimized each carry a real cost. Name the cost you are accepting.[^5]
+- **Threat modeling after the design.** The guidance is explicit that threat modeling belongs inside design, and that third-party and ISV code crosses your trust boundary at install time or runtime.[^2]
+
+</Callout>
 
 ## Try it
 
@@ -166,6 +212,17 @@ Take a live or hypothetical program and do one pass through the table above, in 
 6. **Sequence by dependency.** Order the work by what constrains what, not by domain. Then check the order against the release calendar.
 
 Score the result on one thing: for each of the four threads, can you name the decision, the constraint it lands elsewhere, and the evidence you would accept that it works? Seams that cannot answer all three are the ones that will fail in production testing.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Integration, security, data, and lifecycle are one coupled architecture where each choice constrains the other three threads.
+- Integration choices start from timing, direction, and failure paths using existing landscape capabilities before adding middleware.
+- Security on the platform rests on the architect through zero trust, the four-layer access model, defense in depth, and in-design STRIDE threat modeling.
+- LDV operations, archive access controls, observability instrumentation, and a properly staffed DevOps operating model must be sequenced by dependency before build begins.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -14,7 +14,18 @@ Lesson 55 built RAG from first principles: retrieval, generation, an augmented p
 
 That is what a reference architecture is for. A reference architecture is a proven, reusable blueprint of the layers and components a system needs, plus the standard interfaces between them. It is the answer an architect gives to the question "show me what the whole thing looks like," as opposed to a single pattern like RAG or a single decision like which model to use. Enterprise AI reference architectures keep rewarding the same three patterns, and the three you are studying show up in every credible one: retrieval-augmented generation for grounding, an agent platform for orchestration, and an LLM gateway for model access. Learn to name the pattern, say what it does, and point at where it sits in the stack, and you can reason about any vendor's AI architecture you will ever be shown.
 
-## Define the terms first
+<TLDR>
+
+- Keep the three core patterns separate: RAG grounds answers in enterprise data, an agent platform orchestrates reasoning and tools, and an LLM gateway controls model access, routing, and cost.
+- Place an LLM gateway in front of all model providers because LLM traffic is metered in tokens, needs semantic caching, and requires cross-provider failover.
+- Enforce security at every boundary: authentication and budgets at the gateway, retrieval entitlements in RAG, and action guardrails plus human approval in the agent platform.
+- Budget for index freshness and governance as shared infrastructure, since a stale or over-permissive vector index corrupts every agent that reads it.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **Reference architecture**: a reusable blueprint of the layers, components, and standard interfaces a class of system needs, used to keep many separate implementations consistent. It is a template, not a specific build.
 - **Retrieval-augmented generation (RAG)**: the architecture that grounds an LLM's answers in current, authoritative enterprise data by retrieving relevant passages and adding them to the prompt at answer time, instead of retraining the model. [^1]
@@ -27,7 +38,7 @@ Keep the relationship straight, because the three names get used loosely. RAG is
 
 ![Three distinct jobs: RAG grounds answers in data, the agent platform hosts a fleet of agents, and the LLM gateway is the control plane that owns model access, cost, and failover](</diagrams/enterprise-ai-reference-architectures-rag-agent-platforms-llm-gateways/1-three-patterns.png>)
 
-## The layered picture
+### The layered picture
 
 The cleanest way to hold an enterprise AI architecture is as a stack of layers. Salesforce's reference architecture for the "agentic enterprise" is a useful version of this: it takes the five layers a traditional enterprise already has (infrastructure, data, integration, application, experience) and adds four that AI work specifically needs (an agentic layer, an AI/ML layer, a semantic layer, and an enterprise orchestration layer), with security and IT operations spanning them all. [^1]
 
@@ -37,7 +48,7 @@ Once you can place the pattern, you can explain what "enterprise" adds over a pr
 
 ![The layered enterprise AI reference architecture: the five traditional layers plus the four AI layers, with security and IT operations spanning them, and the three patterns placed where they live](</diagrams/enterprise-ai-reference-architectures-rag-agent-platforms-llm-gateways/2-layer-stack.png>)
 
-## RAG as a systems component
+### RAG as a systems component
 
 Lesson 55 went deep on the mechanics, so this section keeps to how RAG behaves as a component in the larger architecture. Recall the two phases: retrieval pulls the relevant passages from a knowledge base, then generation composes the answer from an augmented prompt. [^1] In enterprise terms, retrieval is where your data strategy from lesson 64 pays off, because the knowledge base is the governed, lineage-rich data you built. The vector index is a derived artifact over that source, and it stays trustworthy only while it stays fresh.
 
@@ -45,7 +56,7 @@ Two system-level facts matter here. First, RAG is the pattern that lets an enter
 
 In the layered picture, treat RAG as the grounding subsystem. It answers "what facts is this answer based on," and it is the thing that lets a gateway and an agent platform produce answers worth trusting. Without it, the agent reasons from nothing the enterprise controls.
 
-## The agent platform: orchestration with a memory and tools
+### The agent platform: orchestration with a memory and tools
 
 An agent platform is what takes a model and turns it into work an enterprise can trust. On its own, a model answers text. An agent platform gives that model a body: it can reason through multi-step problems, hold context, call tools, and act on systems while a human can watch and interrupt. In Salesforce's reference architecture, the agentic layer is the dedicated runtime where agents are developed, stored, and executed, with lifecycle control, reasoning, memory, tool utilization, and policy enforcement. [^1]
 
@@ -60,7 +71,7 @@ The components worth naming, because you will see them in every platform:
 
 The orchestration question is how many agents and systems work together on one business outcome. An enterprise does not want a thousand agents each doing an isolated task and each enforcing its own rules. It wants an orchestration layer that coordinates agents, humans, and deterministic systems under shared policies, tracks the workflow end to end, and keeps human oversight at the decision points. [^1] [^4] That is what turns "capable individual agents" into a trustworthy workforce.
 
-## The LLM gateway: one control point for every model call
+### The LLM gateway: one control point for every model call
 
 Now the pattern that gets the least airtime but carries the most enterprise weight: the LLM gateway. An LLM gateway is a middleware layer between your applications and one or more model providers. It gives teams a single integration point and a single entry point for model traffic, and it applies routing, policy, and normalization before a request reaches a provider. [^2]
 
@@ -76,7 +87,7 @@ In the reference architecture, this is the model gateway: the routing engine tha
 
 The Salesforce point-of-view ties these together into one "LLM routing and management layer": enterprises rarely rely on a single model, different tasks need different trade-offs between capability, cost, latency, and compliance, and a routing layer directs each request to the right model automatically, stays model-agnostic so teams can integrate with multiple providers without rebuilding workflows, and keeps operations running through failover and load balancing. [^6] That is the enterprise version of what a gateway does mechanically: it turns "pick a model" from a per-app decision into a governed, centralized one.
 
-## The three compose: a worked example
+### The three compose: a worked example
 
 Put all three together on a real scenario, the field-services company from lessons 14, 15, and 55, the one with technicians, services, and sites. The company wants an AI assistant that technicians can ask questions to and that can also do bounded work: look up the right procedure, check a part in inventory, and open a follow-up service case.
 
@@ -90,7 +101,7 @@ Read the workflow and you see the delegation of concerns. The gateway owns the m
 
 ![The field-services worked example flows through all three patterns: the LLM gateway fronts the models, RAG grounding retrieves and cites the manual answer, and the agent platform reasons, checks inventory with a tool, and escalates the service case to a human for approval](</diagrams/enterprise-ai-reference-architectures-rag-agent-platforms-llm-gateways/3-worked-example.png>)
 
-## Security and governance across the three
+### Security and governance across the three
 
 The patterns compose on security too, and an architect who treats the layers as separate misses where the risk actually sits. Security is enforced at every boundary, not in any one layer.
 
@@ -98,19 +109,63 @@ The gateway enforces authentication, authorization, and audit at the model acces
 
 The enterprise reference architecture names this as trust throughout: dynamic, task-based permissions and rigorous validation of AI outputs against defined policies before they are used or delivered. [^1] For you, the practical take is that each layer has a security job, and you design all of them together. The AI-safety lesson from this course's earlier AI security material applies here: prompt injection, unauthorized tool use, and unintended actions are first-class risks in an agentic architecture, and the gateway, the retrieval layer, and the agent platform each contribute a line of defense.
 
-## The pitfalls to design around
+### Wiring an enterprise AI architecture in five steps
 
-Naming the failure modes up front is how you tell a real architecture from a demo.
+<Steps>
+
+<Step title="Centralize model access behind an LLM gateway">
+
+Route every application and agent call through one gateway that handles token rate limits, semantic caching, multi-provider routing, failover, cost attribution, and audit logging.
+
+</Step>
+
+<Step title="Build a governed RAG grounding layer">
+
+Store embeddings from authoritative, lineage-checked enterprise data in the data layer and keep the retrieval index fresh while enforcing caller entitlements.
+
+</Step>
+
+<Step title="Host reasoning, memory, and tools on an agent platform">
+
+Use the agentic runtime to manage agent versions, session memory, a curated tool registry, and standard interoperability protocols instead of ad-hoc scripts.
+
+</Step>
+
+<Step title="Enforce defense-in-depth at every layer boundary">
+
+Pair gateway auth and budgets with entitlement-filtered retrieval and action guardrails, requiring human approval before high-stakes writes or external side effects.
+
+</Step>
+
+<Step title="Isolate change so each layer evolves independently">
+
+Swap models at the gateway, update manuals in the RAG index, and ship new capabilities in the tool registry without rewriting downstream consumers.
+
+</Step>
+
+</Steps>
+
+**The three enterprise AI patterns compared across layer, job, and security control**
+
+| Pattern | Layer in reference stack | Core job | Security and governance control |
+| --- | --- | --- | --- |
+| RAG grounding | Data and AI/ML boundary | Grounds generic models in current enterprise facts | Enforces caller retrieval entitlements and index freshness |
+| Agent platform | Agentic layer | Hosts lifecycle, reasoning, memory, tools, and protocols | Enforces trackable identity, action guardrails, and human approval |
+| LLM gateway | AI/ML layer | Single entry point for routing, semantic caching, and failover | Enforces token budgets, authentication, authorization, and audit logs |
+| Enterprise orchestration | Orchestration layer | Coordinates multi-step work across agents, humans, and systems | Applies shared policies and keeps oversight at decision points |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating the LLM call as just another API call.** The single most common enterprise mistake is to route model traffic through a plain API gateway. It rate-limits by request, so a user can blow the budget in long documents, it caches by exact match so repeated questions reaccrue cost, and it fronts one provider with no failover. [^2] The fix is an LLM gateway that understands tokens.
+- **Letting every team integrate with providers directly.** If each app calls OpenAI or Anthropic on its own, there is no one place to enforce budget, log access, or swap models. A pivot from one provider to another becomes a rewrite of every caller. The gateway is what makes model selection a governed decision instead of a hundred local ones. [^6]
+- **Building agents with no orchestration or guardrails.** A handful of agents each doing a narrow task is fine. Let a network of agents run cross-domain work with no shared policy, no memory, and no human oversight, and you get actions that happen at machine speed with nobody accountable. [^1] The agent platform and its guardrails are not overhead; they are the difference between an assistant and a liability.
+- **Forgetting the index goes stale.** Lesson 55 made the point and it bears repeating here. RAG is only as good as the freshness and entitlement of its index. In an enterprise architecture that reuses the index across many agents, a stale or over-permissive index poisons every consumer at once. The grounding layer is a shared trust boundary, and it must be budgeted like one. [^1]
+
+</Callout>
 
 ![The four enterprise AI pitfalls and the fix each needs: routing LLM calls through a plain API gateway, letting every team call providers directly, running agents with no orchestration or guardrails, and letting the index go stale all get corrected by a token-aware gateway, a single governed gateway, an agent platform with guardrails, and a fresh entitlement-aware grounding layer](</diagrams/enterprise-ai-reference-architectures-rag-agent-platforms-llm-gateways/4-pitfalls.png>)
-
-**Treating the LLM call as just another API call.** The single most common enterprise mistake is to route model traffic through a plain API gateway. It rate-limits by request, so a user can blow the budget in long documents, it caches by exact match so repeated questions reaccrue cost, and it fronts one provider with no failover. [^2] The fix is an LLM gateway that understands tokens.
-
-**Letting every team integrate with providers directly.** If each app calls OpenAI or Anthropic on its own, there is no one place to enforce budget, log access, or swap models. A pivot from one provider to another becomes a rewrite of every caller. The gateway is what makes model selection a governed decision instead of a hundred local ones. [^6]
-
-**Building agents with no orchestration or guardrails.** A handful of agents each doing a narrow task is fine. Let a network of agents run cross-domain work with no shared policy, no memory, and no human oversight, and you get actions that happen at machine speed with nobody accountable. [^1] The agent platform and its guardrails are not overhead; they are the difference between an assistant and a liability.
-
-**Forgetting the index goes stale.** Lesson 55 made the point and it bears repeating here. RAG is only as good as the freshness and entitlement of its index. In an enterprise architecture that reuses the index across many agents, a stale or over-permissive index poisons every consumer at once. The grounding layer is a shared trust boundary, and it must be budgeted like one. [^1]
 
 ## Try it yourself
 
@@ -120,6 +175,17 @@ Naming the failure modes up front is how you tell a real architecture from a dem
 4. Explain in a short paragraph why a good gateway turns "pick a model" into a governed, centralized decision instead of a decision each application makes on its own.
 
 When you are done, check that your three answers give each pattern a distinct job. If you find yourself saying the agent platform "runs RAG" or the gateway "is RAG," you have collapsed two concerns the reference architecture keeps separate, and a judge will find the seam.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- RAG grounds answers in enterprise facts, an agent platform orchestrates reasoning and tools, and an LLM gateway centralizes model routing, budgets, and failover.
+- Request-count API gateways fail on AI workloads because LLM cost and capacity depend on tokens and semantic similarity rather than exact-match HTTP calls.
+- Security spans every boundary: authentication and rate limits at the gateway, record entitlements in RAG, and action guardrails with human approval in the agent platform.
+- Keeping clear seams between models, grounding indexes, and tool registries allows teams to swap providers or update knowledge without rewriting consumers.
+
+</KeyTakeaways>
 
 ## What's next
 

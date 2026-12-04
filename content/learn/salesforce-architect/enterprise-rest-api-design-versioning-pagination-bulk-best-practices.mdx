@@ -10,11 +10,20 @@ readTime: "10 min read"
 tags: [Salesforce, Architecture, Integration]
 ---
 
-# Lesson 26: Enterprise REST API Design: Versioning, Pagination, Bulk, and Best Practices
-
 Lesson 4 taught you which API to pick. This lesson assumes you have already made that call and are now designing the REST integration itself. The difference is the difference between wiring two systems together and building an integration that survives the next three Salesforce releases. Three decisions carry most of the weight: what version you pin, how you page through results, and when you stop using single synchronous calls. Around those sit a set of habits that keep the whole thing honest.
 
-## The version is part of every request
+<TLDR>
+
+- Pin an explicit API version in the request URL path (`/services/data/vXX.X/`) and schedule sandbox upgrades ahead of Salesforce end-of-life retirement.
+- Walk multi-page query results using the `nextRecordsUrl` cursor until `done` flips to `true`, never assuming one page holds the whole set.
+- Switch from synchronous REST or 200-record sObject Collections to asynchronous Bulk API 2.0 once operations pass 2,000 records or need no immediate reply.
+- Make sync writes idempotent with external ID upserts, keep URIs and headers compact, and monitor `Sforce-Limit-Info` before hitting daily limits.
+
+</TLDR>
+
+## Deep Dive
+
+### The version is part of every request
 
 Every REST request you make carries a version number inside the URL. The base pattern is `https://MyDomainName.my.salesforce.com/services/data/vXX.X/`, where `XX.X` is the API version, and the resource you want hangs off the end of that path. A request to create an Account, for example, goes to `/services/data/v67.0/sobjects/Account/`. [^1]
 
@@ -26,7 +35,7 @@ There is a catch, and it is a real one. Salesforce eventually retires old API ve
 
 ![The version number sits in the request path, pinning behavior: naming version 61.0 gets the exact behavior that shipped with 61.0, while the end-of-life policy means you still have to upgrade on a schedule](</diagrams/enterprise-rest-api-design-versioning-pagination-bulk-best-practices/1-version-in-the-url.png>)
 
-## Pagination is how you read more than one page
+### Pagination is how you read more than one page
 
 Query responses do not return an entire result set in one payload. When you run a SOQL query through the REST Query resource, the response gives you four things: `totalSize`, the number of records the query returned overall, `done`, a boolean telling you whether you have seen the last batch, `nextRecordsUrl`, a URL you can call to get the next batch, and `records`, the actual data in this page. [^3] When `done` is `false`, the response includes a `nextRecordsUrl`; you call that URL, get the next page, and repeat until `done` flips to `true`. [^4] That URL points at a resource called Query More Results, which hands you the next batch using a query locator the platform keeps for you. [^4]
 
@@ -36,7 +45,7 @@ The `nextRecordsUrl` mechanism is a cursor, not an offset. That distinction matt
 
 ![A Query response carries totalSize, done, nextRecordsUrl, and records; you keep calling the cursor URL while done is false and exit once it flips to true. The cursor stays stable where an offset skips or repeats rows](</diagrams/enterprise-rest-api-design-versioning-pagination-bulk-best-practices/2-pagination-cursor-walk.png>)
 
-## Bulk is not just a different endpoint, it is a different mindset
+### Bulk is not just a different endpoint, it is a different mindset
 
 Single-record REST calls are for interactive, low-volume work. The REST API does have a way to write multiple records in one request: sObject Collections, which execute an operation on several records in a single call, return each record's individual result in one response body, and count the whole request as a single call against your API limits. [^6] This is the right tool for a few dozen records, and it handles up to 200 per request. It also supports an `AllOrNone` header so that a bad record in the middle rolls back the entire batch instead of silently leaving you partially applied. [^6]
 
@@ -46,7 +55,7 @@ The pragmatic rule an architect internalizes is to match the tool to the latency
 
 ![Match the tool to the latency you need: single synchronous REST feedback above 2,000 records, up to 200 a call in sObject Collections with AllOrNone, and Bulk API 2.0 past 2,000 for async, CSV, poll-to-complete jobs](</diagrams/enterprise-rest-api-design-versioning-pagination-bulk-best-practices/3-match-tool-to-latency.png>)
 
-## The habits that separate a working integration from a fragile one
+### The habits that separate a working integration from a fragile one
 
 Four habits do the most work, and none of them require clever code.
 
@@ -58,7 +67,7 @@ Third, monitor your limit consumption instead of discovering it by surprise. Sal
 
 Fourth, use external IDs and upserts to make writes idempotent. When a middleware retries a failed sync, you do not want the retry to create duplicate records. Upserting by an external ID field means a retry updates the existing record instead of inserting a second copy. This is less a Salesforce-specific trick than a general integration discipline, but it is the one habit that most directly prevents the most common integration failure mode, which is duplicate data after a network blip.
 
-## Worked example: a claims integration
+### Worked example: a claims integration
 
 A health insurer runs Salesforce for case management and needs a claims system to sync 40,000 claims a day while a field agent occasionally creates a single case from a tablet. Here is how the design falls out.
 
@@ -70,11 +79,61 @@ A status check the field agents run a few times an hour lists the last 30 cases 
 
 A nightly pull that updates claim statuses for the 1,500 claims that changed that day is too big for a single synchronous call but well under the bulk threshold. The architect uses sObject Collections in chunks of 200 with the `AllOrNone` header, which keeps the sync within a handful of API calls while preserving rollback if a chunk contains a bad record.
 
-## The pitfall to avoid
+### Designing a resilient Salesforce REST integration in five steps
 
-The failure that shows up most often on real enterprise integrations is treating pagination as an afterthought. A developer writes a query, reads the first page, sees 2,000 records, and assumes that is the whole answer, because the test data fit on one page. In production, the query returns 14,000 records, the integration silently processes a fraction of them, and nobody notices until a reconciliation report is short by 12,000 records. The fix is boring and mandatory: always check `done`, always follow `nextRecordsUrl` until it flips to `true`, and make the test data large enough to force more than one page. [^3] [^4]
+<Steps>
 
-A close second is looping synchronous calls for a bulk job and calling it done. The integration works in a small test, then hits the daily allocation ceiling in production and brings down every other integration that shares the org's limit. [^8] The sizing rule you learned in Lesson 4 is also a design rule: above 2,000 records, go bulk, and design for the async result model from the start.
+<Step title="Pin the API version and schedule upgrades">
+
+Put a deliberate version number in the `/services/data/vXX.X/` URL path and test version upgrades in a sandbox before old versions reach Salesforce end-of-life.
+
+</Step>
+
+<Step title="Match the endpoint to latency and volume">
+
+Use single synchronous REST calls for immediate single-record actions, sObject Collections or Composite for small batches up to 200 records, and Bulk API 2.0 above 2,000 records.
+
+</Step>
+
+<Step title="Page queries with the cursor loop">
+
+Check `done` on every query response and follow `nextRecordsUrl` until `done` flips to `true`, testing with enough records to force multiple pages.
+
+</Step>
+
+<Step title="Enforce idempotent writes with external IDs">
+
+Upsert records using an external ID field so middleware retries update existing rows instead of inserting duplicates after a transient network failure.
+
+</Step>
+
+<Step title="Monitor limits and request-size ceilings">
+
+Keep URIs and headers well under the 16,384-byte combined ceiling and graph the `Sforce-Limit-Info` response header to catch approaching daily allocations early.
+
+</Step>
+
+</Steps>
+
+**Salesforce REST operation patterns compared by volume, latency, and limits**
+
+| API pattern | Volume and latency fit | Key control or constraint |
+| --- | --- | --- |
+| Single synchronous REST | Interactive single-record calls needing an immediate ID or reply | Consumes one API call per record; unsuitable for batch jobs |
+| sObject Collections | Up to 200 records per request in a single API call | Supports `AllOrNone` header to roll back the chunk if one record fails |
+| Composite resources | Multiple dependent operations in one user action | Cuts client-server round-trips; watch the 16,384-byte URI plus header cap |
+| Bulk API 2.0 | Asynchronous CSV loads or extracts past 2,000 records | Submit job, poll for completion, and reconcile results offline |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating pagination as an afterthought.** A developer writes a query, reads the first page, sees 2,000 records, and assumes that is the whole answer because test data fit on one page. In production, the integration silently processes a fraction of the result set; always check `done`, follow `nextRecordsUrl` until it flips to `true`, and test with multi-page datasets. [^3] [^4]
+- **Looping synchronous REST calls for bulk volume.** Synchronous loops pass small tests, then exhaust the org's daily API allocation in production and take down every other integration sharing that limit. Above 2,000 records, switch to Bulk API 2.0 and design for asynchronous job polling. [^8]
+- **Skipping external IDs on retried syncs.** Without an external ID upsert, any middleware retry after a network blip inserts duplicate records instead of updating the existing row.
+- **Letting pinned versions or request headers go unwatched.** Pinned API versions eventually reach end-of-life retirement, and oversized filter lists or headers breach the 16,384-byte combined cap (or lower proxy limits), breaking at runtime with 414 or 431 errors. [^2] [^8]
+
+</Callout>
 
 ## Try it
 
@@ -85,6 +144,17 @@ A supply-chain company needs to pull every order line changed in the last 24 hou
 3. The sync runs every hour and occasionally fails mid-run. How do you prevent a retry from creating duplicate records?
 
 **Answers:** (1) Bulk API 2.0 query job, or a synchronous REST query if you must, but either way you walk the result set with `nextRecordsUrl` until `done` is `true`; never trust a single page. [^4] (2) Bulk API 2.0, because 3,200 records is past the 2,000 threshold and the operation is scheduled, not interactive. [^6] (3) Upsert by an external ID so a retried batch updates existing rows instead of inserting duplicates. If you wrote "one REST call per record," go back and re-read the pitfall.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Pinning the API version in `/services/data/vXX.X/` stabilizes behavior across releases while giving you a predictable schedule to upgrade before retirement.
+- Cursor-based paging via `nextRecordsUrl` until `done` is `true` avoids skipped or duplicated rows when records change mid-query.
+- Use sObject Collections (up to 200 records with `AllOrNone`) and Composite resources to cut round-trips, and move past 2,000 records to Bulk API 2.0.
+- Idempotent upserts by external ID, compact URIs/headers, and dashboards on `Sforce-Limit-Info` keep integrations reliable in production.
+
+</KeyTakeaways>
 
 ## What's next
 

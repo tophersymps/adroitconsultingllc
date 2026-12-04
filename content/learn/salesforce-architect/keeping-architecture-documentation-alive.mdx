@@ -10,8 +10,6 @@ readTime: "15 min read"
 tags: [Salesforce, Architecture, Documentation, ADR, Governance]
 ---
 
-# Lesson 79: Keeping Architecture Documentation Alive: Living Docs and ADRs
-
 A Salesforce program I reviewed last year had a 74 page solution design document. It was excellent on the day it was signed off. It described the data model, the integration topology, the sharing model, and the deployment process in careful prose. Fourteen months later, three of its five integrations had been replaced, the sharing model had been rebuilt around a new role hierarchy, and the document still said the old things with total confidence.
 
 Nobody was lazy. The document rotted because it was built as one large artifact with no owner and no trigger to update it. The team changed one decision at a time. The document changed only when someone remembered it existed, which was roughly never.
@@ -20,7 +18,18 @@ This is the normal failure mode of architecture documentation, and it is structu
 
 This lesson covers the practice that fixes this: architecture decision records kept as small, versioned, individually owned documents, reviewed on a schedule and linked from the larger design document that describes the system as a whole. There is a worked example with real arithmetic, a review model you can run with one architect, and a set of exercises for your own program.
 
-## Define the terms first
+<TLDR>
+
+- Split documentation into a current-state snapshot (solution design document) and an immutable ledger of single choices (Architecture Decision Records stored in version control).
+- Write each ADR in one to two pages with Context, imperative Decision, rejected alternatives, honest Consequences, a named owner, and a concrete Revisit trigger.
+- Never edit an Accepted ADR retroactively; preserve historical integrity by adding a new record that marks the prior choice Superseded or Deprecated.
+- Keep documentation alive with a PR merge gate in `docs/decisions`, a generated index, and staggered weekly plus trigger-based reviews (~86 hours/year for 96 ADRs).
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 Documentation arguments go sideways when people use the same word for different artifacts. Start with definitions you can defend.
 
@@ -37,7 +46,7 @@ Documentation arguments go sideways when people use the same word for different 
 - **Decision debt**: decisions that were made and acted on but never recorded. Like technical debt, it accrues interest in the form of repeated debates and risky reversals.
 - **ADR theater**: writing records after the fact to satisfy a process, with the context and alternatives stripped out. The document exists, the knowledge does not.
 
-## Why the large design document fails after launch
+### Why the large design document fails after launch
 
 Michael Nygard made the argument in 2011 and it has not aged. Agile projects do not make all their decisions at once, and they do not make them at the beginning. Architecture emerges across the life of the project. A document that assumes a single decision point will be wrong almost immediately. [^1]
 
@@ -51,7 +60,7 @@ The practical distinction is between a snapshot and a ledger. A solution design 
 
 ![Two panels comparing a single large design document that decays after launch with a stack of small decision records that stays current. The document describes one moment, the ledger accumulates.](</diagrams/keeping-architecture-documentation-alive/1-snapshot-vs-ledger.png>)
 
-## The five fields that make an ADR useful
+### The five fields that make an ADR useful
 
 Nygard's format has five parts, and each one earns its place. [^1] AWS Prescriptive Guidance adds alternatives considered and a compliance or notes section to the minimum set. [^2] [^3] A workable template looks like this:
 
@@ -90,7 +99,7 @@ Three rules make the difference between a useful record and a filing exercise.
 
 Keep each record to one or two pages. Nygard's standard is that the document should read as a conversation with a future developer, in full sentences and paragraphs, with bullets allowed only for visual style rather than as an excuse for sentence fragments. [^1]
 
-## Worked example: ADR-014, order-to-inventory synchronization
+### Worked example: ADR-014, order-to-inventory synchronization
 
 Consider a commerce program on Salesforce with an ERP system holding inventory. Every order creates a reservation in the ERP and updates a status field back in Salesforce. The team expects 40,000 orders on a peak day. Each order requires two ERP interactions, one to reserve stock and one to confirm the result.
 
@@ -141,7 +150,7 @@ changes its rate limit or contract terms.
 
 The revisit trigger is the part that keeps the record alive. It converts a static document into an instrument that reports when its own assumptions have expired. Without it, the decision stays "accepted" forever, including after the conditions that justified it have vanished.
 
-## Status is a lifecycle, not a checkbox
+### Status is a lifecycle, not a checkbox
 
 An ADR is not a form you fill in once. It moves through states, and the rules governing those states are what make the log trustworthy. [^2]
 
@@ -157,7 +166,7 @@ The reason is historical integrity. An auditor asking "why did the system handle
 
 Every record should carry a changelog with the change date and the person responsible. [^4] Before acceptance, the owner approves changes. After acceptance, changes happen only through a superseding record. Two fields, a date and a name, are enough to make the history auditable.
 
-## Living docs: what "alive" actually means
+### Living docs: what "alive" actually means
 
 "Living documentation" is often used to mean "documentation we promise to update." That promise fails for the same reason New Year's resolutions fail. A better definition is mechanical: documentation is alive when a change to the system cannot merge without a corresponding change to the document, because both travel through the same review.
 
@@ -176,7 +185,7 @@ Salesforce's Well-Architected guidance treats this as a pattern rather than an o
 
 The same guidance shows up in specific pillars. For reliability, availability targets should be recorded in an ADR with the business downtime impact analysis that produced them, so that a 99 percent target for internal batch reporting and a 99.95 percent target for revenue critical order processing can be defended rather than asserted. [^7] For fairness, Flow decision logic and the fairness considerations behind consequential automation should be documented in decision records, because hidden logic cannot be reviewed. [^6] These are not separate documentation programs. They are the same log, used by different reviewers for different questions.
 
-## The arithmetic of keeping a log current
+### The arithmetic of keeping a log current
 
 The objection to decision logs is always maintenance cost. The objection is reasonable, and the arithmetic usually answers it.
 
@@ -190,29 +199,67 @@ Compare that to the cost of one avoidable incident caused by an unknown decision
 
 There is a second number worth tracking: the ratio of decisions made to decisions recorded. Pull the decision list from a quarter of architecture meeting notes. If 31 decisions were made and 9 appear in the log, 22 decisions are invisible, which is 71 percent decision debt. That ratio is a better health metric than document count, because it measures whether the practice is actually being used or merely provisioned.
 
-## The failure modes that kill documentation programs
-
-Most documentation programs fail in predictable ways. Recognizing the pattern is more useful than adding process.
-
-- **Undocumented decisions.** The Salesforce anti-pattern. The decision happens in a meeting, the meeting ends, and the reasoning leaves with the attendees. [^5] The fix is a merge gate and an owner, not a reminder email.
-- **ADR theater.** Records written after approval to satisfy a checklist, with the alternatives and the disagreement removed. The document exists and the knowledge does not. The fix is to require the record before the decision is final, while the alternatives are still live.
-- **The giant ADR.** Four pages of background and a decision buried in section six. The fix is one or two pages and a title that states the decision. [^1]
-- **No owner.** A record with no named person is nobody's job. When the trigger fires, nothing happens. The fix is an owner field that is enforced at review. [^4]
-- **The wiki graveyard.** Records stored in a tool that is separate from the code, not linked from the design document, and not searched during reviews. The fix is storage in version control plus an index. [^5]
-- **Retroactive editing.** An accepted record rewritten to match current reality. The fix is a new record that supersedes the old one. [^2]
-- **Recording trivia.** Twenty ADRs about field naming and none about the integration topology. The fix is a scope test: does this decision affect structure, non-functional requirements, dependencies, interfaces, or construction techniques? If not, it does not need a record. [^2]
-- **No revisit trigger.** Every decision stays accepted forever, including the ones whose assumptions expired two years ago. The fix is a mandatory trigger field. [^5]
-- **The ADR as design document.** A log of 96 decisions cannot replace a document that explains the system as a whole. The fix is both, linked.
-
-The pattern behind all of these is the same: the documentation process was designed for the convenience of the writer rather than the needs of the reader six months later. An ADR that takes 45 minutes to write and 4 minutes to read is a good trade. A 74 page document that takes three weeks to write and is never read is not.
-
-## Put it in the design document
+### Put it in the design document
 
 The design document does not disappear in this model. It changes job. The solution design document remains the snapshot that explains the system as a whole: the data model, the integration topology, the sharing model, the deployment process. It gains a Decisions section that lists ADR identifiers and statuses instead of restating the reasoning.
 
 That split keeps each artifact doing what it is good at. The design document is read once by people who need the whole picture. The decision records are read selectively, by people asking why a specific choice was made. When a decision changes, the ADR ledger gets a new entry and the design document updates the affected section. The ledger carries the history; the document carries the current state.
 
 The merge gate closes the loop. A pull request that changes an integration, a sharing rule, or an automation pattern includes an ADR number or explains why no record is needed. Reviewers check the record, not just the code. The decision log becomes a byproduct of delivery rather than a separate documentation project, which is the only version of this practice that survives a busy quarter.
+
+### Keeping architecture documentation alive in four steps
+
+<Steps>
+
+<Step title="Filter for architecturally significant decisions">
+
+Apply the scope test before writing: create an ADR only when a choice affects system structure, non-functional requirements, dependencies, interfaces, or construction techniques.
+
+</Step>
+
+<Step title="Draft the record while alternatives are still live">
+
+Write Context, imperative Decision, rejected alternatives, honest Consequences, an Owner, and a Revisit trigger in one to two pages as Proposed before merging the change.
+
+</Step>
+
+<Step title="Enforce documentation in the repository merge gate">
+
+Store ADRs beside source-tracked metadata in `docs/decisions`, require an ADR reference on significant pull requests, and generate the index `README.md` from record headers.
+
+</Step>
+
+<Step title="Maintain the log with staggered and superseding reviews">
+
+Spread annual reviews across the year, re-open records when revisit triggers fire, and mark changed Accepted ADRs as Superseded or Deprecated with a new record rather than editing history.
+
+</Step>
+
+</Steps>
+
+**Documentation artifacts and ADR lifecycle roles**
+
+| Artifact or state | Primary purpose | Mutability rule | How it stays accurate |
+| --- | --- | --- | --- |
+| Solution Design Document | Current snapshot of data, integrations, sharing, and deployment | Updated when system state changes | Links to ADR IDs and statuses instead of duplicating rationale |
+| Proposed ADR | Pressure-test context, alternatives, and consequences | Editable by owner during review | Reviewed alongside the pull request before commitment |
+| Accepted ADR | Immutable historical ledger entry for one choice | Never edited after acceptance | Replaced only via a new ADR marking it Superseded or Deprecated |
+| Generated Index (`README.md`) | Four-page navigable summary of all records | Auto-generated from ADR headers | Rebuilt from status, title, and date fields so it cannot drift |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Undocumented decisions.** Choices made in meetings leave with the attendees unless enforced by an owner and a pull-request merge gate. [^5]
+- **ADR theater.** Writing records after approval with alternatives and disagreements stripped out produces compliance paperwork without transferable knowledge.
+- **Writing giant ADRs.** Burying the decision inside four pages of background defeats readability; keep each ADR to one or two pages with a title stating the choice. [^1]
+- **Leaving ADRs unowned.** Without a named owner enforced at review, revisit triggers fire with nobody responsible for acting on them. [^4]
+- **Burying records in a wiki graveyard.** Storing decisions outside version control and unlinked from the design document prevents reviewers from finding them during changes. [^5]
+- **Retroactively editing Accepted ADRs.** Rewriting accepted history turns an auditable decision log into a mutable wiki; always issue a superseding ADR instead. [^2]
+- **Recording trivial details or omitting revisit triggers.** Logging field renames creates noise, while omitting revisit triggers leaves expired assumptions marked Accepted indefinitely. [^2] [^5]
+- **Using an ADR log to replace the design document.** A chronological decision log cannot substitute for a current-state system snapshot; maintain both and link them.
+
+</Callout>
 
 ## Try it
 
@@ -221,6 +268,17 @@ The merge gate closes the loop. A pull request that changes an integration, a sh
 3. Take the ADR you just drafted and list three consequences: one positive, one negative, one neutral. Name the technical debt and the revisit trigger. *(Answer: an ADR that lists only benefits is marketing. The negative consequence and the trigger are what make the record usable in a review two years later. [^2] [^5])*
 4. Count the decisions in one quarter of your architecture meeting notes and the records in your log. Compute the ratio. *(Answer: divide recorded decisions by total decisions. A ratio below 0.5 means the practice is provisioned but not used. [^5])*
 5. Open your solution design document and find one statement that is now false. Decide whether the fix belongs in the document, in a new ADR, or both. *(Answer: if the system changed, update the document section. If a decision changed, write a superseding ADR and update the document's Decisions list. [^2])*
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Solution design documents capture the current system snapshot, while ADRs form an immutable decision ledger that preserves why choices were made and which alternatives lost.
+- Every ADR needs an imperative Decision, honest negative consequences, a named owner, and an explicit revisit trigger so expired assumptions surface automatically.
+- Docs-as-code workflows keep documentation alive by storing ADRs beside metadata, requiring ADR links in pull requests, and generating the index from headers.
+- Staggered weekly reviews plus trigger-driven checks keep a 96-ADR log current in roughly 86 hours a year while tracking decision debt against meeting decisions.
+
+</KeyTakeaways>
 
 ## What's next
 

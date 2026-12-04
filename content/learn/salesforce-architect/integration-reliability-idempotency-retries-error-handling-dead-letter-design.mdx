@@ -10,11 +10,20 @@ readTime: "9 min read"
 tags: [Salesforce, Architecture, Integration, Reliability]
 ---
 
-# Lesson 9: Integration Reliability: Idempotency, Retries, Error Handling, and Dead-Letter Design
-
 Lessons 4 through 8 gave you the mechanisms (REST, SOAP, Bulk), the patterns (request-reply, fire-and-forget, batch), the event bus, and the middleware decision. This lesson is about what happens when those parts fail, because in a distributed integration, failure is not exceptional. It is the default. Salesforce's own consulting architects treat error handling and recovery as a mandatory part of the solution: "It's important to include an error handling and recovery strategy as part of the overall solution." [^1] The question is never *whether* a call will fail. It is whether the system survives the failure with correct data.
 
-## Define the terms
+<TLDR>
+
+- Make every retried operation idempotent first using unique fields, upsert by external ID, message-ID deduplication, or the UI API Idempotency-Key header.
+- Classify errors into transient failures versus poisoned messages so only transient errors enter a bounded exponential-backoff retry loop while poisoned payloads go straight to a dead-letter channel.
+- Match recovery to the Salesforce pattern: Flow fault paths writing to error objects or Cases, positive acknowledgments on Apex callouts, 72-hour replay IDs on Platform Events/CDC, and external control tables for ETL batches.
+- Route every exhausted or non-retryable failure to a visible dead-letter record such as `Integration_Error__c` with full payload, error context, retry count, and status ownership.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Idempotency**: an operation produces the same result whether it executes once or many times. [^2] A retried create must not create a duplicate.
 - **Transient error**: a failure that is likely to resolve on retry, like a network timeout or a brief service outage. [^3]
@@ -23,7 +32,7 @@ Lessons 4 through 8 gave you the mechanisms (REST, SOAP, Bulk), the patterns (re
 - **Dead-letter queue (DLQ)**: a channel that holds messages the messaging system determines it cannot or should not deliver, awaiting manual intervention. [^4]
 - **Control/error tables**: supporting database structures an ETL process uses to track last run time, log errors, and restart after failure. [^1]
 
-## The failure taxonomy: transient vs. poisoned
+### The failure taxonomy: transient vs. poisoned
 
 Classify every error before you decide how to react. MuleSoft's error-handling reference splits integration errors into two buckets: [^3]
 
@@ -34,7 +43,7 @@ The trap is that transient errors only stay transient for so long. "Transient er
 
 ![A two-column comparison of the failure taxonomy: transient errors (network timeout, request timeout, momentary 503) are retried with backoff, while poisoned messages (authentication error, resource not found, malformed payload) go to the dead-letter channel, with the status-code mapping for each](</diagrams/integration-reliability-idempotency-retries-error-handling-dead-letter-design/1-error-taxonomy.png>)
 
-## Idempotency: the foundation of safe retries
+### Idempotency: the foundation of safe retries
 
 An idempotent operation can be replayed without side effects. In Salesforce's words: "Idempotent capabilities guarantee that repeated invocations are safe. If idempotency isn't implemented, repeated invocations of the same message can have different results, potentially resulting in data integrity issues. Potential issues include the creation of duplicate records or duplicate processing of transactions." [^1]
 
@@ -46,7 +55,7 @@ The classic failure is a flaky network on a REST create. The remote system sends
 
 For the UI API, Salesforce ships native support: include an `Idempotency-Key` header value (UUID v4 format) and the server caches the response of the first mutation, returning the cached response instead of mutating again on an identical retry. It applies to the `/ui-api/records/{recordId}` resource for POST, PATCH, and DELETE, keys auto-expire after 30 days, and the cached response has a 9 MB ceiling beyond which idempotency is not honored. [^6]
 
-## Retry policy: bounded, backed off, and pattern-aware
+### Retry policy: bounded, backed off, and pattern-aware
 
 Once the operation is idempotent, retries become safe. Then you decide how many, how fast, and who owns them. The integration patterns guide gives per-pattern answers: [^1]
 
@@ -67,7 +76,7 @@ Know the status codes you are reacting to. The REST API error reference: 401 mea
 
 One more error-handling trap, this one inside the response body: the Composite API returns HTTP 200 even when a subrequest failed and the transaction rolled back. "Proper error handling should examine the response body, not just HTTP status codes." [^1] If you only check the status, a fully rolled-back composite call looks successful.
 
-## Dead-letter design: where failures go to be seen
+### Dead-letter design: where failures go to be seen
 
 The Dead Letter Channel is one of the original Enterprise Integration Patterns: "When a messaging system determines that it cannot or should not deliver a message, it may elect to move the message to a Dead Letter Channel." [^4] The channel may be called a dead message queue or dead letter queue (DLQ). [^4]
 
@@ -84,7 +93,7 @@ On the Salesforce side, the DLQ is usually a custom object. The integration patt
 
 For ETL integrations the parallel structure is the control/error table: the job reads the control table to find the last run time, processes, then updates the control values on success or writes restart values on failure, so a rerun continues where the previous run stopped instead of redoing or skipping work. Salesforce's guide recommends creating those tables in an environment the ETL tool can reach even when Salesforce is unavailable, because "Salesforce should be treated as a spoke in this process and the ETL infrastructure is the hub." [^1]
 
-## Worked example: order sync with three failure modes
+### Worked example: order sync with three failure modes
 
 A manufacturer syncs orders from Salesforce to an external ERP. The integration is a request-reply callout (create the order in the ERP), an event stream (ERP confirms shipment via platform events), and a nightly batch (invoice reconciliation). The architect designs reliability into each leg.
 
@@ -97,9 +106,55 @@ A manufacturer syncs orders from Salesforce to an external ERP. The integration 
 
 The design rule that ties it together: every message is either processed exactly once, or parked somewhere visible with enough context to be fixed. Nothing is dropped on the floor.
 
-## The pitfall to avoid
+### Building integration reliability in four steps
 
-**Retrying without classifying, then failing without recording.** The two classic failures compound: an integration retries a poisoned 400 validation error nine times before giving up, and when it gives up it just logs a debug line, so the bad payload sits invisible in the logs while the business wonders why orders stopped flowing. The fix is the whole lesson: idempotency so retries are safe, a taxonomy so only transient errors are retried, a budget so retries terminate, and a dead-letter record so the failure has an owner. [^3]
+<Steps>
+
+<Step title="Enforce idempotency on the receiving side">
+
+Protect every create or mutation endpoint before enabling retries using a unique field, an upsert by external ID, message-ID deduplication, or the UI API `Idempotency-Key` header.
+
+</Step>
+
+<Step title="Classify errors into transient versus poisoned">
+
+Inspect both HTTP status codes and response bodies (including Composite API subrequest results) to separate retryable 5xx/timeout faults from 400 validation or 404 missing-resource failures.
+
+</Step>
+
+<Step title="Apply a bounded, pattern-aware retry budget">
+
+Retry only transient errors with exponential backoff and `Retry-After` compliance, and cap attempts so prolonged outages escalate cleanly instead of looping forever.
+
+</Step>
+
+<Step title="Route exhausted or poisoned payloads to a visible DLQ">
+
+Persist unrecoverable messages in an `Integration_Error__c` custom object, Case, or external ETL control/error table with payload, failure metadata, retry count, and an assigned owner.
+
+</Step>
+
+</Steps>
+
+**Error handling and recovery mechanisms across Salesforce patterns**
+
+| Salesforce pattern | Error signal to inspect | Recovery mechanism | Where failures live |
+| --- | --- | --- | --- |
+| Flow | Fault path on fallible elements | Custom retry job if QoS requires | Custom error object or support Case |
+| Apex callout | `CalloutException`, HTTP status, response body | Bounded exponential backoff with positive acks | `Integration_Error__c` or retry queue |
+| Platform events / CDC | Subscriber exception or missed `ReplayId` | Replay from last captured `ReplayId` within 72 hours | Subscriber checkpoint store and DLQ |
+| ETL batch | Job failure or row-level rejections | Checkpoint restart or delayed restart after triage | External ETL control and error tables |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Retrying without classifying.** Retrying a poisoned 400 validation error or 404 missing resource burns retry budgets on failures that will never succeed on their own. [^3]
+- **Failing without recording in a DLQ.** Writing only a debug log line when retries exhaust leaves failed orders invisible with no payload, no owner, and no replay path. [^3]
+- **Trusting HTTP 200 on Composite API calls.** Composite responses return HTTP 200 even when a subrequest fails and rolls back the transaction, so error handlers must inspect the response body. [^1]
+- **Storing ETL control tables only inside Salesforce.** Keeping control and error tables outside Salesforce lets the ETL hub track checkpoints and restart cleanly even when Salesforce is unavailable. [^1]
+
+</Callout>
 
 ## Try it
 
@@ -108,6 +163,17 @@ The design rule that ties it together: every message is either processed exactly
 3. A composite API call returns HTTP 200, but the order was never created. Where did the failure information go? *(Answer: into the response body: composite endpoints return 200 even when subrequests fail and the transaction rolls back. Check the body, not just the status.)* [^1]
 4. Your platform-event subscriber was down for two hours and missed a burst of events. How does it recover without losing anything? *(Answer: replay from the last successfully captured replay ID; high-volume event messages are retained for 72 hours.)* [^1]
 5. A nightly batch import succeeds overall but 40 of 10,000 records fail validation. Immediate restart or delayed restart, and why? *(Answer: delayed restart: it gives you time to triage and correct the data causing the errors, per the integration patterns guide.)* [^1]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Idempotency is the prerequisite for safe retries, implemented via unique constraints, external-ID upserts, UUID message tracking, or the UI API `Idempotency-Key` header.
+- Transient failures eventually behave like poisoned messages when outages persist, so every retry policy needs both backoff and a hard retry budget.
+- Reliable integrations inspect response payloads as well as HTTP codes and tailor recovery to each pattern's transaction boundary and retention window.
+- A dead-letter object or external ETL error table guarantees that every failed message has an owner, a payload snapshot, and a path to resolution.
+
+</KeyTakeaways>
 
 ## What's next
 

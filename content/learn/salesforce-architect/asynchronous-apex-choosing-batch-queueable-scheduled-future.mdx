@@ -10,13 +10,22 @@ readTime: "13 min read"
 tags: [Salesforce, Architecture, Apex, Asynchronous]
 ---
 
-# Lesson 37: Asynchronous Apex: Batch, Queueable, Scheduled, and Future, and How to Choose
-
 Lesson 33 put a ceiling over everything Apex does. One transaction gets 100 SOQL queries, 150 DML statements, 10 seconds of CPU time, and 6 MB of heap, and that budget is shared by every trigger, Flow, and class that fires in the same execution context. When the work genuinely does not fit, you cannot optimize your way out of it. You move the work into a different transaction.
 
 That is what asynchronous Apex is: a way to hand work to the platform, let the current transaction commit, and have the work run later in a transaction with its own fresh budget. Salesforce ships four primitives for it, plus event-driven options like Platform Events that Lesson 19 covered. The four are future methods, queueable Apex, batch Apex, and scheduled Apex.[^8] They share one queue, one daily ceiling, and one common mistake: engineers reach for the first one they learned and keep using it for problems it was never shaped for.
 
-## Define the terms
+<TLDR>
+
+- All four async Apex primitives draw from a single shared 24-hour org ceiling of 250,000 executions or 200 per user license, whichever is greater.
+- Queueable Apex is the modern default because it accepts sObjects and custom types, returns a queryable `AsyncApexJob` Id, and supports sequential chaining.
+- Batch Apex trades immediacy for volume, splitting up to 50 million `QueryLocator` rows into independent transactions at a cap of 5 concurrent active or queued jobs.
+- Scheduled Apex is strictly a timer (capped at 100 jobs) whose `execute()` should do nothing more than kick off a batch or queueable job.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Future method**: a static Apex method annotated `@Future` that runs in its own thread, later, when system resources are available. It takes primitive parameters, returns void, and cannot be chained or monitored.[^1]
 - **Queueable Apex**: a class implementing the `Queueable` interface with an `execute(QueueableContext)` method, submitted with `System.enqueueJob()`, which returns the Id of an `AsyncApexJob` record you can query for status.[^2]
@@ -27,7 +36,7 @@ That is what asynchronous Apex is: a way to hand work to the platform, let the c
 - **Flex queue**: the holding area for batch jobs that cannot run yet. Salesforce allows five batch jobs queued or active at a time per org, and additional submissions wait in the flex queue until a slot opens.[^3]
 - **Shared async ceiling**: a single 24-hour budget for all asynchronous Apex executions (batch, future, queueable, and scheduled combined): 250,000, or the number of user licenses in the org multiplied by 200, whichever is greater.[^5]
 
-## The one number that makes async a shared resource
+### The one number that makes async a shared resource
 
 Every async primitive draws from the same daily pool. That matters architecturally because it means async capacity is an org-level resource, not a per-feature one. A data migration that enqueues 90,000 queueable jobs tonight can starve the integration that runs at 3 a.m., and neither team will see it coming because each feature looks reasonable on its own.[^5]
 
@@ -35,7 +44,7 @@ Salesforce also caps **concurrent** work. Only five batch jobs can be queued or 
 
 The upside of a separate transaction is real: asynchronous Apex runs with higher limits, including more SOQL queries, a larger heap, and more CPU time than synchronous code gets.[^5] You are not just escaping the user's clock. You are buying a bigger budget.
 
-## Future methods: smallest, oldest, most constrained
+### Future methods: smallest, oldest, most constrained
 
 A future method runs later, in its own thread, and returns nothing. It must be static and void, and its parameters must be primitives or collections of primitives. You cannot pass an `Account` or a custom type, so the usual shape is a list of Ids that the method re-queries.[^1]
 
@@ -55,7 +64,7 @@ Three properties define the primitive's limits as a design tool. Order is not gu
 
 The remaining honest use for future methods is narrow. A short fire-and-forget callout, a trigger that needs callout isolation, and legacy code you are not going to rewrite. Salesforce's own guidance points new work at queueable instead.[^2]
 
-## Queueable Apex: the modern default
+### Queueable Apex: the modern default
 
 Queueable Apex is a superset of future methods. It accepts sObjects and custom types through the constructor, it returns a job Id from `System.enqueueJob()`, and it can chain.[^2]
 
@@ -99,7 +108,7 @@ Chaining is what makes queueable a workflow tool rather than a single hop. A run
 
 Two constraints to remember. You can add up to 50 jobs with `System.enqueueJob` in a single transaction, and each job execution counts as one against the shared daily ceiling.[^2] A pattern that enqueues one job per record will work in a test and then be the reason the org runs out of async budget in production.
 
-## Batch Apex: for volume, not for convenience
+### Batch Apex: for volume, not for convenience
 
 Batch exists to handle more records than one transaction can hold. Its execution model is the feature: the job is split into chunks, each chunk runs as its own transaction with its own governor limits, and a chunk that fails does not roll back the chunks that succeeded.[^3]
 
@@ -142,7 +151,7 @@ The stateful option deserves care. Plain batch Apex is stateless because each ch
 
 Two hard restrictions come with batch. Future methods are not allowed in a class that implements `Database.Batchable`, and you cannot call a future method from batch code. Enqueue a queueable instead.[^3]
 
-## Scheduled Apex: a timer, not a worker
+### Scheduled Apex: a timer, not a worker
 
 The scheduler answers "when," and nothing else. A class implementing `Schedulable` gets one `execute(SchedulableContext)` method, and you register it with a cron expression:
 
@@ -164,7 +173,9 @@ Scheduled Apex runs under tight synchronous-style limits, so its `execute()` bod
 
 The 100-job cap is worth designing around. A scheduled class registered per user, or a trigger that schedules a job, is how orgs quietly hit that ceiling.[^4]
 
-## Choosing, in practice
+### Choosing, in practice
+
+**Async Apex primitives compared**
 
 | Primitive | Reach for it when | Hard limits to respect |
 |---|---|---|
@@ -185,19 +196,54 @@ The composite pattern is the one worth memorizing, because it is how the four pr
 
 That raises the retry question the pattern only half answers. A queueable that fails has no automatic retry, and a batch chunk that fails is simply recorded as an error on the `AsyncApexJob`. Designing the flag that tells the next run what still needs doing, the `Needs_Sync__c` in the example above, is usually more valuable than any retry configuration. Idempotent, self-describing work is what makes async reliable, and Lesson 21 covered the dead-letter and retry design that surrounds it.
 
-## The pitfalls to avoid
+### The decision sequence in five steps
 
-**Reaching for future methods by habit.** No job Id, no chaining, primitive parameters only. If the work might grow, start with queueable.[^2]
+<Steps>
 
-**One async job per record.** Enqueueing a job inside a loop over records multiplies the shared 24-hour budget by the record count. Chunk first, then enqueue.[^5]
+<Step title="Check if the trigger is time-based">
 
-**Doing real work in a scheduler.** The schedulable should start a batch or queueable and exit. Long callouts and heavy queries do not belong in its `execute()`.[^4]
+If the work runs on a schedule rather than an event, register a `Schedulable` class (keeping the 100-job org cap in mind) and delegate execution to batch or queueable.
 
-**Ignoring concurrency caps.** Five concurrent batch jobs and 100 scheduled jobs are org-wide. A feature that looks safe in isolation can push another feature's job into the flex queue at the worst time.[^3][^4]
+</Step>
 
-**Assuming async is ordered.** Future methods and batch chunks are explicitly not guaranteed to execute in the order they were submitted. Any design that depends on order has to enforce it through chaining or through a status field it polls.[^1][^3]
+<Step title="Size the record volume against one transaction">
 
-**Treating async as free capacity.** The 250,000 per 24 hours is shared with everything else in the org, including whatever the integration team shipped last quarter.[^5]
+If the job spans more records than one transaction can hold or requires chunk-level fault isolation, choose Batch Apex with a `QueryLocator` and a default scope of 200.
+
+</Step>
+
+<Step title="Default to Queueable for single-scope async work">
+
+When the work fits in one async transaction and needs sObjects, custom types, `Database.AllowsCallouts`, sequential chaining, or `AsyncApexJob` monitoring, use Queueable Apex.
+
+</Step>
+
+<Step title="Reserve Future for narrow legacy isolation">
+
+Use `@Future` only for legacy code you are not rewriting or a single short fire-and-forget callout that takes primitive Ids and needs no job Id or chaining.
+
+</Step>
+
+<Step title="Design self-describing state and budget guardrails">
+
+Chunk inputs before enqueueing so you never spawn one job per record, and track pending work with a record flag such as `Needs_Sync__c` so failed chunks or jobs are safely retried on the next run.
+
+</Step>
+
+</Steps>
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Reaching for future methods by habit.** No job Id, no chaining, primitive parameters only. If the work might grow, start with queueable.[^2]
+- **One async job per record.** Enqueueing a job inside a loop over records multiplies the shared 24-hour budget by the record count. Chunk first, then enqueue.[^5]
+- **Doing real work in a scheduler.** The schedulable should start a batch or queueable and exit. Long callouts and heavy queries do not belong in its `execute()`.[^4]
+- **Ignoring concurrency caps.** Five concurrent batch jobs and 100 scheduled jobs are org-wide. A feature that looks safe in isolation can push another feature's job into the flex queue at the worst time.[^3][^4]
+- **Assuming async is ordered.** Future methods and batch chunks are explicitly not guaranteed to execute in the order they were submitted. Any design that depends on order has to enforce it through chaining or through a status field it polls.[^1][^3]
+- **Treating async as free capacity.** The 250,000 per 24 hours is shared with everything else in the org, including whatever the integration team shipped last quarter.[^5]
+
+</Callout>
 
 ## Try it
 
@@ -216,6 +262,17 @@ An org has four backgrounds to design. Name the primitive and the reason:
 6. An architect proposes enqueueing one queueable per record while iterating a 50,000-record query in a trigger. What is wrong with the plan, and what is the fix? *(It consumes the shared daily async budget in proportion to record count, and the trigger would hit the 50-job-per-transaction enqueue cap long before that. Fix: batch the work, or enqueue a single job that processes a collection.)*[^2][^5]
 
 7. A nightly batch job and an integration both enqueue heavily at 2 a.m. and the integration starts failing intermittently. What is the most likely shared resource, and how would you have caught it in design? *(The shared 250,000-execution-per-24-hour async ceiling and the five-concurrent-batch-job cap. Design review question: what else in the org runs async at this hour, and how much of the daily budget does it use?)*[^5]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- All asynchronous Apex primitives share a single 24-hour org execution budget (250,000 or 200 per user license) and strict concurrency limits (5 active or queued batch jobs, 100 scheduled jobs).
+- Queueable Apex should be the default choice for new asynchronous logic because it accepts sObjects, returns a trackable `AsyncApexJob` Id, and supports sequential chaining.
+- Batch Apex is for high-volume record sets up to 50 million rows via `QueryLocator` where chunk-level transaction isolation matters, while `Database.Stateful` should stay limited to lightweight counters.
+- Scheduled Apex acts strictly as a cron timer that delegates to batch or queueable jobs, and async reliability depends on idempotent status flags rather than automatic retries.
+
+</KeyTakeaways>
 
 ## What's next
 

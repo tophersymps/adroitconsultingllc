@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [Salesforce, Architecture, Data]
 ---
 
-# Lesson 14: Data Architecture: Data Model Design, Common Data Model Patterns, and Data Skew
-
 Lesson 3 gave you the vocabulary: objects, fields, lookups, master-details, record types, formula vs roll-up. This lesson takes that vocabulary and does the actual job of architecture. A data model is a set of decisions about where records live and how they connect, made under constraints you cannot see yet: the org will grow, integrations will hammer the same parent record, and one user will end up owning ten thousand things. Design for that future, and the model holds. Ignore it, and you find out six months later when saves start failing with lock exceptions.
 
 The thread through everything here is balance. A data model that works keeps the relationships the business needs while distributing the load so no single record, owner, or lookup target becomes a bottleneck.
 
-## Data model design: start from the questions, not the objects
+<TLDR>
+
+- Start data modeling by clarifying four questions: record versus attribute, lifecycle ownership, relationship cardinality, and physical data placement.
+- Match business shapes to the four recurring patterns: one-to-many, many-to-many via a junction object with two master-detail fields, hierarchical self-lookups, and data tiering with external objects for large historical volumes.
+- Keep child concentrations below 10,000 records per parent or lookup target to prevent account data skew, ownership skew, and lookup skew lock exceptions and sharing bottlenecks.
+- Mitigate unavoidable skew by distributing records, keeping generic holding owners out of the role hierarchy, and replacing small closed lookup tables with picklists.
+
+</TLDR>
+
+## Deep Dive
+
+### Data model design: start from the questions, not the objects
 
 A data model fails in one of two ways. Either it does not capture the business (the records and relationships are wrong), or it captures the business but cannot survive real volume (the shape is right, the scaling is not). Good design starts by answering the questions the model must serve, then builds the smallest set of objects and fields that answers them.
 
@@ -29,7 +38,7 @@ Concretely, the design pass asks four questions:
 3. **What is the relationship's true shape?** One-to-many, many-to-many, or hierarchical. Each maps to a different pattern, covered below.
 4. **Where should the data physically live?** In Salesforce, in an external system, or tiered between them. The answer changes the model more than any single field choice.
 
-## Common data model patterns
+### Common data model patterns
 
 Patterns are named solutions to problems that recur. Four show up constantly in architect work.
 
@@ -45,13 +54,13 @@ Patterns are named solutions to problems that recur. Four show up constantly in 
 
 Salesforce diagrams each of these with a specific notation so that a model is readable before it is built. The notation distinguishes entities by color (which cloud owns them), by border (a record-type entity is dashed, a conceptual entity is dotted), and by relationship lines with crow's feet for cardinality. [^5] Being able to read and draw this notation matters on the exam and in real design reviews, because it is the shared language for arguing about a model before any metadata is created.
 
-## Data skew: the quiet performance killer
+### Data skew: the quiet performance killer
 
 A data model can be correct and still fail at scale. The failure mode is data skew, and it is worth naming precisely. Data skew happens when more than 10,000 child records are associated with the same parent record within an org. [^1] Keep that number in mind: it is the working threshold for every skew discussion. Salesforce names three types, and each has a distinct cause and remedy.
 
 ![Comparison of the three data skews, account, ownership, and lookup, showing what each is, why it breaks performance, and the fix for each](</diagrams/data-architecture-data-model-design-patterns-data-skew/2-data-skews.png>)
 
-### Account data skew
+#### Account data skew
 
 Account data skew comes from piling too many child records onto one parent account. The classic trigger is a parking lot. You have unassigned contacts, so you park them all under one account named "Unassigned." Salesforce's engineering team has been explicit that this causes record locking and sharing performance problems. When you update a contact under that account, the system locks both the contact and its parent account to maintain integrity. Even though each lock is brief, if many threads update contacts under the same account at once, they all contend for the same account lock, and updates start failing. [^2]
 
@@ -59,13 +68,13 @@ The sharing side is just as bad. Depending on your sharing configuration, changi
 
 The fix is distribution. Salesforce recommends avoiding more than about 10,000 child records per parent. If you genuinely need a parking area, create a collection of accounts and use integration code or a trigger on the child object to spread records across them. [^2]
 
-### Ownership skew
+#### Ownership skew
 
 Ownership skew is a large number of records owned by a single user. Every record needs an owner, and the tempting answer is to assign the unassigned to a generic "system" user. That backfires. When the skewed owner sits in the role hierarchy, deletes and owner changes must strip sharing from the old owner, every parent user in the role hierarchy, and every user granted access by sharing rules. Ownership changes are among the most costly transactional changes in the system. [^3]
 
 When a skew cannot be avoided, the architect's lever is to keep the skewed owner out of the role hierarchy. Give that user no role, which takes them and their records out of the role hierarchy and its sharing rules. If visibility is still required in a private model, grant it narrowly: profile-level access to a subset of users, or if that is too broad, criteria-based sharing rules built on fields that do not change often, such as the owner. [^3]
 
-### Lookup skew
+#### Lookup skew
 
 Lookup skew is the least obvious and the one you can build by accident with a clean-looking model. It happens when a very large number of records associate to a single record in the lookup object. Because you can put a lookup field on any object, lookup skew can strike any object in the org. [^1] [^6]
 
@@ -77,7 +86,7 @@ Lookup skew is also the hardest to find. There is no tool that flags it. The eng
 
 The mitigations follow the same logic as the other skews: reduce the frequency and duration of the locks. Salesforce lists reducing record save time, distributing the skew across more lookup values, and reducing the load as the three levers. [^6] Also consider whether the lookup target deserves to be a record at all; if it is a small, closed set of values, a picklist field may be the honest model and eliminates the foreign-key locking entirely. The Salesforce Ben guide makes exactly that point for a custom object storing sales targets: reconsider whether a picklist field replaces the object and cuts the relationships. [^7]
 
-## Worked example: a service scheduling model
+### Worked example: a service scheduling model
 
 A field-services company needs to model technicians, the services they perform, and the sites they visit. Here is the design walk-through.
 
@@ -90,11 +99,58 @@ A field-services company needs to model technicians, the services they perform, 
 4. **The parent load.** Keep an eye on the number of services or visits per site. If a handful of sites accumulate tens of thousands of visits, that is account-style skew on a custom parent. Add enough granularity (for example, visit records that belong to the site but distribute work) to keep any single parent under the 10,000 threshold. [^1]
 5. **Where data lives.** If the org records millions of historical meter readings that users rarely open, leave the current readings in Salesforce and serve the history through an external object backed by the source system, so you do not drag LDV into every query. [^1]
 
-## The pitfall to avoid
+### Designing a scalable data model in five steps
 
-**Designing the model for today's demo instead of the data's true lifetime.** The data skew failure is never visible on day one. It is visible eighteen months later, when a parking-lot account has 80,000 contacts or an integration points every order at one target record, and saves start throwing lock exceptions. The architect who avoids it asks the scaling question during design, not after the data has accumulated.
+<Steps>
 
-A second, subtler pitfall: **treating skew as a reason to distort the model.** One commenter on the Salesforce Ben skew guide pushed back on the suggestion to open up sharing defaults or cut automation just to dodge skew. The honest fix is usually distribution and ownership design, not relaxing security or dropping needed logic. Do not mess up a correct model to avoid a relationship you actually need. [^7]
+<Step title="Separate records from attributes">
+
+Model an entity with its own lifecycle, ownership, and history as an object rather than squeezing it into fields on a parent record.
+
+</Step>
+
+<Step title="Choose relationship type and cardinality pattern">
+
+Select master-detail when the child shares the parent lifecycle and security, lookup when the child is independent or shared, a two-master-detail junction object for many-to-many, or a self-lookup for hierarchies.
+
+</Step>
+
+<Step title="Tier large historical data off-platform">
+
+Keep active operational records inside Salesforce and expose millions of rarely accessed historical records through external objects so storage and queries stay lean.
+
+</Step>
+
+<Step title="Keep parent and lookup counts under 10,000">
+
+Spread child records across multiple parent accounts or lookup targets and replace small, closed lookup sets with picklists to prevent foreign-key record lock contention.
+
+</Step>
+
+<Step title="Isolate unavoidable ownership skew from the role hierarchy">
+
+Assign records to real business owners where possible, and if a holding user must hold more than 10,000 records, remove that user from the role hierarchy and share narrowly.
+
+</Step>
+
+</Steps>
+
+**Comparing the three types of Salesforce data skew**
+
+| Skew type | Root cause (above 10,000 records) | Performance impact | Architectural mitigation |
+| --- | --- | --- | --- |
+| Account data skew | Too many child records (such as contacts) parked under one parent account | Concurrent saves lock the parent account and owner changes trigger heavy sharing recalculation | Distribute child records across a pool of accounts via integration code or triggers to stay under 10,000 |
+| Ownership skew | A single user (often a generic system account) owns a large volume of records | Deletes and owner changes recalculate sharing across the role hierarchy and sharing rules | Keep the skewed owner out of the role hierarchy and grant narrow visibility via profiles or stable criteria-based rules |
+| Lookup skew | High-volume records point to one lookup target record during concurrent saves | Foreign-key locks on the target lookup record cause save-time lock exceptions | Shorten save time, distribute across more lookup records, reduce concurrent load, or use a picklist for small closed sets |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Designing the model for today's demo instead of the data's true lifetime.** The data skew failure is never visible on day one. It surfaces eighteen months later, when a parking-lot account holds 80,000 contacts or an integration points every order at one lookup record, and saves throw lock exceptions. Ask the scaling question during design before data accumulates.
+- **Treating skew as a reason to distort the model.** Opening up sharing defaults or cutting automation just to dodge skew introduces risk without fixing the root cause. Use distribution and ownership design instead of relaxing security or dropping needed business logic. [^7]
+
+</Callout>
 
 ## Try it
 
@@ -106,6 +162,17 @@ A logistics company tracks shipments. Each shipment belongs to a customer, refer
 4. The company records 20 million delivery-address lookups per year that analysts query occasionally. Where should that data live?
 
 **Answers:** (1) Master-detail: packages live and die with their shipment and should inherit its security; you likely want roll-ups on the shipment. (2) Both are one-to-many, shipment is the child. Shipment to Route risks lookup skew if thousands of shipments pile onto one route record; distribute route records or reconsider whether the route is a closed value set. (3) A single "Unassigned" owner creates ownership skew, worsened if that user has a role; distribute across real owners or a set of holding users with no role. [^3] (4) Tier it: keep recent addresses in Salesforce and serve the high-volume history through an external object, avoiding LDV storage and query cost. [^1]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Effective data modeling begins by answering four questions before creating metadata: record versus attribute, lifecycle ownership, cardinality shape, and on-platform versus tiered external storage.
+- Recurring enterprise shapes map cleanly to one-to-many lookups or master-details, many-to-many junction objects with two master-detail fields, hierarchical self-lookups, and data tiering via external objects.
+- Crossing roughly 10,000 child records per parent or lookup target triggers account, ownership, or lookup skew, turning routine concurrent updates and owner changes into lock exceptions and sharing bottlenecks.
+- Distributing holding records across pools, removing holding owners from the role hierarchy, and replacing closed lookup sets with picklists preserve both scalability and sound domain modeling.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,19 +10,28 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture]
 ---
 
-# Lesson 18: System Limits: Governor, API, and Storage Limits, and Planning Around Them
-
 Every Salesforce org lives inside three sets of constraints: governor limits that cap what a single Apex transaction can do, API request allocations that cap how many external calls an org gets per day, and storage limits that cap how much data and how many files you can keep. An architect who ignores them ships code that fails in production on a Thursday, and a platform owner who ignores them gets woken up when an org locks itself out of its own API allocation. The system architect's job is to treat limits as part of the specification, not as an afterthought.
 
 This lesson defines the three families of limits, gives the concrete numbers that matter, and shows how to plan around them with bulkification, batching, and monitoring. There is a worked example that runs a real batch process up against the DML row limit and then restructures it.
 
-## Why limits exist
+<TLDR>
+
+- Salesforce enforces three limit families: per-transaction Apex governor limits, 24-hour org API request allocations, and independent data and file storage caps.
+- You cannot catch a `LimitException`; bulkification keeps statement counts low, while Batch Apex splits oversized volumes into independent chunks with fresh governor budgets.
+- Daily API allocations scale from a 100,000-call base plus per-license contributions, though Customer Community and Experience Cloud licenses contribute little or zero.
+- Plan around limits in order: bulkify code, batch large volumes asynchronously, monitor headroom continuously, and escalate for paid add-ons only after eliminating design waste.
+
+</TLDR>
+
+## Deep Dive
+
+### Why limits exist
 
 Salesforce runs on a multitenant architecture. Thousands of customer orgs share the same application servers, the same database clusters, and the same CPU. If one org's code could run without any guardrails, a single runaway process could starve the tenants sharing its hardware. That is why the Apex runtime engine strictly enforces limits: "so that runaway Apex code or processes don't monopolize shared resources." [^1] When code exceeds a limit, the associated governor issues a runtime exception that cannot be handled. [^1] You cannot catch a `LimitException` and keep going. The transaction stops.
 
 The "wash the T-shirts" framing in Salesforce's own best-practices guide captures the spirit: you would not wash 100 shirts one per load, you would batch them into a few loads. [^2] Limits reward efficient code. A transaction that issues one `update` statement for 200 records survives, while a transaction that calls `update` 200 times, once per record, dies at the 151st statement.
 
-## Define the terms
+### Define the terms
 
 Before the numbers, the vocabulary:
 
@@ -35,7 +44,7 @@ Before the numbers, the vocabulary:
 - **Data storage**: space used by records (standard and custom objects), counted separately from files. [^5]
 - **File storage**: space used by attachments, Chatter files, CRM Content, Documents, and related file content. [^5]
 
-## Governor limits: the per-transaction budget
+### Governor limits: the per-transaction budget
 
 Governor limits are the ones your code bumps into every day. They reset for each new transaction, and Batch Apex resets them for each execution of a batch in the `execute` method. [^1] The table below lists the numbers that architects most often trip over. [^1]
 
@@ -64,7 +73,7 @@ A few things worth reading carefully.
 
 **Callouts have both a count and a cumulative timeout.** You get 100 callouts per transaction, and all of them together must finish within 120 seconds. [^1] A loop that makes a REST call per record for 101 records fires the callout-count governor. An integration that makes 10 calls, each taking 15 seconds, hits the 120-second cumulative ceiling even though it is under the count.
 
-## API limits: the daily request budget
+### API limits: the daily request budget
 
 API limits are different in character. Governor limits reset every transaction; API allocations reset every 24 hours and apply to the org as a whole. The daily total is the sum of a base amount, a per-license contribution, and any purchased add-ons. The REST API, SOAP API, Bulk API, Bulk API 2.0, and most Connect REST APIs all count toward it. [^3]
 
@@ -83,7 +92,7 @@ Beyond the daily total, two operational limits matter. Production orgs allow 25 
 
 The licensing insight for an architect: API capacity is bought per license type. If an org is heavy on API integrations but light on Salesforce user licenses, it may still be fine because Platform licenses and add-ons contribute. The trap is an org that relies on Customer Community or Experience Cloud users, which contribute zero or very little toward the daily allocation. [^3] You have to count the licenses you actually have, not the ones you wish you had.
 
-## Storage limits: the capacity budget
+### Storage limits: the capacity budget
 
 Storage is the slow-burn constraint. It does not fail a transaction; it accumulates until one day an insert returns `STORAGE_LIMIT_EXCEEDED` or the org runs out of room. Storage splits into data and file, and they have separate allocations and separate consumption. [^5]
 
@@ -99,7 +108,7 @@ Two storage facts change how you plan. First, data and file storage are calculat
 
 When do you buy more? You buy additional data or file storage when legitimate business volume exhausts the standard allocation, after you have done the free work first: archiving inactive records, moving old attachments out to an external store, and cleaning up CRM Content. The architect's answer to a storage request is never "yes, buy more." It is "let me see what is consuming it, let me fix the waste, and then we decide."
 
-## Planning around limits: bulkify, batch, monitor
+### Planning around limits: bulkify, batch, monitor
 
 Planning around limits is three disciplines, applied in order.
 
@@ -111,7 +120,7 @@ Planning around limits is three disciplines, applied in order.
 
 **Escalate when the requirement exceeds the allocation.** Limits are not all moveable, and knowing which ones are is part of the job. Governor limits are fixed per transaction; you do not buy more SOQL. You restructure. API and storage allocations are purchaseable: API call add-ons and additional storage are sold by Salesforce, and the daily API total is explicitly "100,000 + (number of licenses x calls per license type) + purchased API Call Add-Ons." [^3] When legitimate business volume repeatedly exceeds the standard allocation, the answer is to engage your Salesforce account team for add-ons or a contract review. But escalate only after the free engineering is done, because a per-record integration that burns 40,000 calls a night is a design problem, not a capacity problem.
 
-## Worked example: the batch that hit the DML row limit
+### Worked example: the batch that hit the DML row limit
 
 A retail org runs a scheduled job that updates the status field on 20,000 order records every night after the pricing batch closes. The first version was written as a single synchronous method.
 
@@ -171,9 +180,53 @@ When this runs with the default batch size of 2000, the 20,000 records are split
 
 The lesson in the numbers: the constraint was not the total volume of the work. It was the shape of the work. A single transaction cannot process 20,000 rows, but twenty independent transactions of 2,000 rows each can. That is the entire art of limit-aware design, and it is why the architect reaches for batching when the volume outgrows the transaction.
 
-## The pitfall to avoid
+### Planning and restructuring around platform limits
 
-**Treating every limit as a fixed wall instead of reading which one you actually hit.** An architect who hears "our batch fails" and immediately blames Salesforce capacity is guessing. Read the error. `Too many DML rows` is a different problem from `Too many SOQL queries`, which is different from `LimitException: Apex heap size too large`, which is different from `REQUEST_LIMIT_EXCEEDED`. Each points at a specific fix: bulkify the DML, move the query out of the loop, shrink the collection, or move the volume async. [^1] [^2] Name the governor, then pick the fix.
+<Steps>
+
+<Step title="Bulkify every query and DML statement">
+
+Operate on lists and relationship or `WHERE IN` queries instead of issuing SOQL, DML, or callouts inside loops so single transactions stay well below statement and callout ceilings. [^2]
+
+</Step>
+
+<Step title="Batch large record volumes asynchronously">
+
+Move jobs touching tens of thousands of records into `Database.Batchable` so each chunk executes in its own transaction with a fresh set of governor limits. [^1]
+
+</Step>
+
+<Step title="Monitor headroom before failures occur">
+
+Track `Limits` methods in Apex, review System Overview, `/limits`, and Storage Usage in Setup, and configure threshold alerts before production runs hit caps. [^1] [^3] [^5]
+
+</Step>
+
+<Step title="Reclaim waste before buying add-ons">
+
+Archive inactive records, offload old attachments, and eliminate per-record integration chatter before purchasing additional API calls or data and file storage. [^3] [^5]
+
+</Step>
+
+</Steps>
+
+**How the three Salesforce limit families differ**
+
+| Limit family | Scope and reset window | Primary mitigation |
+| --- | --- | --- |
+| Apex governor limits | Per transaction; resets per `execute` chunk in Batch Apex | Bulkify set-based logic and batch oversized volumes [^1] [^2] |
+| API request allocations | Org-wide over 24 hours; 25 concurrent 20s+ calls in production | Consolidate per-record calls, count actual licenses, or add API packs [^3] |
+| Data and file storage | Separate org-wide capacities calculated asynchronously | Archive records, offload files, and buy storage only for true growth [^5] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating every limit as a fixed wall instead of reading which one fired.** Read the exact failure: `Too many DML rows`, `Too many SOQL queries`, `Apex heap size too large`, and `REQUEST_LIMIT_EXCEEDED` each point to a different fix such as bulkifying DML, hoisting queries out of loops, shrinking collections, or moving volume async. [^1] [^2]
+- **Counting community licenses toward daily API capacity.** Customer Community and Experience Cloud licenses contribute zero or very little toward the 24-hour API request budget, so sizing integrations from total user headcount instead of paid Salesforce and Platform licenses miscalculates headroom. [^3]
+- **Buying storage or API add-ons before fixing design waste.** Purchasing capacity for a per-record integration burning 40,000 calls a night or an unarchived object masks a design defect rather than solving it. [^3]
+
+</Callout>
 
 ## Try it
 
@@ -183,6 +236,17 @@ The lesson in the numbers: the constraint was not the total volume of the work. 
 4. An integration loops over 150 records and makes one REST callout per record inside a synchronous Apex transaction. Which limit fires? *(Answer: the callout count limit of 100. The 101st callout exceeds it, and even before that, the cumulative 120-second callout timeout is a separate risk if the calls are slow.)* [^1]
 5. Your org keeps hitting its daily API allocation with legitimate business traffic and you have already bulkified the code. What is the escalation path? *(Answer: This is a capacity problem, not a design problem. Purchase API call add-ons or engage your Salesforce account team, since the daily total explicitly includes purchased add-ons.)* [^3]
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat governor limits, 24-hour API allocations, and separate data and file storage capacities as core architectural specifications rather than runtime surprises.
+- Governor limits cannot be caught with `LimitException` handling, so bulkified set-based Apex and Batch Apex chunking are mandatory for scale.
+- Daily API capacity depends on license mix plus add-ons, while concurrent 20-second API requests are capped at 25 in production orgs.
+- Effective limit management follows a strict order: bulkify first, batch async second, monitor headroom continuously, and buy capacity only after eliminating waste.
+
+</KeyTakeaways>
+
 ## What's next
 
 You can now read a governor error, size an API allocation from the license count, and restructure a failing batch so it fits the transaction. The next lesson turns from the limits themselves to how you move work through environments without tripping them. It covers environment and release strategy: sandbox types, change sets versus DevOps with sf and sfdx, and how to get changes into production safely.
@@ -190,5 +254,4 @@ You can now read a governor error, size an API allocation from the license count
 [^1]: developer.salesforce.com. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_gov_limits.htm)
 [^2]: developer.salesforce.com. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_limits_tips.htm)
 [^3]: developer.salesforce.com. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.salesforce_app_limits_cheatsheet.meta/salesforce_app_limits_cheatsheet/salesforce_app_limits_platform_api.htm)
-[^4]: developer.salesforce.com. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.salesforce_app_limits_cheatsheet.meta/salesforce_app_limits_cheatsheet/salesforce_app_limits_platform_bulkapi.htm)
 [^5]: help.salesforce.com. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.admin_monitorresources.htm&type=5)

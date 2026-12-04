@@ -10,15 +10,24 @@ readTime: "14 min read"
 tags: [Salesforce, Architecture, Documentation, AI Governance, Model Cards]
 ---
 
-# Lesson 80: General Systems Architecture: Documenting AI Systems: Model Cards, System Cards, and Decision Records
-
 A support organization launches an Agentforce service agent that drafts replies to billing disputes. Six months later, someone asks a simple question during an audit: which model is this agent using, what was it evaluated on before launch, and who approved letting it issue credits? The team can name the agent. Nobody can name the model snapshot. The evaluation deck exists in someone's email. The approval happened in a Slack thread that has since been archived.
 
 Nothing broke. That is the point. The agent is still working, which is precisely why nobody noticed the documentation was missing until an auditor asked. Ordinary architecture documentation decays because the system changes and the document does not. AI documentation decays faster, because the thing at the center of it changes without anyone touching your repository: a vendor ships a new model version, a router starts sending some traffic to a different model, a retrieval index gets rebuilt, a prompt template gets edited in Setup instead of in source control.
 
 Lesson 79 gave you the decision record and the merge gate that keeps ordinary architecture documentation honest. This lesson applies that machinery to AI systems and adds the two artifacts that have no equivalent in traditional architecture: the model card and the system card. You will get the fields each one needs, a worked example with real content, the Salesforce facts that belong in a system card, and the arithmetic for keeping the set current.
 
-## Define the terms first
+<TLDR>
+
+- Separate the three artifacts: a model card documents disaggregated model evaluation, a system card records deployed components and guardrails, and a decision record captures why with revisit triggers.
+- Pin exact model snapshots in configuration and records instead of floating aliases, and verify Salesforce Trust Layer defaults per surface (data masking is disabled for agents).
+- Record autonomy level explicitly alongside golden-set evidence, because read-only, draft-only, propose-write, and execute-write carry different blast radii.
+- Keep documentation honest with repo storage beside metadata, PR template checks, and a quarterly diff of live org configuration against the system card.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **AI system**: the deployed combination of one or more models, the prompts and templates around them, the data they retrieve, the tools they can call, the guardrails in front of them, and the interface a human or another system uses. The model is one component of the system, not the system itself. [^7]
 - **Model card**: a short document that accompanies a trained model and reports what it is for, how it was evaluated, how it performs across different conditions and groups, and where it should not be used. Mitchell and coauthors proposed the format in 2018 and it is now the default vocabulary for model-level reporting. [^1]
@@ -31,7 +40,7 @@ Lesson 79 gave you the decision record and the merge gate that keeps ordinary ar
 - **Documentation debt**: AI systems running in production with no card, no evaluation report, or no decision record. Like technical debt, it is invisible until the day someone needs the missing context.
 - **Card theater**: cards written to satisfy a process, filled with vendor marketing language and no numbers from your own environment. The artifact exists, the evidence does not.
 
-## Three artifacts, three questions
+### Three artifacts, three questions
 
 The fastest way to get this wrong is to write one document and expect it to answer everything. Each artifact answers a different question for a different reader.
 
@@ -46,7 +55,7 @@ You need all three because they expire at different rates. A model card is valid
 ![Comparison of a model card, a system card, and a decision record across the question each one answers, its reader, the evidence it carries, and when it expires](</diagrams/documenting-ai-systems-model-cards-system-cards-decision-records/1-three-artifacts.png>)
 
 
-## What belongs in a model card
+### What belongs in a model card
 
 Mitchell's original framework is compact: model details, intended use, factors, metrics, evaluation data, training data, quantitative analyses, ethical considerations, and caveats. [^1] The two fields that carry the most weight in practice are the ones teams skip.
 
@@ -56,7 +65,7 @@ Mitchell's original framework is compact: model details, intended use, factors, 
 
 For vendor models you did not train, you still own a model card. It is a thin one that references the vendor card for training details and adds your own evaluation on your own data, with the snapshot named. A copy of the vendor card with your logo on it is card theater.
 
-## What belongs in a system card
+### What belongs in a system card
 
 A system is not a model, and the gap between them is where most AI incidents live. OpenAI's GPT-5 system card is a useful illustration of the shape: it describes a unified system made of a fast model, a deeper reasoning model, and a real-time router that picks between them based on conversation type, complexity, tool needs, and intent. [^6] One product, several models, plus routing logic that no individual model card could describe. If your only documentation is per model, the router is undocumented, and the router is where behavior is decided.
 
@@ -78,7 +87,7 @@ Point 4 is where Salesforce teams get caught. The Einstein Trust Layer is real a
 
 That single line is the argument for this whole lesson. An AI system card is a record of configured behavior, not a restatement of vendor capability.
 
-## Decision records for AI systems
+### Decision records for AI systems
 
 The ADR format from Lesson 79 transfers with three additions: the model is pinned, the evidence is an evaluation, and the revisit trigger includes vendor events.
 
@@ -123,7 +132,7 @@ Three rules make these records survive contact with a real program.
 
 **Record autonomy as a decision.** "Read only," "draft only," "propose a write," and "execute a write" are four different systems with four different blast radii. Autonomy is the single most consequential AI decision an architect makes and it is the one most often left implicit.
 
-## Worked example: the billing dispute agent
+### Worked example: the billing dispute agent
 
 A utility runs 18,000 disputes a month through a Salesforce service console. The agent drafts a response, proposes a credit, and never sends. Here is the artifact set, condensed.
 
@@ -186,7 +195,7 @@ collections communication
 
 **One datasheet** covers golden set v4: how the 240 disputes were sampled, which case types were excluded, who labeled them, and how disagreements were resolved. Six months from now, when someone asks whether the 91 percent is trustworthy, that datasheet is the answer.
 
-## Keeping the set current
+### Keeping the set current
 
 Store the artifacts in the repository beside the metadata, in a directory such as `docs/ai`, one folder per system keyed by the agent or feature API name. Generate the index from the file headers so the inventory cannot drift from the files. Put the system card identifier in the pull request template for any change that touches a prompt template, a model configuration, an action definition, or a guardrail setting, and let reviewers reject changes that arrive without it.
 
@@ -197,7 +206,7 @@ Then add the one check that ordinary documentation does not need: a quarterly co
 
 Salesforce's Well-Architected guidance already treats documented decisions as a pattern rather than an option, and the matching anti-pattern is a decision made in a meeting with no record of context, alternatives, or consequences. [^12] AI systems raise the stakes on that anti-pattern because the reasoning behind an autonomy level or a data boundary is not visible in the metadata. You cannot read it out of a permission set.
 
-## The arithmetic
+### The arithmetic
 
 Documentation programs die on cost objections, so price the work honestly.
 
@@ -211,8 +220,54 @@ Writing the set for a new agent is also cheaper than it feels: a system card at 
 
 ![Bar chart comparing 515 minutes of staggered annual review, 340 minutes to write the set for one new agent, and 2,060 minutes for a quarterly full audit, against 15 person-hours for one avoidable incident](</diagrams/documenting-ai-systems-model-cards-system-cards-decision-records/4-review-arithmetic.png>)
 
+### The AI documentation workflow in five steps
 
-## The failure modes
+<Steps>
+
+<Step title="Build the AI inventory and pin snapshots">
+
+List every live AI surface in an org registry with an owner and risk tier, and replace floating provider aliases with pinned model snapshot identifiers in both config and records.
+
+</Step>
+
+<Step title="Write the model card addendum with disaggregated metrics">
+
+Reference the vendor card for training details and add your own evaluation on your golden set, disaggregated by customer segment, language, product line, or case type, alongside out-of-scope uses.
+
+</Step>
+
+<Step title="Author the system card for deployed behavior">
+
+Document the full deployed stack including routing, prompt templates, retrieval sources, tools, data boundaries, verified Trust Layer controls, release evidence, and rollback triggers.
+
+</Step>
+
+<Step title="Capture model and autonomy decision records">
+
+Record why each model tier, data boundary, and autonomy level was chosen, naming the evaluation pass rates, cost figures, and vendor or metric triggers that reopen the choice.
+
+</Step>
+
+<Step title="Store beside metadata and diff live config">
+
+Keep all artifacts under a folder like `docs/ai` in Git, require the system card ID on relevant pull requests, and run a quarterly diff of live org configuration against the card.
+
+</Step>
+
+</Steps>
+
+**AI governance artifacts compared by question, evidence, and lifespan**
+
+| Artifact | Question it answers | Primary evidence | Lifespan and update trigger |
+| --- | --- | --- | --- |
+| Model card | What is this model good at and where does it fail? | Disaggregated benchmark scores on your golden set and out-of-scope list | Valid until the pinned model snapshot changes |
+| System card | What did we deploy, what guards it, and how did it pass release? | Component versions, routing, Trust Layer checks, and release evaluations | Valid until prompt, tool, router, or guardrail config changes |
+| AI decision record | Why this model, autonomy level, and data boundary? | Alternatives considered, pass rates, cost, and explicit revisit triggers | Never expires; superseded rather than edited when triggers fire |
+| Datasheet | How was the evaluation or training dataset built? | Sampling rules, exclusions, labelers, and adjudication process | Valid for a specific golden set version |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
 
 - **Card theater.** A vendor card with your logo, no evaluation on your data, no numbers you can defend. The fix is a mandatory organizational evaluation section with a golden set version and a date.
 - **Documenting the demo instead of the deployment.** The card describes the launch configuration; production has a different prompt template and an extra action. The fix is the quarterly config diff and a card identifier in the change template.
@@ -224,6 +279,8 @@ Writing the set for a new agent is also cheaper than it feels: a system card at 
 - **No owner, no trigger.** The card is correct on the day it is written and wrong forever after. The fix is a named owner and a trigger that includes vendor deprecation events. [^12]
 - **The wiki graveyard.** Cards in a tool that is not searched during a release, not linked from the design document, and not reviewed with the code. The fix is storage in the repository and a generated index.
 
+</Callout>
+
 ## Try it
 
 1. Pick one AI feature live in your org. Write the component inventory for its system card: agent or feature name, model snapshot, prompt template version, retrieval sources, actions, channel. *(Answer: if you cannot fill the model snapshot, you have found a real gap. Check the model configuration in Setup and the provider's release notes, then pin it.)*
@@ -231,6 +288,17 @@ Writing the set for a new agent is also cheaper than it feels: a system card at 
 3. Take the last AI build you shipped and write its decision record with the evidence field filled: golden set size, pass rate, cost per call, latency. *(Answer: if the evidence does not exist, the record should say so and a revisit trigger should schedule the evaluation, rather than invent a number.)*
 4. For each Trust Layer control you plan to claim in the card, mark it default, configured, or not applicable, and check the setup documentation for the surface you are describing. *(Answer: masking for agents is the known trap. Document what the org actually configured. [^9] [^11])*
 5. Compute coverage for your org: live AI surfaces with a card divided by live AI surfaces. *(Answer: the denominator comes from the inventory, not from the folder of documents. Anything under half is documentation debt worth naming in the next architecture review.)*
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Model cards, system cards, decision records, and datasheets answer distinct questions and expire on different schedules.
+- Disaggregated evaluation numbers on your own golden set and pinned model snapshots separate real cards from card theater.
+- An AI system card must verify configured platform behavior rather than restating vendor capabilities, such as confirming Trust Layer masking settings on agents.
+- Keeping artifacts in Git beside metadata, gated by PR checks and a quarterly live-config diff, prevents silent drift at modest review cost.
+
+</KeyTakeaways>
 
 ## What's next
 

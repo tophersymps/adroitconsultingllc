@@ -10,11 +10,19 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Flow, Apex]
 ---
 
-# Lesson 32: Flow Architecture: Flow vs Apex vs External Automation, Decision Framework
-
 Lesson 31 organized the Apex you do write into service, domain, and selector layers behind a thin trigger. This lesson is the decision that comes before any of that structure: should you write Apex at all, build the automation declaratively in Flow, or run it somewhere outside the org? Architects who skip the question reach for a trigger out of habit, or build every process in Flow because the tool is approachable, and both defaults create orgs that are hard to govern. The goal here is a repeatable framework, not a verdict that one tool is always better.
 
-## Where a process can run: three candidate homes
+<TLDR>
+
+- Filter every automation request through three questions first: deterministic rules versus agentic reasoning, on-platform versus cross-system external orchestration, and the target object's **automation density**.
+- Commit to **one primary entry point per object** (Record-Triggered Flow or Apex trigger framework), using **Record-Triggered Flow** for low density, **Flow plus `@InvocableMethod` Apex** for medium density, and **Apex triggers** for high density.
+- Reserve Apex for transactional savepoints/rollbacks, `Map`/`Set`-heavy logic, `addError()` field validation, or high-volume cascades, and push cross-system orchestration outside Salesforce via Change Data Capture or Platform Events.
+
+</TLDR>
+
+## Deep Dive
+
+### Where a process can run: three candidate homes
 
 Before comparing tools, notice that automation on Salesforce has three possible homes, not two. The word "external" is the one architects most often forget.
 
@@ -24,7 +32,7 @@ Before comparing tools, notice that automation on Salesforce has three possible 
 
 The Salesforce Well-Architected guidance makes the point plainly: designing automation well is not about choosing to build with just one tool. It is about using approaches that are consistent and predictable, and that a team can develop, test, deploy, and maintain.[^3]
 
-## The framework: decide in three questions
+### The framework: decide in three questions
 
 Instead of memorizing a Flow-versus-Apex scorecard, work a small ladder. Each rung eliminates a whole class of tools before you get into the fine-grained comparison.
 
@@ -36,7 +44,7 @@ Instead of memorizing a Flow-versus-Apex scorecard, work a small ladder. Each ru
 
 ![Decision ladder: three questions route a process to Flow, hybrid, Apex, or external and agentic automation](</diagrams/flow-architecture-flow-vs-apex-vs-external-automation/1-decision-ladder.png>)
 
-## Automation density: the Flow versus Apex matrix
+### Automation density: the Flow versus Apex matrix
 
 Automation density is a measure of the load a specific object carries during a record save. Salesforce defines it across three dimensions: the quantity of automation metadata that fires during one DML event, the volume of records processed per transaction, and the depth of the dependency graph, the cascade of downstream DML that one update triggers (for example, case to account to contact to a rollup).[^1] The density matrix below is the concrete pattern to apply.[^1]
 
@@ -56,13 +64,13 @@ Three principles sit under the matrix and matter as much as the row boundaries.
 
 **Reserve Apex for where Flow cannot go.** Flow is the right tool until complexity makes it the wrong one. It cannot do transactional savepoints or rollbacks. It has no Map or Set, so deduplicating an expensive computation or juggling keyed data is inefficient. It carries an elevated risk of hitting governor limits on complex logic or large volumes, where Apex, executing closer to the platform core, gives a developer control over query optimization and data handling.[^1]
 
-## The hybrid: Flow keeps the shape, Apex does the compute
+### The hybrid: Flow keeps the shape, Apex does the compute
 
 Medium-density objects do not force an all-or-nothing choice. The pattern Salesforce recommends is a hybrid: Record-Triggered Flow acts as the orchestration layer and keeps the readable, ordered choreography, while the operations that need real compute are encapsulated in invocable Apex methods that the Flow calls.[^1] This is how you keep the maintainability of a declarative process while giving Apex exactly the pieces it is better at: a calculation that needs a Map keyed by region, a chunk of logic that must run bulkified across thousands of line items, a standard-library call Flow does not expose.
 
 An Apex method becomes invocable by decorating it with `@InvocableMethod`, which lets a Flow invoke it as an action and pass in collections of records. That single seam is the whole hybrid architecture. The Flow stays the thing an admin can read, open, and adjust the ordering of, and the computationally heavy or bulk-sensitive parts move behind a well-defined boundary into tested code. For an object where density is climbing but is not yet high, this is usually the right target rather than a full migration to Apex.[^1]
 
-## External automation and the asynchronous boundary
+### External automation and the asynchronous boundary
 
 A separate axis runs through this decision, and it is where the word "external" earns its place. When an object's automation is complex, long-running, or high-volume, the synchronous record save becomes the wrong place for it. A limit exception in a synchronous trigger rolls the user's entire save back, which is a poor experience and a data-loss risk, so the architecture should offload the work.[^1]
 
@@ -70,7 +78,7 @@ On-platform, Flow and Apex both have asynchronous escapes. Flow offers a Run Asy
 
 The earlier event and middleware lessons already gave you the mechanism vocabulary. What this lesson adds is where the line sits: if the downstream consumer of the automation is an external system, or the process needs to orchestrate across several systems that Salesforce does not own, the automation itself belongs in the external layer, not in a Flow or a trigger that pretends to reach across company boundaries. Keep the Salesforce automation focused on what Salesforce owns, and let the event bus carry the handoff.
 
-## Worked example
+### Worked example
 
 A manufacturer runs an Order object that the business keeps asking to do more with. The architect walks each new requirement through the framework.
 
@@ -83,17 +91,62 @@ The same org ends up with Flow for the order's low-density behavior, a Flow plus
 
 ![Automation map: Flow for low density, hybrid for medium, Apex for high, and external or agentic automation for reasoning and cross-system work](</diagrams/flow-architecture-flow-vs-apex-vs-external-automation/3-automation-map.png>)
 
-## The pitfalls to avoid
+### The automation placement sequence in five steps
 
-**A monster flow.** One very large flow on an object that does everything is itself a sign that something is off. Salesforce flags it directly: a single "monster flow" doing a lot is a complexity signal and should be converted to Apex or broken into smaller flows with precise entry conditions.[^1]
+<Steps>
 
-**Mixing Flow and Apex entry points on the same object.** A flow here, a trigger there, and you lose ordering and governance across the object. Pick one primary entry point and keep it.[^1]
+<Step title="Separate deterministic rules from open-ended reasoning">
 
-**Building a process in Flow that needs transaction control.** If the process must roll back cleanly or commit partially on a boundary condition, Flow cannot express it. That is a savepoint, rollback, and partial-commit problem, and it is an Apex problem by the product comparison, not a Flow shortcoming you work around.[^1]
+Use traditional automation (Flow or Apex) when the execution path is deterministic and auditable, and reserve agentic automation for open-ended goals with unstructured input. [^4]
 
-**Reaching for agentic automation on a rule that is fully specified.** Reasoning toward an outcome is powerful and also less predictable than a deterministic path. For a low-complexity, auditable rule, agentic automation costs you the determinism and reliability that Flow or Apex gives you for free.[^4]
+</Step>
 
-**Forcing cross-system work through a single system's automation.** When the real process coordinates an ERP, a WMS, and finance, no trigger in Salesforce is the right home for that orchestration. Publish the event and let the external layer coordinate, which is what the integration lessons in this series prepared you for.[^3]
+<Step title="Keep cross-system orchestration outside Salesforce">
+
+Run single-system record logic inside Salesforce, and move multi-system orchestration, schema transforms, or high-volume sync to middleware or external subscribers listening to CDC or Platform Events. [^1][^3]
+
+</Step>
+
+<Step title="Measure automation density on the target object">
+
+Assess automation quantity, batch volume, and downstream DML depth to classify the object as low, medium, or high density. [^1]
+
+</Step>
+
+<Step title="Assign one primary entry point per object">
+
+Standardize each object on either Record-Triggered Flow (with `@InvocableMethod` Apex for medium density) or an Apex trigger metadata framework (for high density, savepoints, or `Map`/`Set`-heavy compute). [^1]
+
+</Step>
+
+<Step title="Offload heavy or long-running work asynchronously">
+
+Use Flow Run Asynchronously or scheduled paths for on-platform async work, or publish to the 72-hour event bus when work crosses the org boundary so user saves never roll back on downstream limits. [^1]
+
+</Step>
+
+</Steps>
+
+**Automation runtime trade-offs across the four patterns**
+
+| Automation home | When to choose | Key trade-off |
+| --- | --- | --- |
+| Record-Triggered Flow | Low-density objects (under 15 automations, 1 to 200 records, 0 to 1 downstream DML) | Ships with automatic bulkification, retries, and admin visibility, but lacks `Database.savepoint`, `Map`, and `Set` [^1] |
+| Hybrid (Flow + invocable Apex) | Medium-density objects (15 to 30 automations, 2 to 4 downstream DML) | Keeps declarative ordering while delegating keyed or bulk compute to `@InvocableMethod` Apex [^1] |
+| Apex Trigger framework | High-density objects (30+ automations, 2,000+ Bulk API loads, 5+ cascading DML) or savepoints | Closest to core services with full transaction control, but requires developer skill and explicit bulkification [^1][^2] |
+| External or agentic automation | Multi-system orchestration, event stream processing, or unstructured reasoning | Decouples cross-system coordination from user saves, but adds external runtime and observability overhead [^3][^4] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Building a monster flow.** A single very large flow on an object doing everything is a clear complexity signal and should be converted to Apex or broken into smaller flows with precise entry conditions. [^1]
+- **Mixing Flow and Apex entry points on the same object.** Combining triggers and record-triggered flows on one object fragments governance and makes execution ordering impossible to reason about; commit to one primary entry point per object. [^1]
+- **Forcing transactional savepoints or `Map`-heavy logic into Flow.** Flow has no `Database.savepoint`, `Database.rollback`, `Map`, or `Set`; partial commits, rollbacks, and keyed deduplication belong in Apex rather than workarounds. [^1]
+- **Applying agentic workflows to deterministic rules.** Using reasoning-based agents on low-complexity, well-specified rules sacrifices the determinism, scale, and reliability that Flow or Apex provides out of the box. [^4]
+- **Orchestrating cross-system workflows from inside a trigger or Flow.** Coordinating an ERP, WMS, and finance system does not belong in Salesforce record automation; publish an event and let middleware or external automation orchestrate across boundaries. [^3]
+
+</Callout>
 
 ## Try it
 
@@ -105,6 +158,39 @@ For each scenario, choose the architectural standard and name the deciding facto
 4. A rep submits a claim and the platform must route it to an external underwriting service that has its own approval logic, then record the result. The underwriting rules live outside Salesforce. *(External automation: the process coordinates a system Salesforce does not own, so Salesforce publishes the event and the external service runs its own rules.)*[^1][^3]
 5. A finance rule must compute a settlement amount and either commit it or roll the whole change back if a boundary check fails. *(Apex: Flow has no savepoint or rollback, so transactional control makes this an Apex requirement.)*[^1]
 6. A flow on an object has grown to thirty steps handling every rule the team could think of. *(Refactor: this is a monster flow. Break it into focused flows with entry conditions or convert the compute-heavy core to Apex.)*[^1]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Automation on Salesforce spans three homes: Flow, Apex, and external/agentic runtimes; start by separating deterministic rules from reasoning and single-system updates from cross-system orchestration.
+- Measure automation density across metadata count, batch size, and downstream DML cascade depth to place each object in low (Flow), medium (Flow plus `@InvocableMethod`), or high (Apex trigger framework) territory.
+- Enforce a single primary entry point per object so execution order, governance, and testing remain predictable as the org grows.
+- Protect synchronous user saves by offloading long-running or high-volume side effects to Flow async/scheduled paths internally or to the 72-hour event bus externally.
+
+</KeyTakeaways>
+
+## What's next
+
+For each scenario, choose the architectural standard and name the deciding factor:
+
+1. An Account update should set a checkbox and send an email alert. Nothing else touches Account at save time. *(Record-Triggered Flow: low density, discrete, and Flow's email alerts are easy and scalable.)*[^1]
+2. A custom object carries 8,000-record Bulk API loads, fires 40 automations on save, and its updates cascade through five related objects with a recursion risk. *(Apex trigger behind a metadata framework: high density, and only Apex provides the bulk handling and recursion control.)*[^1]
+3. A Case object needs ordered logic across a few automations, one of which computes a heavy rollup across related records that needs a Map and must run bulkified. *(Hybrid: Record-Triggered Flow keeps the ordering, invocable Apex does the Map-based, bulk-safe compute.)*[^1]
+4. A rep submits a claim and the platform must route it to an external underwriting service that has its own approval logic, then record the result. The underwriting rules live outside Salesforce. *(External automation: the process coordinates a system Salesforce does not own, so Salesforce publishes the event and the external service runs its own rules.)*[^1][^3]
+5. A finance rule must compute a settlement amount and either commit it or roll the whole change back if a boundary check fails. *(Apex: Flow has no savepoint or rollback, so transactional control makes this an Apex requirement.)*[^1]
+6. A flow on an object has grown to thirty steps handling every rule the team could think of. *(Refactor: this is a monster flow. Break it into focused flows with entry conditions or convert the compute-heavy core to Apex.)*[^1]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Automation on Salesforce spans three homes: Flow, Apex, and external/agentic runtimes; start by separating deterministic rules from reasoning and single-system updates from cross-system orchestration.
+- Measure automation density across metadata count, batch size, and downstream DML cascade depth to place each object in low (Flow), medium (Flow plus `@InvocableMethod`), or high (Apex trigger framework) territory.
+- Enforce a single primary entry point per object so execution order, governance, and testing remain predictable as the org grows.
+- Protect synchronous user saves by offloading long-running or high-volume side effects to Flow async/scheduled paths internally or to the 72-hour event bus externally.
+
+</KeyTakeaways>
 
 ## What's next
 

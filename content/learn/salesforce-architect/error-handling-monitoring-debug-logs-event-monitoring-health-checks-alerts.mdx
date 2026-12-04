@@ -10,15 +10,24 @@ readTime: "11 min read"
 tags: [Salesforce, Architecture, Observability, Reliability]
 ---
 
-# Lesson 23: Error Handling and Monitoring: Debug Logs, Event Monitoring, Health Checks, and Alerts
-
 Lesson 9 taught you how to design errors so nothing is silently dropped in an integration: idempotency, bounded retries, dead letters. This lesson is the observability side of that same discipline. A system can have perfect error handling and still fail your users if nobody can see the failure, attribute it, and act before it becomes an incident. Error handling decides what happens when a transaction fails. Monitoring decides whether you ever learn that it did.
 
 Salesforce gives an architect four layers to build that visibility: debug logs for the single transaction, Event Monitoring for the whole org, health checks for the security baseline and the platform itself, and the notifications that close the loop. They answer different questions. A debug log tells you why one call fell over. Event Monitoring tells you who exported 20,000 records at 2 AM. Health Check tells you your password policy drifted below baseline. Alerts tell you about all of it before you think to look. An architect who only reaches for one of these is flying with one instrument.
 
+<TLDR>
+
+- Pair the four Salesforce observability layers: debug logs for single transactions, Event Monitoring for org-wide behavior, Security Health Check and Trust for posture, and alerts with named owners.
+- Keep production trace flags surgical on one class or user and turn them off right away, because heavy logging on hot paths can break live requests.
+- Establish baselines from Event Log Objects or CSVs before writing Real-Time Event Monitoring and Transaction Security policies (`Block`, `MFA`, or `Notifications`).
+- Track `Sforce-Limit-Info`, API Usage notifications, and API Total Usage logs with dedicated integration users before soft overages hit the HTTP 403 `REQUEST_LIMIT_EXCEEDED` cutoff.
+
+</TLDR>
+
+## Deep Dive
+
 ![The four observability layers of a Salesforce org, ordered from the narrowest to the widest: debug logs for one transaction, Event Monitoring for the whole org, health checks for the security baseline and platform, and alerts that close the loop](</diagrams/error-handling-monitoring-debug-logs-event-monitoring-health-checks-alerts/1-observability-layers.png>)
 
-## Define the terms
+### Define the terms
 
 - **Debug log**: a record of database operations, system processes, and errors that occur while executing a transaction or running unit tests. [^1]
 - **Trace flag**: the filter that controls how much detail a debug log captures, set for a user, class, or trigger. [^1]
@@ -29,7 +38,7 @@ Salesforce gives an architect four layers to build that visibility: debug logs f
 - **Security Health Check**: a single page that scores your org's security settings against the Salesforce Baseline Standard or a custom baseline. [^5]
 - **Governor limit warning**: an email Salesforce sends when Apex code exceeds a portion of its allocated governor limits. [^4]
 
-## Debug logs: the single transaction under the microscope
+### Debug logs: the single transaction under the microscope
 
 When one record fails to update, or a batch job dies at row 4,000, the debug log is where you start. Salesforce's Apex developer guide describes it plainly: a debug log records database operations, system processes, and errors that occur when executing a transaction or running unit tests. [^1] It captures database changes, HTTP callouts, Apex errors, resources used by Apex, and automated processes like workflow, assignment, approval, and validation rules. [^1]
 
@@ -48,7 +57,7 @@ The warning that follows the limit list is the one that bites production: if a t
 
 There is a parallel, automated alert here. You can configure specific users to receive an email when they invoke Apex that surpasses 50% of allocated governor limits. [^4] Only users with Author Apex permission can receive these warnings, per-org limits like concurrent long-running requests are not checked, and the notifications do not count against the daily single email limit. [^4] That email is your first line of defense against a slow governor-limit death spiral, because it fires before the transaction fails, not after.
 
-## Event Monitoring: the whole org, who, what, and when
+### Event Monitoring: the whole org, who, what, and when
 
 Debug logs are one transaction at a time, and you have to know what to look for. Event Monitoring is the wide-angle lens. Salesforce describes it as detailed performance, security, and usage data on all your Salesforce apps, letting you see who is accessing critical data when and from where. [^2] It answers the questions no debug log can: who viewed what data and when, where it was accessed, who is logging in and from where, which admins logged in as another user and what they did, how long a Lightning page takes to load, and threats such as anomalies in how users view or export reports, session hijacking, or credential stuffing. [^2]
 
@@ -62,7 +71,7 @@ The layer that turns monitoring into action is Real-Time Event Monitoring. It st
 
 Real-Time Event Monitoring is also where performance monitoring gets proactive. You can be notified in real time when the org exceeds the concurrent long-running Apex limit, track API calls counting toward the 24 hour limit, and watch how long bulk API jobs take in a sandbox so you have a sense of how they will behave in production. [^3] That turns "why is the queue backed up" into a question with an answer you can act on before users call.
 
-## Health checks: the security baseline and the platform
+### Health checks: the security baseline and the platform
 
 Debug logs and Event Monitoring tell you what happened. Health checks tell you whether the org is in a safe state to begin with. Salesforce provides two distinct ones, and they are easy to conflate.
 
@@ -72,7 +81,7 @@ Two details keep Health Check honest. First, new signals are introduced over tim
 
 The second health check is about the platform, not your config. The Salesforce Trust site, at status.salesforce.com, lets customers, administrators, and partners monitor the operational health of Salesforce services and plan around scheduled maintenance windows. [^8] It is where you find your instance's current status and upcoming maintenance before you start blaming your own code for an outage that Salesforce already posted. When a feature is slow and a debug log looks clean, the Trust status page is the cheapest diagnostic on the shelf. [^8]
 
-## Monitoring API usage: the shared responsibility that always gets tested
+### Monitoring API usage: the shared responsibility that always gets tested
 
 The layer that ties observability to scale is API monitoring, because a busy integration org can exhaust its API entitlement faster than any other resource. The System Overview page in Setup shows your daily API usage over the preceding 24 hours as a percentage of the Daily API Request Limit. [^7] It is the quick health panel to check after a deployment, during a big data load, or on a Monday morning. [^9] The daily API request limit is a soft limit: your org is allowed to exceed it, and further calls keep processing if it is safe to do so. [^7] Push far enough and a system protection limit kicks in, blocking all further API calls with an HTTP 403 and the REQUEST_LIMIT_EXCEEDED error code, until usage over the preceding 24 hours falls back under the limit. [^7]
 
@@ -82,7 +91,7 @@ The event logs are the real source of truth. System Overview shows totals, the s
 
 ![API usage monitoring: how the daily API request limit escalates through a soft overage into a hard system protection wall that returns HTTP 403 with REQUEST_LIMIT_EXCEEDED, and the three complementary ways to watch usage: the Sforce-Limit-Info header, API Usage notifications, and the API Total Usage event logs](</diagrams/error-handling-monitoring-debug-logs-event-monitoring-health-checks-alerts/4-api-usage.png>)
 
-## Worked example: an architect's monitoring stack for a payments org
+### Worked example: an architect's monitoring stack for a payments org
 
 A mid-size payments company runs its billing on Salesforce with a nightly bulk sync to an external ledger, a custom Apex REST service for inbound ledger confirmations, and a team of analysts who export large reports. The architect builds the observability layer so that a failure anywhere becomes a visible, attributable event with an owner.
 
@@ -95,9 +104,60 @@ A mid-size payments company runs its billing on Salesforce with a nightly bulk s
 
 The design rule: each layer answers a different question, and the layers are ordered from the narrowest to the widest. Debug logs explain one transaction. Event Monitoring explains the whole org. Health checks confirm the org is in a safe state. Alerts make sure you hear about all three without staring at dashboards.
 
-## The pitfall to avoid
+### Building the org observability stack in five steps
 
-**Monitoring that produces logs but no action, and action that has no owner.** The two failure modes mirror each other. On one side, an org generates debug logs and event data but never tunes thresholds or reads them, so the dashboards are green until the night they are not, and the archive is archaeology, not alerting. On the other side, an alert fires but no one is named to respond, so the email sits in a shared inbox until the business notices. The fix is the whole lesson: point each tool at the question it answers, turn the events that matter into real-time policies, and give every alert a human owner. [^2] [^3]
+<Steps>
+
+<Step title="Assign dedicated integration users and governor limit alerts">
+
+Give every connected system its own integration user ID for attribution, and enable Apex governor limit warning emails (50% threshold) for developers with Author Apex permission.
+
+</Step>
+
+<Step title="Debug single-transaction failures surgically">
+
+Set a narrow trace flag on the failing class or user, reproduce the failing path once within the 20 MB and 1,000 MB limits, read the log, and disable the flag immediately.
+
+</Step>
+
+<Step title="Baseline usage with Event Monitoring">
+
+Query Event Log Objects or download CSV event logs from Event Log Browser to measure normal report exports, logins, page loads, and API traffic before setting policy thresholds.
+
+</Step>
+
+<Step title="Enforce Real-Time Event Monitoring and API alerts">
+
+Configure Transaction Security policies (`Block`, `Multi-Factor Authentication`, or `Notifications`) on real-time events alongside API Usage threshold alerts and `Sforce-Limit-Info` tracking.
+
+</Step>
+
+<Step title="Track Security Health Check and Salesforce Trust">
+
+Review Security Health Check scores against default or custom baselines, turn on weekly score-decrease emails, and check `status.salesforce.com` before blaming custom code.
+
+</Step>
+
+</Steps>
+
+**Salesforce observability layers compared by scope, retention, and action**
+
+| Observability layer | Scope and question answered | Retention or cadence | Operational guardrail |
+| --- | --- | --- | --- |
+| Debug logs and trace flags | Single transaction or batch execution details | 24 hours (system), 7 days (monitoring); 20 MB per log | Use surgical flags on hot paths; turn off immediately after capture |
+| Event Monitoring and Transaction Security | Org-wide data access, logins, anomalies, and page or API performance | CSV files, Event Log Objects, or real-time streams and big objects | Query normal usage baselines first, then trigger Block, MFA, or Notify |
+| Security Health Check and Trust | Org configuration risk score and instance platform status | On-demand score with weekly regression alerts; live Trust updates | Revisit baselines as new signals ship; check Trust before deep debugging |
+| API usage monitoring | Rolling 24-hour API consumption across integrations | Live header (`Sforce-Limit-Info`), System Overview, and event logs | Separate integration users and alert before HTTP 403 `REQUEST_LIMIT_EXCEEDED` |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Producing logs with no action, or alerts with no human owner.** Generating debug logs and event data without tuning thresholds turns monitoring into archaeology, and firing alerts into an unmonitored shared inbox leaves incidents unresolved until users notice. [^2] [^3]
+- **Leaving heavy trace flags active on busy production classes.** Exceeding 1,000 MB in 15 minutes disables trace flags, and logging frequently accessed Apex classes or active users can cause live requests to fail regardless of window or log size. [^1]
+- **Sharing one integration user or guessing Transaction Security thresholds.** Sharing a single integration user hides which app drove an API spike toward the HTTP 403 `REQUEST_LIMIT_EXCEEDED` wall, while writing Transaction Security policies without first querying baseline event logs causes poorly tuned blocks. [^2] [^7]
+
+</Callout>
 
 ## Try it
 
@@ -106,6 +166,17 @@ The design rule: each layer answers a different question, and the layers are ord
 3. You want to block an analyst from exporting more records than your org normally sees. What is the first thing you should do before writing the policy? *(Answer: query the events to establish a baseline for normal export behavior, then set the transaction security policy threshold to that baseline.)* [^2]
 4. Your org's API calls get rejected with HTTP 403 and REQUEST_LIMIT_EXCEEDED, but you thought the daily limit was soft. What happened? *(Answer: the daily API request limit is soft and allows overage, but pushing further triggers a system protection limit that blocks calls until 24-hour usage falls back under the limit.)* [^7]
 5. Which single user permission is required before someone can receive Apex governor limit warning emails, and which limits are not checked? *(Answer: the user needs Author Apex permission; per-org limits like concurrent long-running requests are not checked by the warnings.)* [^4]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Debug logs diagnose single transactions under strict 20 MB per-log and 1,000 MB generation caps, so production trace flags must stay narrow and temporary.
+- Event Monitoring provides org-wide audit and performance visibility via CSVs, Event Log Objects, and Real-Time Event Monitoring paired with Transaction Security policies.
+- Security Health Check tracks configuration drift with weekly score-drop emails, while `status.salesforce.com` confirms platform incidents and maintenance windows.
+- Dedicated integration users, `Sforce-Limit-Info` tracking, and API Total Usage logs turn opaque 24-hour API spikes into attributable alerts before hitting HTTP 403 cutoffs.
+
+</KeyTakeaways>
 
 ## What's next
 

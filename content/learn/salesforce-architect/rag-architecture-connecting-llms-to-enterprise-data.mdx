@@ -10,8 +10,6 @@ readTime: "13 min read"
 tags: [Architecture, AI, LLMs, RAG, Data]
 ---
 
-# Lesson 55: RAG Architecture: Connecting LLMs to Enterprise Data
-
 Lesson 54 showed you the architecture for a human who wants live, authoritative external data: federate it, query it in place, and never copy the source. This lesson takes the same instinct and points it at a different consumer. Not a rep on a page. A large language model.
 
 Here is the problem in one sentence. An LLM only knows what its training data taught it, and its training data is a snapshot of the public internet frozen at some point in the past. So the moment a client says the obvious thing, "can the assistant answer questions about our contracts, our products, our policies," you have a gap. The model has never seen their contracts. It does not know their products. It will not know their policies until someone puts that knowledge where the model can reach it.
@@ -20,7 +18,18 @@ Here is the problem in one sentence. An LLM only knows what its training data ta
 
 The part that matters for an architect is that RAG does not retrain the model. It changes how the model answers. That one fact drives every design decision in this lesson, and it is the deep link back to lesson 54.
 
-## Why RAG exists: the three failures of a naked LLM
+<TLDR>
+
+- RAG grounds an LLM in external enterprise data at answer time instead of retraining model weights, avoiding fabrication, stale snapshots, and unauthoritative sources.
+- Every RAG system runs in two phases: retrieval searches the indexed knowledge base for ranked passages, and generation feeds those passages plus the question into an augmented prompt.
+- Retrieval quality depends on hybrid search (semantic plus keyword), metadata pre-filtering, optional reranking, and per-user access control enforced before generation.
+- Vector indexes are derived snapshots, so a change-driven re-embedding pipeline and golden-set evaluation are required to keep grounded answers trustworthy.
+
+</TLDR>
+
+## Deep Dive
+
+### Why RAG exists: the three failures of a naked LLM
 
 Before the pattern, the reasons it exists. An LLM handed a question with no retrieval layer fails in three specific ways, and AWS names them directly.
 
@@ -36,7 +45,7 @@ That is exactly the shape lesson 54 gave you for humans. Federation says the dat
 
 ![An LLM with no retrieval layer fails three ways: it makes things up, it is out of date, and it cannot tell authoritative from random. RAG grounds each answer in retrieved facts instead of retraining the model.](</diagrams/rag-architecture-connecting-llms-to-enterprise-data/2-three-failures-naked-llm.png>)
 
-## The two phases: retrieval and generation
+### The two phases: retrieval and generation
 
 RAG has exactly two phases, and every implementation is a stack around them. IBM breaks it down this way: the retrieval phase finds relevant information from the knowledge base, and the generation phase composes the answer from that retrieved context. [^3]
 
@@ -46,7 +55,7 @@ Hold on to the phrase **augmented prompt**. It is the mechanical heart of RAG an
 
 ![RAG has two phases: retrieval finds the relevant passages from the knowledge base, then generation builds an augmented prompt from the question and those passages and hands it to the LLM for a grounded answer.](</diagrams/rag-architecture-connecting-llms-to-enterprise-data/1-two-phase-rag-flow.png>)
 
-## What it takes to build one: indexing and retrieval
+### What it takes to build one: indexing and retrieval
 
 Go one layer deeper, because the exam and the real review both live here. A RAG system is more than the two phases; it is a specific set of moving pieces, each with an owner and a decision.
 
@@ -62,7 +71,7 @@ Every piece is a place where a decision gets made, and the decisions are the int
 
 ![A RAG system is a set of moving pieces: indexing splits the knowledge base into chunks, embeds each into a vector, and writes them to an index with metadata and source mapping, then retrieval compares the question against those vectors and generation composes the grounded answer.](</diagrams/rag-architecture-connecting-llms-to-enterprise-data/3-indexing-and-retrieval.png>)
 
-## The quality levers an architect actually turns
+### The quality levers an architect actually turns
 
 Retrieval quality is where RAG lives and dies, because generation can only be as good as what retrieval hands it. If retrieval returns the wrong passages, the model will confidently argue from them. So the serious engineering is all on the retrieval side, and there are three levers worth naming.
 
@@ -76,7 +85,7 @@ Keep the overarching principle from lesson 15 in view while you tune: the vector
 
 ![Three quality levers improve retrieval: hybrid search combines vector similarity with keyword matching, metadata filtering narrows the candidate set before searching, and reranking reorders a broad candidate set with a stronger model at the cost of more compute and latency.](</diagrams/rag-architecture-connecting-llms-to-enterprise-data/4-quality-levers.png>)
 
-## Index freshness: the RAG version of "keep the index in sync"
+### Index freshness: the RAG version of "keep the index in sync"
 
 Lesson 54 hammered one cost of federation: a live query is only as good as the source answering it. RAG has the mirror-image cost, and it is easier to miss because it looks like you are done. Indexing produces a copy, a set of vectors derived from source documents, and a copy goes stale the moment a source document changes.
 
@@ -84,7 +93,7 @@ The contract is yours to build. When a policy is revised, a contract is signed, 
 
 Here is the uncomfortable truth that separates a real deployment from a prototype. The value of RAG is that it grounds the model in current, authoritative, enterprise data. If the index is stale, you have negated the entire reason the pattern exists. You have an LLM confidently reporting outdated policies from an ungoverned copy, which is worse than a naked LLM, because it looks sourced. Freshness is not a maintenance chore. It is the product.
 
-## Security and governance of the retrieval layer
+### Security and governance of the retrieval layer
 
 Because RAG pulls enterprise data into a prompt, it inherits every security concern you have spent this course accumulating, and adds a few. The prompts you build carry sensitive content to wherever the model runs, so the handling of that content is a first-class architecture decision.
 
@@ -92,7 +101,7 @@ The retrieval layer itself is a filter, and it must implement access control. Yo
 
 When the prompts cross into a hosted model, the enterprise data goes with them. On the Salesforce platform, that crossing is governed by the Einstein Trust Layer, the secure architecture that sits between Salesforce and the model. Keep that in mind for the platform section below; for now, hold the governing question: where does this data physically travel when the model generates, and who has a guarantee about what happens to it there.
 
-## Worked example: a support agent grounded in the service knowledge base
+### Worked example: a support agent grounded in the service knowledge base
 
 Put the whole pattern together against a concrete client, the field-services company from lessons 14 and 15, the one with technicians, services, and sites. That company wants a support agent that answers technician questions from its operations manuals and past service notes, instead of making techs thumb through PDFs.
 
@@ -112,7 +121,7 @@ Walk the design decisions in order.
 
 Now the honest edge. The plan works precisely because the knowledge is bounded and controllable, the access model is clear, and the freshness requirement is safety-critical, which forces the refresh job into the design instead of letting it be an afterthought. Change one of those facts, say add a requirement to answer confidently from documents the company does not control or keep a data source that changes faster than the re-embedding job can track, and the same design becomes the source of the failure, not the solution.
 
-## The Salesforce connection: Data Cloud and Einstein Copilot
+### The Salesforce connection: Data Cloud and Einstein Copilot
 
 You are studying for the System Architect track, so tie the abstract pattern to the platform you will actually deploy on. Salesforce has productized RAG inside its own stack, and the architect who reads this lesson should recognize the pieces.
 
@@ -122,17 +131,62 @@ Retrieval on that store is hybrid by design. Salesforce states that semantic sea
 
 The lesson lesson 15 made still holds as the close of that thought. You do not retrain the model. You index your data, retrieve what is relevant at query time, and stuff it into the prompt. Data Cloud and the Einstein Trust Layer are the productized names for layers of a pattern you now understand from first principles. [^6]
 
-## The pitfalls to design around
+### The RAG design sequence in five steps
+
+<Steps>
+
+<Step title="Leave authoritative sources in place">
+
+Select the governed CRM records or document stores as the knowledge base and treat the vector index as a derived artifact rather than a new system of record.
+
+</Step>
+
+<Step title="Chunk by retrieval unit and model metadata">
+
+Split documents into coherent units such as procedure sections, embed each chunk, and attach structured metadata fields like product line, region, and last-updated timestamp plus a source pointer.
+
+</Step>
+
+<Step title="Combine hybrid search, filtering, and reranking">
+
+Filter candidates with metadata before vector search, blend semantic similarity with keyword matching for exact terms, and add a reranker when precision justifies extra latency and compute.
+
+</Step>
+
+<Step title="Enforce access control and secure model transport">
+
+Restrict the retrievable corpus to what the asking user is entitled to see before generation, and route prompts through a trust boundary such as the Einstein Trust Layer.
+
+</Step>
+
+<Step title="Automate incremental refresh and golden-set evals">
+
+Run a change-detection pipeline that re-embeds only modified source documents and validate retrieval accuracy against a golden set of representative questions before cutover.
+
+</Step>
+
+</Steps>
+
+**Retrieval quality levers and their architectural trade-offs**
+
+| Quality lever | What it solves | Key trade-off |
+| --- | --- | --- |
+| Hybrid search | Catches both user intent and exact terms like product codes or policy numbers | Requires maintaining and blending both vector and keyword indexes |
+| Metadata filtering | Narrows the candidate corpus by product line, region, or date before similarity search | Depends on consistent structured metadata on every indexed chunk |
+| Reranking | Reorders a broad first-pass candidate set with a stronger model for higher precision | Adds extra compute and an added round trip of latency per turn |
+
+## Pitfalls to Avoid
 
 Four failure modes recur in real RAG deployments, and naming them is the difference between shipping a system and shipping a demo.
 
-**Treating retrieval as a solved step.** The classic mistake is to build the index, wire the prompt, and call it done without ever measuring whether the right passages come back. Retrieval is the load-bearing half of RAG, and it only works as well as your chunking, metadata, and evaluation. Skip the eval and you discover the gaps in production, where they are expensive.
+<Callout kind="warning">
 
-**Forgetting the index is a snapshot.** As covered above, a stale index actively harms you because confident, sourced-sounding answers are worse than honest ignorance. Freshness must be a designed pipeline, not a hope.
+- **Treating retrieval as a solved step.** The classic mistake is to build the index, wire the prompt, and call it done without ever measuring whether the right passages come back. Retrieval is the load-bearing half of RAG, and it only works as well as your chunking, metadata, and evaluation. Skip the eval and you discover the gaps in production, where they are expensive.
+- **Forgetting the index is a snapshot.** As covered above, a stale index actively harms you because confident, sourced-sounding answers are worse than honest ignorance. Freshness must be a designed pipeline, not a hope.
+- **Leaking access through the corpus.** Retrieving the whole knowledge base regardless of who asks hands users knowledge they should not have. Access control belongs on the retrieval layer, before generation, and it compounds every security lesson in this course rather than replacing it.
+- **Ignoring latency and cost.** Every turn is a retrieval plus a generation, and a reranker or a large top-k adds to both. A good RAG system is often 80 percent retrieval infrastructure, and that infrastructure is on the critical path of every answer. Budget it, do not assume it is free.
 
-**Leaking access through the corpus.** Retrieving the whole knowledge base regardless of who asks hands users knowledge they should not have. Access control belongs on the retrieval layer, before generation, and it compounds every security lesson in this course rather than replacing it.
-
-**Ignoring latency and cost.** Every turn is a retrieval plus a generation, and a reranker or a large top-k adds to both. A good RAG system is often 80 percent retrieval infrastructure, and that infrastructure is on the critical path of every answer. Budget it, do not assume it is free.
+</Callout>
 
 ## Try it
 
@@ -143,6 +197,17 @@ Four failure modes recur in real RAG deployments, and naming them is the differe
 5. A product spec changes weekly but the index refreshes monthly. What does this lesson say about the resulting behavior, and what must you build to fix it?
 
 For question 5, the answer is that the index is a stale snapshot, so the model answers from outdated specs with misplaced confidence, and the fix is a re-embedding pipeline that detects changed source documents and refreshes only the affected chunks, mapping each embedding back to its source version.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- RAG keeps enterprise data in governed systems of record and injects relevant passages into an augmented prompt at query time rather than retraining model weights.
+- Retrieval is the load-bearing half of the stack, combining chunking, metadata pre-filtering, hybrid semantic-plus-keyword search, and optional reranking.
+- A vector index is a derived snapshot that requires an incremental re-embedding pipeline and golden-set evaluation to prevent confident, stale answers.
+- Per-user access control must be enforced at the retrieval layer before generation, and prompts sent to hosted models require a security boundary like the Einstein Trust Layer.
+
+</KeyTakeaways>
 
 ## What's next
 

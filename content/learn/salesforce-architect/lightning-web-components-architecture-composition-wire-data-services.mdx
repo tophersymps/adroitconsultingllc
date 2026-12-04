@@ -10,11 +10,20 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Lightning Web Components]
 ---
 
-# Lesson 42: Lightning Web Components Architecture: Composition, Wire Service, and Data Services
-
 Lesson 41 ended with the framework decision for Experience Cloud sites, and the LWR framework is built from Lightning Web Components. This lesson drops into the code layer and studies how those components work as an architecture: how small components assemble into larger ones, how data travels down and events travel up, and how the platform gets records into your screen without you writing a data layer by hand. Three ideas carry the whole subject. Composition is how you shape a UI from reusable pieces. The wire service is how a component declares the data it needs and reacts when that data changes. Lightning Data Service is the cache underneath that shares one version of a record across every component showing it. Get those three straight and you can read any LWC codebase and predict how it behaves.
 
-## Define the terms
+<TLDR>
+
+- Prefer composition and shared JavaScript modules over component inheritance, keeping parent-child boundaries clear with `@api` attributes or slots down and `CustomEvent` messages up.
+- Keep `bubbles` and `composed` deliberate on `CustomEvent` (both default to `false`), using `bubbles: true` for direct parents and avoiding `composed: true` unless crossing a shadow root is required.
+- Use `@wire` with reactive `$` parameters and Lightning Data Service for read-only data so multiple components share one cached record copy with automatic UI API security enforcement.
+- Trigger writes and user-initiated actions imperatively, then call `refreshApex` so co-located wired reads stay synchronized with mutated records.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 Pin the vocabulary before the mechanics. [^1]
 
@@ -28,7 +37,7 @@ Pin the vocabulary before the mechanics. [^1]
 
 Data flows one direction on screen. Understanding that direction is half of LWC architecture.
 
-## Composition: data down, events up
+### Composition: data down, events up
 
 LWC pushes composition over inheritance. You can subclass components in JavaScript, but Salesforce is direct that inheritance is allowed yet not recommended, because composition is usually more effective. When two components would share logic, the preferred move is a plain JavaScript module that both import, not a parent class they extend. This is an architectural trademark of the stack: build small pieces and wire them together, rather than building a deep class tree. [^1]
 
@@ -47,7 +56,7 @@ A common bug lives here. A child dispatches a `CustomEvent` and expects a grandp
 
 The choice between slots and data is itself a design decision. Composition tells you to reuse components, but how you customize them differs. When you pass markup into a slot, the parent decides the layout content inside the child. When you pass data through attributes, the child keeps control of how that data renders. Salesforce frames the choice as building components that accept slots versus building components that accept data, and the right answer depends on whether the child should own its presentation or let the parent shape it. [^2]
 
-## The wire service: the component declares its data
+### The wire service: the component declares its data
 
 With composition, a screen is a tree of components, but those components still need records. The wire service is where that starts. The component does not fetch data imperatively on load. It declares what it needs by wiring a property or function to an adapter, and the framework provisions the data. [^3]
 
@@ -81,7 +90,7 @@ Two ways to wire matter to an architect. You can decorate a property directly, w
 
 Wire does not happen in a vacuum. When a wire adapter's configuration is complete, LDS provisions an empty object with `data` and `error`, each `undefined` by default, then fills it in. For a component that must handle the loading state cleanly, that means checking for both `data` and `error` before rendering. [^3]
 
-## Data services: the cache that shares
+### Data services: the cache that shares
 
 The wire service is declarative, but Lightning Data Service is what makes it fast. Records loaded through LDS are cached and shared across components. If a page is composed of different components showing the same record, they all render the same version of the record, and the record is loaded once from the server regardless of how many components request it. That is a real performance win at the page level: ten components on one record page do not mean ten round trips. [^5]
 
@@ -93,7 +102,7 @@ The invalidation is what keeps the cache honest. If LDS detects a change to a re
 
 LDS is built on User Interface API, the same public API Salesforce uses to build Lightning Experience and its mobile apps. This matters for two architectural reasons. First, UI API returns data and metadata in a single response that matches the org's layout changes. If an admin removes a field from a layout, that field stops appearing in responses to layout-metadata requests. Second, UI API responses respect CRUD, field-level security, and sharing settings, so LDS renders only the records and fields the current user can actually see, with no extra code on your side. Your component gets the org's security model for free. [^5]
 
-## Wire versus imperative: choose by the shape of the interaction
+### Wire versus imperative: choose by the shape of the interaction
 
 Wire is not the only way to load data, and an architect has to know where wire stops and imperative begins. The distinction is about who triggers the call and whether the data is write-backed.
 
@@ -107,7 +116,7 @@ The decision rule that keeps a codebase readable: wire the reads that reflect a 
 
 ![Two data paths side by side: read-only reads that react to a changing input are declared with the wire service and cached by LDS, while user-triggered actions and writes are called imperatively with a Promise, and both paths meet at refreshApex after every write](</diagrams/lightning-web-components-architecture-composition-wire-data-services/2-wire-vs-imperative-decision.png>)
 
-## A worked example: an account header and details view
+### A worked example: an account header and details view
 
 A sales team needs an account detail screen: a header that shows the account name and industry, a detail section that lists its open opportunities, and a button that changes the account status. These three pieces exercise every mechanism in this lesson.
 
@@ -125,15 +134,64 @@ A sales team needs an account detail screen: a header that shows the account nam
 
 The result is a screen where each child owns one concern, data flows down as attributes, changes come back up as events, reads are declarative, and writes happen only on user action and then refresh the reads.
 
-## The pattern: a decision sequence
+### The pattern: a decision sequence
 
 The sequence an architect runs to split any LWC screen:
 
-1. Decompose the screen into single-purpose children, and prefer imported JavaScript modules over inheritance for shared logic. [^1]
-2. Decide each boundary: data passes down through `@api` attributes; consequences come up through events. Set `bubbles: true` for a parent listener and `composed: true` only when the event must cross a shadow root. [^6] [^7]
-3. Use a slot when the parent should shape layout inside a child, and an attribute when the child should own its presentation. [^2]
-4. Choose the data path per interaction. Wire the read-only, reactive, cacheable reads. Call imperatively the writes and user-triggered actions. [^4]
-5. Let LDS do the caching, and reconcile cache with writes using `refreshApex` so a screen never shows stale data. [^4] [^5]
+<Steps>
+
+<Step title="Decompose the screen into single-purpose children">
+
+Split the UI into focused building-block components inside a container parent and prefer imported plain JavaScript modules over component inheritance for shared logic. [^1]
+
+</Step>
+
+<Step title="Define the data-down and events-up boundaries">
+
+Pass data down through `@api` attributes and send consequences up through `CustomEvent` payloads, setting `bubbles: true` for parent listeners and `composed: true` only when an event must cross a shadow root. [^6] [^7]
+
+</Step>
+
+<Step title="Choose between slots and data attributes">
+
+Use a slot when the parent should shape markup layout inside the child, and pass `@api` data attributes when the child should own its presentation. [^2]
+
+</Step>
+
+<Step title="Assign wire versus imperative per interaction">
+
+Declare read-only, reactive, cacheable reads with `@wire`, and trigger writes or user-initiated actions imperatively with Promises. [^4]
+
+</Step>
+
+<Step title="Let LDS cache and reconcile writes with refreshApex">
+
+Share single cached record copies across wired components via Lightning Data Service, and call `refreshApex` after imperative writes so the screen never displays stale data. [^4] [^5]
+
+</Step>
+
+</Steps>
+
+**LWC composition and data mechanisms compared**
+
+| Mechanism | Role or direction | Key architectural rule |
+| --- | --- | --- |
+| `@api` attributes | Parent to child data | Child owns presentation; never mutate parent state from child [^6] |
+| Slots | Parent to child markup | Parent controls layout inside child placeholders [^2] |
+| `CustomEvent` | Child to parent signals | `bubbles` and `composed` default to `false`; avoid `composed: true` unless crossing shadow roots [^7] |
+| `@wire` and LDS | Declarative reactive reads | Shares one cached UI API record enforcing CRUD, FLS, and sharing; requires `cacheable=true` for Apex [^3] [^5] |
+| Imperative calls and `refreshApex` | Writes and user actions | Required for DML mutations; invoke `refreshApex` after writes to update wired views [^4] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Over-using `composed: true` on `CustomEvent`.** Default `bubbles: false` prevents a child event from reaching parents, while unnecessary `composed: true` leaks events across shadow boundaries and expands blast radius. [^7]
+- **Reaching for component inheritance instead of composition.** Subclassing Lightning web components creates rigid hierarchies when shared logic belongs in plain imported JavaScript modules. [^1]
+- **Skipping `refreshApex` after an imperative write.** Wired reads backed by `cacheable=true` do not automatically know when a co-located imperative Apex update mutates data, leaving stale values on screen. [^4]
+- **Reading wired fields before `data` or `error` is populated.** LDS initially provisions `{ data: undefined, error: undefined }`, so getters and templates must handle loading and error states explicitly. [^3]
+
+</Callout>
 
 ## Try it
 
@@ -146,6 +204,17 @@ A support portal wants a case detail screen: a header with the case number and s
 5. After the status write completes, what must you call so the header and the message list show the new state?
 
 A reasonable answer: compose `cCaseHeader`, `cCaseMessageList`, and `cCaseStatusButton` under `cCaseDetailPage`. Load the case record and messages with wire (cacheable, reactive to `recordId`), and run the status update imperatively from a button handler. When the parent passes a new case id, every wired read keyed to `recordId` re-provisions automatically. The status-change event needs `bubbles: true` for the direct parent, and you add `composed: true` only if a grandparent utility panel must hear it. After the write, call `refreshApex` on the wired results so all components re-render with the new status.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- LWC favors composition and shared JavaScript modules over inheritance, keeping components decoupled through the data-down (`@api` or slots) and events-up (`CustomEvent`) contract.
+- Event propagation requires explicit intent because `bubbles` and `composed` default to `false`, and `composed: true` should be reserved for cases that genuinely cross shadow roots.
+- Reactive `@wire` adapters built on Lightning Data Service load a record once per page, share it across components, and inherit UI API CRUD, FLS, and sharing enforcement.
+- Record mutations and user-triggered actions must run imperatively and call `refreshApex` afterward to reconcile cached wired views with updated server state.
+
+</KeyTakeaways>
 
 ## What's next
 

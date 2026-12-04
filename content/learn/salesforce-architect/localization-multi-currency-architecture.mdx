@@ -10,13 +10,22 @@ readTime: "14 min read"
 tags: [Architecture, Localization, Multi-Currency, Salesforce]
 ---
 
-## Lesson 56: Localization and Multi-Currency Architecture: Locale, Language, and Dated Exchange Rates
-
 Lesson 55 gave you the architecture that lets a machine answer in your language. This lesson hands the same instinct to a different problem: one Salesforce org that must feel native to people in many countries, in many languages, with many currencies. The hard part is not that the features exist. It is that each of them solves a specific problem, and if you mix up what each one does, you build an org that formats a German date in Arabic numerals, labels it in French, and prices it in dollars, all for the same record, and calls that localized.
 
 The architect's job is to keep those axes separate in design even though they converge on screen. Three settings, three jobs. **Language** decides what the words say. **Locale** decides how numbers, dates, times, and addresses are shaped. **Currency** decides what unit a money value is expressed in and how it converts to the user's own money. Start by holding those three apart, and everything else in this lesson is details.
 
-## Locale versus language: formatting and meaning are different things
+<TLDR>
+
+- Keep Language (UI chrome text and master custom label storage), Locale (date, time, number, name, and address formatting), and Currency as independent user and org layers.
+- Plan custom field and tab translations explicitly alongside local name fields, because the org default language holds the master label copy and personal language settings do not translate metadata automatically.
+- Understand Salesforce's two-step currency conversion (record currency to corporate anchor to personal currency) and note that changing a record's currency field relabels amounts without revaluing them.
+- Enable Advanced Currency Management (`DatedConversionRate`) for historical accuracy keyed to opportunity close date, while documenting that forecasts, currency formulas, non-opportunity objects, and cross-object roll-ups revert to static rates.
+
+</TLDR>
+
+## Deep Dive
+
+### Locale versus language: formatting and meaning are different things
 
 The single most useful distinction in this lesson is also the easiest to blur. People use "language" and "locale" as if they were the same word. On the Salesforce platform they are deliberately separate settings with separate effects. [^1]
 
@@ -28,7 +37,7 @@ The clean rule to carry into any design conversation: language answers "what wor
 
 ![A comparison of locale and language: language controls what word is on the button while locale controls how the value is written, so the same date and number render differently for a US reader and a German reader](</diagrams/localization-multi-currency-architecture/1-locale-vs-language.png>)
 
-## How language and locale are set: org defaults, then user choice
+### How language and locale are set: org defaults, then user choice
 
 Neither setting is a single global switch. There is a default layer and a personal layer, and the defaults apply to a user only until that user chooses their own.
 
@@ -38,7 +47,7 @@ A subtle but load-bearing detail hides here. The default language is not only th
 
 Which is where **local name fields** come in for the data side. Local name fields are additional standard text fields on Account, Contact, and Lead that let you store an original or translated version of a name. [^7] A contact can carry both a name and a local-language name, so the same record reads naturally to a Spanish-speaking and a Japanese-speaking user. The pattern generalizes past names: any value that is both data and presentation, a person's name, an organization's legal name, fits the "store a localized copy alongside the canonical value" shape that local name fields model.
 
-## Worked example: localizing a cross-border sales org
+### Worked example: localizing a cross-border sales org
 
 Put the settings layer together against the recurring client from this course, the field-services company that now sells to customers in the United States, Germany, and Japan.
 
@@ -52,7 +61,7 @@ Put the settings layer together against the recurring client from this course, t
 
 That is the localization half. Now the money.
 
-## Multi-currency fundamentals: corporate, personal, and record currency
+### Multi-currency fundamentals: corporate, personal, and record currency
 
 Multi-currency is a distinct feature, gated by edition: it is available in Enterprise, Performance, Unlimited, and Developer Editions. [^3] When an architect turns it on, three distinct notions of currency come into play, and confusing them is the root of most multi-currency design errors.
 
@@ -66,7 +75,7 @@ One more notion rounds it out: **record currency**. Every standard and custom ob
 
 ![The three notions of currency, corporate, personal, and record, and the two-step conversion that runs from record currency through the corporate anchor to the user's personal currency](</diagrams/localization-multi-currency-architecture/2-three-currencies-conversion.png>)
 
-## Conversion mechanics: the shape of the money math
+### Conversion mechanics: the shape of the money math
 
 Once multiple currencies exist, conversion is everywhere, and it has rules worth knowing so you can predict the number that shows up.
 
@@ -78,7 +87,7 @@ Reports keep the original currency per amount but let you display totals in any 
 
 There is also a locking rule that matters for the lifetime of the org. If Apex code references a record's currency field, which the platform exposes as `CurrencyIsoCode`, then you can never disable multiple currencies for that organization. [^3] Enabling multi-currency is itself a permanent, irreversible-ish organizational change with broad implications, and writing code that touches `CurrencyIsoCode` cements it further. [^3] The decision to go multi-currency is a one-way door, and the code you write can make it more locked than the admin intended.
 
-## Advanced currency management and dated exchange rates
+### Advanced currency management and dated exchange rates
 
 A flat conversion rate is a simplification, and the simplification breaks the moment the truth is historical. Exchange rates do not sit still. So how do you report, this quarter, on a deal that closed last quarter, when the rate has moved since? Salesforce answers with **advanced currency management**, which manages **dated exchange rates**: conversion rates mapped to a specific date range. [^4]
 
@@ -92,7 +101,7 @@ The date that picks the rate is worth stating precisely: with advanced currency 
 
 ![Dated exchange rates: a deal closed between January 1 and February 1 converts at 1.39 while a deal closed after February 1 converts at 1.42, because the opportunity close date selects the rate](</diagrams/localization-multi-currency-architecture/3-dated-exchange-rates.png>)
 
-## Where dated exchange rates apply, and where they do not
+### Where dated exchange rates apply, and where they do not
 
 The trickiest part of advanced currency management is not what it does. It is where it refuses to operate. Dated exchange rates are used for opportunities, opportunity products, opportunity product schedules, campaign opportunity fields, opportunity splits, and reports related to those objects and fields. [^4] That is the scope, and the scope is narrower than most people assume on day one.
 
@@ -104,7 +113,7 @@ Two more consequences are the kind a reviewer will probe. Roll-up summary fields
 
 There is also a platform constraint worth filing away: with advanced currency management enabled, you cannot bind Visualforce pages that use `apex:inputField` or `apex:outputField` to currency fields that support advanced currency management. [^4] If a legacy page relies on that binding, enabling dated rates breaks it. This is a real migration consideration, not a theoretical one, because it surfaces in a review as a page that stopped working for a reason nobody connected to the currency feature.
 
-## Worked example: dated rates for a quarterly international deal
+### Worked example: dated rates for a quarterly international deal
 
 Put it together against the same cross-border company. It has deals in US dollars and euros and wants its quarterly revenue reporting to reflect the rate that was actually in force when each deal closed, not this morning's rate.
 
@@ -118,17 +127,56 @@ Put it together against the same cross-border company. It has deals in US dollar
 
 **Guard the two-step conversion.** Every conversion still runs record to corporate, then corporate to personal. [^5] With only two currencies and one corporate anchor this is clean, but as the rate history grows the team must keep the dated rates current, because a stale rate on either hop compounds the variance across both conversions. [^5] Freshness of the rate table is an operational contract, the same discipline lesson 15 and lesson 55 hammered about derived data.
 
-## Pitfalls to design around
+### Designing localization and multi-currency in four steps
 
-**Treating language and locale as one switch.** Pin formatting to language and you force a wrong shape on a Canadian bilingual or a UK-based German speaker. Keep them as separate per-user axes. [^1] [^2]
+<Steps>
 
-**Never translating custom labels.** The default language is the master for custom field and tab labels, and users' personal languages do not override it. [^1] A "localized" org that skipped the translation pass is still English on every custom label. Plan the pass as a deliverable.
+<Step title="Separate default language, per-user locale, and data translations">
 
-**Changing record currency expecting revaluation.** Changing an account's currency does not convert its amounts; they just take on the new currency code. [^3] Any expectation that the numbers revalue is wrong, and any downstream logic that assumed revaluation is broken.
+Set the org default language (which anchors custom label master values) and default locale/time zone on Company Information, allow per-user overrides, and add translation passes plus local name fields for global data. [^1] [^7]
 
-**Assuming dated rates cover everything.** Dated exchange rates stop at the edge of the opportunity family. [^4] Forecasting, other objects' currency fields, currency formulas, and cross-object formulas fall back to static behavior. State the scope or your accuracy claims overreach.
+</Step>
 
-**Forgetting `CurrencyIsoCode` locks the org.** Apex that touches the record currency field prevents disabling multiple currencies. [^3] Multi-currency is a durable org decision, and code can make it permanent.
+<Step title="Lock in corporate and active currencies">
+
+Select the headquarters corporate currency and activate only the ISO currencies the business operates in, recognizing that enabling multi-currency (and referencing `CurrencyIsoCode` in Apex) is effectively a one-way door. [^3]
+
+</Step>
+
+<Step title="Enable Advanced Currency Management and load dated rates">
+
+Turn on Advanced Currency Management when opportunity close dates must govern historical conversions, and maintain `DatedConversionRate` ranges (`IsoCode`, `StartDate`, `ConversionRate`) cleanly via Data Loader. [^4] [^6]
+
+</Step>
+
+<Step title="Audit roll-ups, formulas, forecasts, and Visualforce boundaries">
+
+Document that dated rates stop outside the opportunity family, remove or migrate currency roll-ups from Opportunity to Account, and check legacy Visualforce `apex:inputField`/`apex:outputField` bindings before rollout. [^4]
+
+</Step>
+
+</Steps>
+
+**Localization and multi-currency mechanisms compared**
+
+| Dimension | What it controls | Scope and defaults | Key architectural constraint |
+| --- | --- | --- | --- |
+| Language | Interface labels, buttons, help text, master custom labels | Org default on Company Info; personal user setting overrides | Does not translate record data; custom fields require explicit translation [^1] |
+| Locale | Date, time, number separators, name order, address layout | Org default on Company Info; independent per-user choice | Independent of language; never bind formatting strictly to language [^2] |
+| Multi-currency | Corporate anchor, active currencies, personal and record currencies | Two-step conversion: record to corporate to personal | Changing record currency relabels without revaluing; `CurrencyIsoCode` in Apex prevents disabling [^3] [^5] |
+| Dated Exchange Rates | Close-date-driven rates stored in `DatedConversionRate` | Opportunity, Opp Products, Schedules, Splits, Campaign Opp, related reports | Excludes forecasting, other objects, currency formulas, Opportunity-to-Account roll-ups, and VF bindings [^4] [^6] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating language and locale as one switch.** Pinning formatting to language forces the wrong date or number shape on multilingual regions; keep language and locale as separate per-user axes. [^1] [^2]
+- **Never translating custom labels.** Because custom field and tab master labels live in the org's default language and personal language settings do not override them, skipping the translation pass leaves custom UI in the default language. [^1]
+- **Changing record currency expecting revaluation.** Updating a record's currency field changes only the displayed currency code without converting existing amount numbers. [^3]
+- **Assuming dated rates cover everything.** Dated exchange rates stop at the opportunity family, so forecasting, other objects' currency fields, currency formulas, and cross-object formulas revert to static rates, while Opportunity-to-Account currency roll-ups and legacy Visualforce currency bindings break. [^4]
+- **Forgetting `CurrencyIsoCode` locks the org.** Apex referencing `CurrencyIsoCode` prevents disabling multiple currencies, cementing a one-way organizational change. [^3]
+
+</Callout>
 
 ## Try it
 
@@ -139,6 +187,17 @@ Put it together against the same cross-border company. It has deals in US dollar
 5. A legacy Visualforce page binds `apex:outputField` to an opportunity currency field, and you enable advanced currency management. What does this lesson say happens to that page?
 
 For question 4, the answer is that the formula uses the static conversion rate, because dated exchange rates are not used when calculating formula fields with a return type of Currency, so the formula value will diverge from opportunity revenue that uses the dated rate, and the design should not assume they match.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Language controls UI chrome and master custom label storage, while Locale controls date, number, name, and address formatting independently per user, and local name fields handle localized record names.
+- Custom fields and tabs are stored in the org default language and require an explicit translation pass so non-default-language users see translated labels.
+- Multi-currency converts amounts in two hops (record to corporate to personal), relabels rather than revalues when a record's currency changes, and becomes permanently locked when Apex references `CurrencyIsoCode`.
+- Advanced Currency Management (`DatedConversionRate`) ties conversions to opportunity close dates strictly within the opportunity family, excluding forecasts, currency formulas, non-opportunity objects, Opportunity-to-Account currency roll-ups, and certain Visualforce bindings.
+
+</KeyTakeaways>
 
 ## What's next
 

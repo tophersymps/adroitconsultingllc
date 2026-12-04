@@ -10,13 +10,22 @@ readTime: "17 min read"
 tags: [Salesforce, Data Residency, GDPR, Compliance, Data Classification, Retention, Audit, Architecture]
 ---
 
-# Lesson 48: Data Residency and Compliance: GDPR, Data Classification, Retention, and Audit
-
 Lesson 47 ended with a consolidation that folded two orgs into one, and it closed on a warning: the cleanest migration in the world fails its compliance review if the data ends up stored where the law says it cannot be. This lesson is that warning made concrete. Compliance is not a checkbox you tick after the build. It is a set of constraints you design into the org from the first field, and the architect is the person who turns legal requirements into concrete platform decisions. Where does the record physically live? What may you do with it? How long do you keep it? How do you prove what happened to it? Each question maps to a Salesforce decision, and this lesson walks all four.
+
+<TLDR>
+
+- Data residency is a jurisdiction decision across the entire system: choose the right Hyperforce region (and Hyperforce Data Residency where needed) and prevent integrations, flows, or backups from moving regulated data across borders.
+- Make GDPR data subject rights (access, rectification, erasure, portability, restriction, objection) operable through a clean customer identifier, cross-object reporting, and deletion paths covering sandboxes and backups.
+- Enforce field-level data classification (owner, usage, sensitivity, compliance categorization) as part of field design so encryption, residency, and retention rules attach consistently to metadata.
+- Stack retention and audit controls intentionally before go-live: Field Audit Trail for up to 10 years of field history, six-month Setup Audit Trail exports, and extended Event Monitoring log retention.
+
+</TLDR>
+
+## Deep Dive
 
 ![The compliance spine: four questions map to residency, GDPR, retention, and audit decisions, with field-level classification as the layer each rule attaches to](</diagrams/data-residency-compliance-gdpr-classification-retention-audit/1-compliance-spine.png>)
 
-## Define the terms
+### Define the terms
 
 - **Data residency**: the physical location where a customer's data is stored and processed. Because a record lives in a data center that sits inside a country or region, residency determines which jurisdiction's laws and regulators can reach that data. Residency is about where the data is; sovereignty is about who has legal authority over it.[^1]
 - **Data sovereignty**: the principle that data stored in a country is subject to that country's laws, regardless of who owns the system that holds it. A US company storing EU customer data in a German data center is still subject to EU law for that data, because the data sits in the EU.[^1]
@@ -28,7 +37,7 @@ Lesson 47 ended with a consolidation that folded two orgs into one, and it close
 - **Data retention**: how long a record and its history are kept before deletion or archiving. Retention is a policy decision driven by law, contract, and business need, and it is enforced in Salesforce through field history limits, archiving, and scheduled deletion.[^4]
 - **Audit trail**: the record of who did what and when. Salesforce keeps several: the Setup Audit Trail for configuration changes, field history for record-level changes, and Event Monitoring for login, API, and data-access events. Each has a different retention window, and the architect must know which one proves which claim.[^5][^6]
 
-## Residency is a jurisdiction decision, not a storage decision
+### Residency is a jurisdiction decision, not a storage decision
 
 The first thing to internalize is that data residency is not about picking a nice data center. It is about choosing which country's law governs the data. A record stored in a German data center is data in Germany, and German and EU law can reach it. A record stored in the United States is data in the US, and US law can reach it. The moment you move a record across a border, you change the legal regime that applies to it, even if the content of the record does not change at all.
 
@@ -36,7 +45,7 @@ Salesforce gives you two levers for this. The first is where the org itself runs
 
 The architectural point is that residency is a design decision made before you build, not a setting you flip later. If a client has a hard requirement that EU customer data never leaves the EU, you select an EU Hyperforce region and you design the integrations so that no flow, no external service, and no backup job ships that data to a non-EU location. That second half is the part teams forget. The org can be perfectly resident, and a single integration that pushes customer records to a US-hosted analytics tool breaks the promise. Residency is a property of the whole system, not of the org alone.
 
-## GDPR turns data into obligations
+### GDPR turns data into obligations
 
 The GDPR is the reason residency matters so much in practice. It applies to any organization processing the personal data of people in the EU, and it is built on a broad definition of personal data: any information relating to an identified or identifiable individual.[^2] That means a customer record with a name and an email is personal data, and so is a support case that quotes a customer's complaint, and so is a marketing lead with a phone number.
 
@@ -46,7 +55,7 @@ None of these rights is automatic. The GDPR also requires a lawful basis for pro
 
 ![Each GDPR data subject right maps to a concrete Salesforce capability: access assembles records on one identifier, erasure follows a defined deletion path](</diagrams/data-residency-compliance-gdpr-classification-retention-audit/4-gdpr-rights.png>)
 
-## Data classification gives the rules something to attach to
+### Data classification gives the rules something to attach to
 
 Residency and GDPR rules are abstract until you can say which field is sensitive and which is not. That is what data classification is for. In Salesforce, data classification is a field-level metadata practice: for any standard or custom object field you record a data owner, the field usage, a data sensitivity level, and a compliance categorization.[^3] The result is a map of the org that says this field holds a national ID, that field holds a marketing preference, and this other field is public.
 
@@ -54,7 +63,7 @@ The value of that map is that every other compliance decision can hang off it. A
 
 Salesforce's data classification feature records these attributes at the field level, and it is the mechanism that turns a compliance policy into something the platform can enforce and report on.[^3] The architect's move is to make classification a required part of the field design process, so that no field ships without a sensitivity level and a compliance categorization, the same way no field ships without a label and a type.
 
-## Retention is a policy with a platform cost
+### Retention is a policy with a platform cost
 
 Retention answers the question of how long a record and its history survive, and it is where the platform's limits bite. The default field history tracking in Salesforce keeps field-level change history for 18 to 24 months.[^4] If your compliance or audit obligations run longer than that, and they usually do, you need Salesforce Shield's Field Audit Trail, which lets you define retention policies that keep archived field history for up to ten years.[^4] That is the difference between being able to answer "what changed on this account in the last year" and being able to answer it for a decade.
 
@@ -64,13 +73,13 @@ The architectural lesson is that retention is not one setting. It is a stack of 
 
 ![Retention is a stack of four audit tools with different windows: field history, Field Audit Trail, Setup Audit Trail, and Event Monitoring](</diagrams/data-residency-compliance-gdpr-classification-retention-audit/2-retention-matrix.png>)
 
-## Audit is the proof, and proof has to be designed in
+### Audit is the proof, and proof has to be designed in
 
 Audit is the last leg, and it is the one that makes the other three real. Residency, GDPR, classification, and retention are all policies. Audit is the evidence that the policies held. An auditor does not ask whether you have a retention policy; they ask whether you can show that a specific record was deleted when the policy said it would be, and that a specific field change happened when the history says it did.
 
 That is why the audit tools have to be chosen and configured before the events happen. Field history and Field Audit Trail prove record-level changes. The Setup Audit Trail proves configuration changes, but only if you export it before the six-month window closes. Event Monitoring proves who logged in, what API calls ran, and what data was accessed, but only for the events it captured and only within its retention window.[^5][^6] Each tool answers a different question, and the architect's job is to know which question each one answers and to make sure the evidence survives long enough to be useful.
 
-## Worked example: Meridian, a European fintech, builds a compliant org
+### Worked example: Meridian, a European fintech, builds a compliant org
 
 Meridian is a fintech based in Germany that holds customer accounts, transaction history, and support cases for customers across the EU. It is building a new Salesforce org, and its legal team has three hard requirements: EU customer data must stay in the EU, the org must be able to answer GDPR data subject requests, and it must be able to prove, for seven years, what happened to any customer record.
 
@@ -83,6 +92,62 @@ Retention comes next. The legal requirement is seven years of history on custome
 Finally, the GDPR rights are made operable. A subject access request is answered by a report that assembles every record touching the customer across accounts, cases, and transactions, joined on a single customer identifier. An erasure request follows a defined path that deletes the person's data from the records that hold it, including the copies in sandboxes and backups, and the deletion is itself recorded in the audit trail so the org can prove it happened. The org passes its first compliance review because every requirement was designed in from the first field, not bolted on at the end.
 
 ![Meridian maps three legal requirements to design-time decisions: residency, classification, retention, and GDPR rights, ending in a passing review](</diagrams/data-residency-compliance-gdpr-classification-retention-audit/3-meridian-worked-example.png>)
+
+### Designing data residency, classification, retention, and audit in five steps
+
+<Steps>
+
+<Step title="Choose the Hyperforce region and audit outbound flows">
+
+Select the Hyperforce jurisdiction at org creation and verify that no integration, flow, external service, or backup job moves regulated personal data outside that region.
+
+</Step>
+
+<Step title="Make field-level data classification mandatory">
+
+Record data owner, field usage, data sensitivity level, and compliance categorization on every standard and custom field before shipping it so downstream rules attach to metadata.
+
+</Step>
+
+<Step title="Operationalize GDPR data subject rights">
+
+Maintain a single customer identifier across related objects for subject access and portability requests, and define an erasure workflow that removes personal data from production, sandboxes, and backups while logging the deletion.
+
+</Step>
+
+<Step title="Align retention windows to legal obligations">
+
+Enable Shield Field Audit Trail for histories exceeding 18 to 24 months, schedule Setup Audit Trail exports every six months, and extend Event Monitoring log retention up to one year where needed.
+
+</Step>
+
+<Step title="Verify audit proof before go-live">
+
+Confirm that record history, configuration changes, and access logs are actively captured and retained so an auditor can trace both access and policy-driven deletion after the fact.
+
+</Step>
+
+</Steps>
+
+**Comparing Salesforce retention and audit mechanisms**
+
+| Mechanism | What it proves | Standard retention window | Architect action required |
+| --- | --- | --- | --- |
+| Field History Tracking | Recent record-level field value changes | 18 to 24 months | Enable on tracked fields up front; use only when retention needs stay within two years |
+| Field Audit Trail (Shield) | Long-term archived record-level field history | Up to 10 years (until deleted) | Configure retention policies before events occur for multi-year legal or audit holds |
+| Setup Audit Trail | Configuration and metadata changes in Setup | 6 months inside the org | Export on a recurring six-month schedule before Salesforce ages entries out |
+| Event Monitoring | Logins, API calls, and data-access events | Extendable up to 1 year for event log files | Enable extended event log retention before incidents or compliance reviews occur |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Assuming org residency covers downstream integrations.** Selecting an EU Hyperforce region secures primary org storage, but a single integration, flow, or backup pushing personal data to a non-EU analytics store violates residency across the whole system. [^1]
+- **Shipping fields without metadata classification.** Skipping field-level sensitivity levels and compliance categorizations forces teams to rely on memory, causing encryption, access, and GDPR obligations to drift as new fields are added. [^3]
+- **Expecting to capture audit history retroactively.** Default field history stops at 18 to 24 months and Setup Audit Trail drops entries after six months; Field Audit Trail policies, extended Event Monitoring retention, and six-month Setup Audit Trail exports must be configured before events happen. [^4] [^5] [^6]
+- **Treating GDPR erasure as a simple production delete.** Failing to propagate erasure across related objects, sandboxes, and backups, or failing to record proof of the deletion, leaves regulated personal data exposed during an audit. [^2]
+
+</Callout>
 
 ## Try it
 
@@ -97,6 +162,17 @@ Finally, the GDPR rights are made operable. A subject access request is answered
 5. A new field is added to the org that will hold a customer's national ID. Per the lesson, what must happen before the field is accepted? *(It must be classified with a data sensitivity level and a compliance categorization, so the residency, encryption, and audit rules have something to attach to and the field does not slip through unlabeled.)*[^3]
 
 6. An auditor asks whether a specific record was deleted when the retention policy said it would be. What makes that answer possible? *(A defined deletion path that removes the data from the records that hold it, including sandbox and backup copies, with the deletion itself recorded in the audit trail so the org can prove it happened.)*[^2]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Data residency and data sovereignty are system-wide jurisdiction constraints determined before build by choosing the right Hyperforce region and keeping integrations, flows, and backups inside approved borders.
+- Operationalizing GDPR requires tying personal data across objects to a single customer identifier for access and portability, plus end-to-end erasure across production, sandboxes, and backups.
+- Field-level data classification (owner, usage, sensitivity, and compliance categorization) turns abstract privacy and security policies into enforceable org metadata.
+- Retaining auditable proof requires stacking Field Audit Trail (up to 10 years), recurring six-month Setup Audit Trail exports, and extended Event Monitoring retention before events occur.
+
+</KeyTakeaways>
 
 ## What's next
 

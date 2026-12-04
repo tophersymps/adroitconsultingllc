@@ -10,15 +10,23 @@ readTime: "11 min read"
 tags: [Salesforce, Architecture, Integration, Platform Engineering]
 ---
 
-# Lesson 53: The Integration Hub: Aggregating Multiple Systems Through Salesforce
-
 Lesson 8 showed you **where** integration logic runs, and it drew the line between middleware and Salesforce as the hub. Lesson 52 taught the event side: ordering, replay, and duplicate handling on the event bus. This lesson is the other half of the hub story. It answers the question that comes up the moment an architect decides Salesforce is the aggregator: **how do you pull data and orchestrate work across several systems from inside the platform, on one transaction, without blowing the governor limits or quietly losing a partial failure?**
 
 An integration hub is not a piece of hardware and it is not a product. It is a role. A system plays the hub when it sits in the middle of a web of sources and targets, and other systems connect to it instead of to each other. Salesforce takes that role when a single business event, a single page view, or a single order needs input drawn from more than one backing system, and the org decides that the Salesforce record is the place those inputs converge. [^1]
 
 The distinguishing move is **aggregation**: the hub does not just forward or transform a message the way middleware routes it. It gathers several independent results and presents them as one coherent answer. Reps see an Account page that shows the ERP's order history enrichened by the WMS's inventory and the billing platform's balance, all without knowing or caring that three systems produced those numbers. That is aggregation, and it is architecturally distinct from the routing and transformation you met in earlier lessons.
 
-## The fan-out / fan-in shape
+<TLDR>
+
+- Model a Salesforce integration hub as **fan-out / fan-in** executed server-side behind a **canonical data model**, keeping credentials in **Named Credentials** and using **External Services** when declarative Flow orchestration fits.
+- Respect hard platform ceilings: **100 callouts** and **120 seconds** cumulative callout time per Apex transaction (plus org-wide daily API limits), and **25 subrequests** in REST Composite (**500** in Composite Graph) with at most **5 query operations**.
+- **Cache the composed aggregation view** (invalidated by platform events rather than per-source caches), return explicit partial status (`complete`/`incomplete`) on read fan-in failures, and enforce retry, idempotency, and compensation on write fan-outs.
+
+</TLDR>
+
+## Deep Dive
+
+### The fan-out / fan-in shape
 
 Draw the integration hub as a single call coming in and multiple calls going out, then the results coming back and being combined. That is the canonical **fan-out / fan-in** shape, and nearly every aggregation pattern in Salesforce is a variation on it. [^2]
 
@@ -28,7 +36,7 @@ The shape matters because it concentrates the risk. When you fan out, you multip
 
 ![Fan-out / fan-in: one business event fans out to the ERP, billing, and warehouse systems, their results fan back in and combine into one coherent answer, with the partial-failure point marked where only some calls return](</diagrams/integration-hub-aggregating-multiple-systems-salesforce/1-fanout-fanin.png>)
 
-## The Apex callout budget is the hard constraint
+### The Apex callout budget is the hard constraint
 
 The first number in this lesson is a governor limit, because it is the one that decides whether your hub fits the platform at all. A single Apex transaction can make a maximum of **100 callouts** to an HTTP request or an API call, and this applies equally to synchronous and asynchronous contexts. [^3] [^4] There is also a total time budget across those callouts: the cumulative time for all external callouts in a transaction cannot exceed **120 seconds**. [^5]
 
@@ -36,7 +44,7 @@ Read those two numbers together, because together they say something specific ab
 
 The 120-second cumulative budget shapes how you aggregate. If each of five systems takes up to twenty seconds to respond, you have used your whole budget on that one transaction with nothing left over. If one system is slow, it eats time the other four needed. That is why the fan-out leg is rarely a single synchronous Apex call to each system from inside one transaction when latency matters. It is why architects reach for the patterns in the rest of this lesson: parallelize where the platform permits it, or move the fan-out off the synchronous request path entirely.
 
-## Composite API: aggregation without a loop of code
+### Composite API: aggregation without a loop of code
 
 The most direct aggregation tool in the REST toolkit is the **Composite resource**. Composite lets a single API request carry up to **25 subrequests** that Salesforce runs and returns as one response, with the subrequests able to reference each other's results by ID. It turns what would be many round trips into one, and it is the pragmatic answer for the hub that must call *Salesforce-side* operations together: create an Account, then a Contact tied to its new ID, then a Case, all in one call. [^6]
 
@@ -48,7 +56,7 @@ Where Composite earns its place in this lesson is the **transformation and combi
 
 ![Composite vs Composite Graph: plain Composite caps at 25 subrequests, Composite Graph at 500, both allow at most five query operations, and the shared rule is that an aggregation needing more than five lookups needs restructuring, not a loop](</diagrams/integration-hub-aggregating-multiple-systems-salesforce/2-composite-vs-graph.png>)
 
-## External Services and Named Credentials: the canvas for custom aggregation
+### External Services and Named Credentials: the canvas for custom aggregation
 
 The REST Composite resource is great when everything happens against Salesforce APIs. The moment the hub has to call out to **external** systems, the calling code lives on the Apex side, and two org constructs keep that code correct.
 
@@ -58,7 +66,7 @@ The REST Composite resource is great when everything happens against Salesforce 
 
 Keep the two in their lanes. Named Credentials are plumbing: they hold connection details and are the right way to secure any callout. External Services is an abstraction: it wraps a service behind a name and an action. A hub commonly uses both, with Named Credentials underneath the External Services connection and underneath any hand-rolled Apex callout alike.
 
-## The aggregation view and the canonical model
+### The aggregation view and the canonical model
 
 Aggregation is not just about firing many calls. It is about **combining payloads that do not agree**. The ERP calls the customer "Kunde" and the billing system calls them "client_id", and the ERP tracks order totals in one currency while the WMS reports weight in a unit your formula cannot use. A hub that merely concatenates raw responses hands your Aura or LWC a mess and pushes the interpretation problem into the client, which is the worst place for it to live.
 
@@ -70,7 +78,7 @@ The second is the **aggregation view**: a presentation over many backends that p
 
 Keep the aggregation view honest about what it is. It is a query-time composition, not a copy. If a consumer needs the aggregated data for bulk reporting or offline processing, the aggregation view is the wrong tool and a replication path (ETL through Bulk API) is right. The aggregation view earns its place for display and modest volumes, where a live composed view beats maintaining a copy and its reconciliation job.
 
-## Caching: the lever that keeps the hub alive
+### Caching: the lever that keeps the hub alive
 
 An aggregation view that calls three external systems on every page load is a performance design that fails as soon as the page is popular. The single most important lever an architect has is **caching** the composed result, so the hub does not pay the full fan-out cost on every visit.
 
@@ -78,7 +86,7 @@ In LWC, the **wire service caches** data server-side and invalidation is explici
 
 The design rule: **cache the composed answer, not the pieces.** If you cache each external call separately, you multiply the invalidation surfaces and you still reassemble on every request. If you cache the aggregated view, one event can invalidate one entry. The tradeoff is staleness, and the architecture accepts it deliberately: the aggregation view may be a few minutes old, and the design should say so to the user if freshness matters.
 
-## The partial-failure case is the design
+### The partial-failure case is the design
 
 Re-read the fan-in problem from the top of the lesson and now answer it. Five systems. Four responded. What does the page show?
 
@@ -88,7 +96,7 @@ The second rule is **decide whether the whole transaction fails or the hub retur
 
 ![Partial failure: the read-side aggregation view returns partial and flags which source is missing, while the write-side orchestration wants commit-or-compensate behavior with retries, idempotency, and a defined compensation step](</diagrams/integration-hub-aggregating-multiple-systems-salesforce/3-read-vs-write-partial.png>)
 
-## Worked example: the real-time 360-degree Account view
+### Worked example: the real-time 360-degree Account view
 
 A distributor runs Salesforce as the front office. Orders live in an on-prem ERP. Inventory lives in a WMS. Balances and credit live in a billing platform. The ask: a rep opens an Account and sees, on one screen, current orders, live inventory for the products that account buys, and the open balance, all current.
 
@@ -107,15 +115,61 @@ The counterfactual, written the way a review demands: if the aggregation ran cli
 
 ![Worked example: the LWC calls one Apex method, the Apex service fans out to the ERP, WMS, and billing endpoints via Named Credentials, each adapter maps into the canonical response shape, and the partial-failure case returns incompleteSources with an explicit unavailable banner](</diagrams/integration-hub-aggregating-multiple-systems-salesforce/4-account-view.png>)
 
-## The pitfalls to avoid
+### Designing a Salesforce integration hub in five steps
 
-**Firing synchronous fan-out calls from inside a transaction that a user is waiting on, at a scale the latency cannot support.** If each of the three systems answers in three seconds, a rep stares at a nine-plus-second spinner on every Account view. The fix is either caching (above) or moving the fan-out off the request path: trigger it via a platform event and have a Queueable or Flow gather results and post them back, returning the page immediately with "refreshing". Lesson 52's ordering machinery is what keeps that asynchronous version from reordering or duplicating the updates.
+<Steps>
 
-**Treating the composite and the loop as interchangeable without counting subrequests and queries.** Composite caps at 25 subrequests with at most five query operations in the plain form, so an aggregation that needs to look up more than five things does not fit a single composite call and needs restructuring, not a loop pretending to be a composite. [^6]
+<Step title="Map the fan-out / fan-in boundary and callout budget">
 
-**Storing aggregation logic in the client because it "felt faster to build."** The moment the composition lives in JavaScript, the mapping, the security model, and the failure policy are scattered across and duplicated in every front end, and none of them can be audited or secured in one place. The server-side aggregation view exists precisely so the hub's contract is one response object.
+Confirm that the per-transaction fan-out stays well below 100 callouts and 120 seconds cumulative wait time, and size aggregate traffic against the org-wide daily API request allocation. [^2] [^3] [^4] [^5]
 
-**Ignoring the write-side atomicity when the hub lands data.** Reading partial is fine. Writing partial is data corruption. The read fan-in returns partial gracefully; the write fan-out needs retry, idempotency, and compensation, and those come from the reliability patterns you already have, not from a fresh idea. Do not let an aggregation view that is read-only convince you the write side can be equally casual.
+</Step>
+
+<Step title="Standardize connection plumbing and canonical schema">
+
+Put external endpoints and auth behind Named Credentials (wrapping OpenAPI endpoints with External Services when Flow orchestrates), use Composite or Composite Graph for Salesforce-side writes, and map vendor payloads into one canonical data model at each adapter boundary. [^1] [^6] [^7]
+
+</Step>
+
+<Step title="Compose server-side and cache the unified view">
+
+Aggregate results in one server-side Apex service rather than in LWC JavaScript, and cache the composed response in Platform Cache invalidated by platform events or defined triggers. [^1] [^8]
+
+</Step>
+
+<Step title="Define read versus write partial-failure semantics">
+
+Return partial results with explicit `incompleteSources` flags on read-side aggregation views, and require idempotency, retries, and compensation steps on write-side fan-outs. [^5]
+
+</Step>
+
+<Step title="Offload slow fan-outs off the synchronous path">
+
+When external latency threatens the user request or the 120-second budget, trigger the fan-out asynchronously via a platform event and Queueable or Flow instead of holding the UI spinner. [^5]
+
+</Step>
+
+</Steps>
+
+**Integration hub mechanisms and trade-offs**
+
+| Mechanism or pattern | Role in the hub | Key constraints and trade-offs |
+| --- | --- | --- |
+| REST Composite / Composite Graph | Combines Salesforce-side record creates and lookups into one call | Caps at 25 subrequests (500 for Composite Graph) and at most 5 query operations per call [^6] |
+| Named Credentials + Apex service | Orchestrates external fan-out and canonical mapping server-side | Subject to 100 callouts and 120-second cumulative time per transaction plus org-wide daily API limits [^3] [^4] [^5] |
+| External Services + Flow | Generates declarative invocable actions from OpenAPI specs | Keeps orchestration inspectable in Flow while relying on Named Credentials underneath [^7] |
+| Cached aggregation view | Caches the composed response in Platform Cache | Avoids repeating fan-out calls per page load and invalidates via one entry, accepting bounded staleness [^1] |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Firing slow synchronous fan-outs while a user waits.** If three backing systems each take three seconds to respond, every Account load stalls behind a nine-plus-second spinner; cache the composed view or move the fan-out off the request path via a platform event and Queueable or Flow.
+- **Assuming Composite scales arbitrarily across lookups.** Plain Composite caps at 25 subrequests (Composite Graph at 500) and both allow at most five query operations per call; aggregations needing more than five lookups must be restructured rather than wrapped in a loop. [^6]
+- **Putting aggregation logic in the client LWC.** Composing external calls in JavaScript exposes endpoints or credentials, duplicates field mapping across components, and scatters security and partial-failure policies instead of keeping one auditable server-side contract.
+- **Treating write fan-outs as casually as read fan-ins.** Read-side aggregation views should return partial data with explicit status flags, whereas write-side orchestrations cannot tolerate partial success and require retries, idempotency keys, and defined compensation steps.
+
+</Callout>
 
 ## Try it
 
@@ -126,6 +180,17 @@ The counterfactual, written the way a review demands: if the aggregation ran cli
 5. A review asks why the aggregation runs server-side instead of in the LWC. Give the two strongest reasons from this lesson.
 
 For scenario 4, the honest answer is not "it always works." It is: someone has defined the compensation step, the retry with idempotency keys (Lesson 52's duplicate handling), and the dead-letter path for the case that still cannot complete, and that definition lives in one place.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A Salesforce integration hub uses server-side fan-out / fan-in aggregation behind a canonical data model so UI components consume one clean schema instead of vendor-specific payloads.
+- Platform budgets bind every hub design: 100 callouts and 120 seconds cumulative wait per Apex transaction, plus 25 subrequests (500 in Composite Graph) and at most 5 queries per Composite call.
+- Cache the composed aggregation view in Platform Cache and invalidate it via platform events or defined triggers rather than caching individual source responses separately.
+- Separate read-side partial failure (return available data with explicit missing-source indicators) from write-side partial failure (enforce idempotency, retries, and compensation).
+
+</KeyTakeaways>
 
 ## What's next
 

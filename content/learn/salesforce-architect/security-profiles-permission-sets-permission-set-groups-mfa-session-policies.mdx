@@ -10,11 +10,20 @@ readTime: "10 min read"
 tags: [Salesforce, Architecture, Security]
 ---
 
-# Lesson 12: Security, Part 2: Profiles, Permission Sets, Permission Set Groups, MFA, and Session Policies
-
 Lesson 11 covered the sharing model: who can see which *records*. This lesson covers the other half of security: who can do which *things*, and how they get in. Profiles and permission sets decide what a user is allowed to touch. MFA and session policies decide whether the person typing the password is who they say they are, and how long that proof stays valid. An architect who designs for permissions but ignores authentication has built a door with a weak lock.
 
-## Profiles: the one-per-user baseline
+<TLDR>
+
+- Keep each user on one minimal baseline profile (such as Minimum Access - Salesforce) for default settings only, and grant functional permissions through task-scoped permission sets.
+- Bundle permission sets into permission set groups per user persona, using muting permission sets to strip specific access without forking shared sets and expiration dates for temporary assignments.
+- Plan for 2026 platform MFA enforcement: standard MFA applies to all employee UI and SSO logins, while System Administrators and holders of Modify All Data, View All Data, Customize Application, or Author Apex require phishing-resistant passkeys.
+- Harden session security with inactivity timeouts, IP locking, HttpOnly cookies, password-reset session termination, and High Assurance session levels for sensitive operations.
+
+</TLDR>
+
+## Deep Dive
+
+### Profiles: the one-per-user baseline
 
 Every user has exactly one profile, and it is the baseline for what they can see and do. Salesforce describes a profile as the feature that "determines what users can see and do," and the important part for an architect is what profiles are *for* versus what they are *not* for. [^1]
 
@@ -24,7 +33,7 @@ You can also configure user, object, and field permissions in a profile. Salesfo
 
 The one-profile-per-user rule is the reason permission sets exist. If a finance analyst and a sales ops analyst both need to edit opportunities, you either clone a profile for each combination (profile explosion) or you give everyone a shared baseline profile and bolt on the specific permissions they need.
 
-## Permission sets: the reusable grant
+### Permission sets: the reusable grant
 
 A permission set is "a collection of settings and permissions that give users access to various tools and functions." It extends access "without changing their profiles," and it is "the recommended way to manage your users' permissions." [^2]
 
@@ -34,7 +43,7 @@ Permissions stack. If a permission is disabled in the profile but enabled in a p
 
 Permission sets can carry a wide range of grants, including: Apex classes, connected app access, custom permissions, field permissions, object permissions, user permissions (app and system), tab settings, and Visualforce pages. [^3]
 
-## Permission set groups: the persona bundle
+### Permission set groups: the persona bundle
 
 A permission set group bundles several permission sets into one assignable package that maps to a user persona. You bundle permission sets that correspond to "your user personas," and if different personas share tasks, you reuse the same permission sets inside different groups. A user who has more than one persona gets more than one group. [^3]
 
@@ -47,7 +56,7 @@ One constraint to remember: a user must hold a user license or permission set li
 
 ![Three layers decide what a user can do: the profile is the one-per-user baseline holding default settings, permission sets add task-scoped grants on top, and a permission set group bundles those sets into a persona package. Permissions stack, so a grant in a set is effective even when the profile disables it.](</diagrams/security-profiles-permission-sets-permission-set-groups-mfa-session-policies/1-access-layers.png>)
 
-## The migration direction: permission-set-led access
+### The migration direction: permission-set-led access
 
 Salesforce's guidance is unambiguous: use permission sets and permission set groups to manage access "rather than profiles," to "simplify user management and encourage the principle of least privilege." [^4]
 
@@ -60,7 +69,7 @@ The recommended target state:
 
 The migration article walks through a concrete plan: identify user personas, list the tasks each persona performs, document required permissions, then plan the permission sets and groups that deliver them. Before migrating, test everything in a freshly refreshed sandbox and verify both that users can do their jobs and that nobody was over-granted by accident. [^4]
 
-## MFA: now a hard platform enforcement, not a setting
+### MFA: now a hard platform enforcement, not a setting
 
 Multi-factor authentication is where "who can do things" meets "who is actually logged in." Salesforce has been pushing MFA for years, but in 2026 it moved from recommended to technically enforced. As of this lesson, there are **two** enforcement tracks running on the same schedule.
 
@@ -79,7 +88,7 @@ For integrations, the guidance is worth knowing: OAuth web server and hybrid tok
 
 ![Two MFA tracks run on the same schedule: standard MFA covers every employee login, while privileged users holding the System Administrator profile or any of Modify All Data, View All Data, Customize Application, or Author Apex must use phishing-resistant MFA with passkeys. Sandboxes start July 10, 2026, production July 20, 2026, and later instances finish by early September 2026.](</diagrams/security-profiles-permission-sets-permission-set-groups-mfa-session-policies/2-mfa-tracks.png>)
 
-## Session policies: how long a session lives, and how strong it is
+### Session policies: how long a session lives, and how strong it is
 
 Once a user is authenticated, they hold a session. Session security limits exposure when a machine is left unattended and limits the risk of one employee using another's session. [^7]
 
@@ -91,7 +100,7 @@ Salesforce also introduces the notion of **session security levels**. Each login
 
 Admins monitor active sessions on the **Session Management** page, where they can review session details and end suspicious sessions. Non-admins see only their own. [^7]
 
-## Worked example: standing up an IT Help Desk team
+### Worked example: standing up an IT Help Desk team
 
 You need access for a support team that views and edits Accounts and Contacts, works Cases, and creates and manages reports. Here is the permission-set-led design from the Salesforce guidance.
 
@@ -105,6 +114,62 @@ On the authentication side, anyone on the team who holds a privileged permission
 
 ![Standing up an IT Help Desk team: assign the Minimum Access - Salesforce profile, create four task-scoped permission sets for Accounts, Contacts, Cases, and Reports, bundle them into the IT Help Desk Team Member group, then use a muting permission set to strip Account Revenue read access and an expiration date to unassign temporary helpers automatically.](</diagrams/security-profiles-permission-sets-permission-set-groups-mfa-session-policies/3-help-desk-example.png>)
 
+### Designing access and authentication in five steps
+
+<Steps>
+
+<Step title="Standardize on a minimal baseline profile">
+
+Assign users the Minimum Access - Salesforce profile (or a minimal clone) and restrict profiles to default settings like assigned apps, record types, page layouts, login hours, IP ranges, and password policies.
+
+</Step>
+
+<Step title="Build task-scoped permission sets">
+
+Create reusable permission sets for individual jobs or tasks rather than job titles, granting only the object, field, Apex, and app permissions each task requires.
+
+</Step>
+
+<Step title="Assemble persona-based permission set groups">
+
+Bundle task-scoped sets into permission set groups for each user persona, adding muting permission sets to suppress specific permissions and expiration dates for short-term assignments.
+
+</Step>
+
+<Step title="Enforce standard and phishing-resistant MFA tracks">
+
+Enroll all employee users in standard MFA, assign passkeys to privileged users holding System Administrator or sensitive permissions, and audit metadata for references to `PermissionsBypassMFAForUiLogins`.
+
+</Step>
+
+<Step title="Harden session timeouts and security levels">
+
+Configure inactivity timeouts, IP locking, HttpOnly session cookies, and High Assurance session requirements for sensitive setup and reporting operations, testing everything in a refreshed sandbox first.
+
+</Step>
+
+</Steps>
+
+**Permission-set-led access layers compared**
+
+| Layer | What it configures | Key design rule |
+| --- | --- | --- |
+| Profile | Assigned apps, default record types, page layouts, login hours, IP ranges, password policies | One per user; keep on Minimum Access - Salesforce and avoid placing object/field grants here |
+| Permission set | Object, field, user, Apex, connected app, and custom permissions | Scope to a specific job or task rather than a title; stacks additively across sets |
+| Permission set group | Bundle of permission sets mapped to a user persona | Supports assignment expiration dates for temporary staff and reuse of underlying sets |
+| Muting permission set | Explicit removal of permissions inside a permission set group | Suppresses access for one persona without duplicating shared underlying permission sets |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Cloning profiles for every job combination.** Managing permissions directly on profiles produces dozens or hundreds of brittle profiles instead of reusable task-based building blocks. [^1]
+- **Forking permission sets to hide one field or action.** Duplicating near-identical permission sets creates maintenance drift; use a muting permission set inside the persona's permission set group instead. [^3]
+- **Leaving stale MFA exemptions or interactive flows unaddressed.** `PermissionsBypassMFAForUiLogins` is being removed from PermissionSet and Profile schemas, and OAuth web server or hybrid flows require UI logins subject to MFA, whereas JWT Bearer and Client Credentials flows do not. [^6]
+- **Assuming closing a browser tab terminates a session.** Closing a tab does not log a user out, and inactivity timers refresh roughly every five minutes, so configure explicit session timeouts, IP locking, and High Assurance checks. [^7] [^8]
+
+</Callout>
+
 ## Try it
 
 Design the access for a field sales org. You have three personas: **Sales Reps** (edit Opportunities they own, read Accounts and Contacts, log Activities), **Sales Managers** (everything a rep does plus run reports and dashboards and view their team's pipeline), and **Contract Admins** (edit Contracts, no Opportunities).
@@ -115,6 +180,17 @@ Design the access for a field sales org. You have three personas: **Sales Reps**
 4. Say which of these personas likely falls under phishing-resistant MFA, and why.
 
 A reasonable answer: one shared Minimum Access profile (or a clone), with all differences carried by permission sets. Sales Managers share the rep-level sets (they do the same tasks) and add reporting sets. Contract Admins get a Contracts set and do not get the Opportunity sets. If a manager should see reports but not edit them, a muting set inside the manager group handles it. The Sales Managers and Contract Admins who are granted privileged permissions like View All Data fall under phishing-resistant MFA; a rep without those permissions does not.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Move from profile-led to permission-set-led security: keep users on a Minimum Access baseline profile for defaults, build task-scoped permission sets, and bundle them into persona-based permission set groups.
+- Use muting permission sets to remove specific grants per persona without duplicating sets, and use assignment expiration dates to revoke temporary access automatically.
+- Prepare for mandatory 2026 MFA enforcement across all employee logins, requiring phishing-resistant passkeys for System Administrators and holders of Modify All Data, View All Data, Customize Application, or Author Apex.
+- Pair strong authentication with session controls (inactivity timeouts, IP locking, HttpOnly cookies, and High Assurance session levels) to bound exposure after login.
+
+</KeyTakeaways>
 
 ## What's next
 

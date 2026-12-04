@@ -10,13 +10,22 @@ readTime: "13 min read"
 tags: [Salesforce, Architecture, Cost, Licensing, FinOps]
 ---
 
-# Lesson 76: Cost Architecture: Licensing, API Consumption, Storage, and Optimization
-
 A solution design that ignores cost is incomplete. Not because cost is the most important constraint, but because cost is the one constraint nobody notices until the renewal conversation. A design can pass every security review, meet every non-functional requirement, and still be wrong: too many full seats for people who log in twice a month, an integration that burns a third of the API allocation on polling, a file storage habit that forces an add-on purchase, and an agent that reprocesses the same 6,000-token context on every turn.
 
 The architect's job is to know which meter is running, how fast, and what a design decision does to the number. That is what this lesson covers: the four cost meters in a Salesforce architecture, the arithmetic behind each, and the optimization moves that actually change the bill.
 
-## Four meters, not one
+<TLDR>
+
+- Salesforce architecture costs run across four separate meters: user seats and licenses, daily API request allocations, data and file storage, and AI Flex Credits.
+- Separate human identity from feature permissions using lower base licenses plus permission set licenses, and keep integration accounts separate from human seats.
+- Price integrations by call rather than record: replace polling with Platform Events, bundle child updates with composite requests, and route loads over 2,000 records to Bulk API 2.0.
+- Prompt billing rounds up in 2,000-token blocks and action counts multiply by rate-card credits (even in sandboxes), so narrow retrieval and fewer actions directly cut AI spend.
+
+</TLDR>
+
+## Deep Dive
+
+### Four meters, not one
 
 Most cost conversations collapse into "what does a license cost." That is one meter out of four, and often not the one that grows fastest.
 
@@ -30,7 +39,7 @@ Each meter has a different owner, a different unit, and a different failure mode
 ![Four cost meters compared: seats, API consumption, storage, and AI consumption, each with its own billed unit, growth driver, failure signal, and architecture lever](</diagrams/cost-architecture-licensing-api-consumption-storage-optimization/1-four-meters.png>)
 
 
-## Define the terms
+### Define the terms
 
 - **User license**: the entitlement that sets the maximum functionality a user can have. Every user has exactly one. [^4]
 - **Permission set license**: a purchasable entitlement that unlocks specific features beyond what the base user license allows, without upgrading the user to a more expensive license. [^5]
@@ -43,7 +52,7 @@ Each meter has a different owner, a different unit, and a different failure mode
 - **Flex Credit**: the unit AI consumption is billed in. Raw units (actions, prompts) are converted to credits using multipliers on the Agentforce rate card. [^6] [^7]
 - **Prompt unit**: one block of up to 2,000 processed tokens, rounded up. A 6,500-token request is four units. [^8]
 
-## Meter one: seats and licensing architecture
+### Meter one: seats and licensing architecture
 
 The most common licensing mistake is buying one license tier for everyone because role mapping is tedious. A 500-person org where 80 people actually need full Sales Cloud and 420 need to read cases and update a status field is paying full seat price for 420 people who will never open a report builder.
 
@@ -55,7 +64,7 @@ The architecture move is to separate *who a person is* from *what a person can d
 
 Two constraints keep this honest. First, permission sets cannot grant beyond the license ceiling; if the license does not support the permission, the assignment fails. [^4] Second, license changes are contractual, so the architecture recommendation has to survive a procurement conversation. Model the license mix in the design document with a table of role, base license, permission set licenses, and justified count. That table is the artifact that lets a client's procurement team argue with the vendor instead of with you.
 
-## Meter two: API consumption
+### Meter two: API consumption
 
 API allocation is arithmetic, and the arithmetic is published. For Enterprise Edition (and Professional with API access enabled), the total is:
 
@@ -85,7 +94,7 @@ Two structural facts change the math:
 
 The architectural lesson: the unit of cost is the *call*, not the *record*. Designs that think in records (one callout per order line) are expensive. Designs that think in calls (one composite request per order, one bulk job per nightly load) are cheap. A 400,000-record nightly sync through a per-record REST integration is 400,000 calls. The same sync through Bulk API 2.0 is a job with a modest number of ingest batches. Same data, same outcome, two very different bills.
 
-## Meter three: storage
+### Meter three: storage
 
 Storage splits into two counters that do not substitute for each other, and conflating them is a recurring admin error.
 
@@ -97,7 +106,7 @@ Now the growth question. A case record with a dozen fields and two child records
 
 Big Objects give you a different trade. Each org gets storage for 1 million big object records, and the allocation for active production orgs is contractual, so exceeding it blocks writes rather than quietly billing you. [^2] That makes Big Objects excellent for long-retention audit and history data, provided the design accounts for the record ceiling up front.
 
-## Meter four: AI consumption
+### Meter four: AI consumption
 
 AI changes the cost model because the meter moves from named users to units of work. Salesforce meters two shapes: agentic usage, counted in actions an agent invokes, and prompt-based usage, counted in LLM requests. Both get converted into Flex Credits through multipliers on the Agentforce rate card. [^6]
 
@@ -110,7 +119,7 @@ That rounding rule is the single most useful fact for an agent architect. Consid
 
 Sandbox is not free either. The rate card prices sandbox actions at 16 against production's 20, which is a discount, not an exemption. [^7] Test suites that replay thousands of agent conversations in a sandbox show up on the same invoice.
 
-## A worked example: the same requirements, two designs
+### A worked example: the same requirements, two designs
 
 A distributor needs order status visible in Salesforce, a nightly product catalog sync, and a service agent that answers "where is my order" in chat.
 
@@ -123,7 +132,7 @@ Design B meets the same requirements with roughly two orders of magnitude fewer 
 ![Side-by-side comparison of the direct build and the cost-aware build across order status, order line pricing, catalog sync, and the agent prompt, with call counts and prompt units for each design](</diagrams/cost-architecture-licensing-api-consumption-storage-optimization/4-two-designs.png>)
 
 
-## Where cost actually leaks
+### Where cost actually leaks
 
 Seven patterns account for most of the overspend I see in real orgs:
 
@@ -135,7 +144,7 @@ Seven patterns account for most of the overspend I see in real orgs:
 6. **Uniform license tiers.** Full seats for read-mostly users, when permission set licenses would cover the real need. [^5]
 7. **Fat prompts and chatty agents.** Context stuffed into every turn, and agents that call four actions where two would do.
 
-## The optimization playbook, in order of leverage
+### The optimization playbook, in order of leverage
 
 **Measure first.** Setup gives you API usage over the last 24 hours and storage usage by category. [^1] [^2] If you cannot name your top three call consumers and your file storage growth rate, you are optimizing by feel.
 
@@ -151,15 +160,66 @@ Seven patterns account for most of the overspend I see in real orgs:
 
 **Right-size licenses annually.** Build the role-to-license table once and revisit it at renewal, when the commercial lever actually exists. [^5]
 
-## Add a cost section to the design document
+### Add a cost section to the design document
 
 If the design document has sections for security, integration, and non-functional requirements, it needs one for cost. Minimum contents: the license mix table with justified counts, the API budget showing allocation against forecast peak-day consumption per integration, the storage forecast at 12, 24, and 36 months with the archive trigger point, and the AI consumption model with actions per conversation, prompt units per turn, and monthly volume.
 
 That section changes review conversations. Instead of "is this design good," the question becomes "is this design worth its run rate," which is the question the client is actually paying you to answer.
 
-## The pitfall to avoid
+### The cost architecture sequence in five steps
 
-**Optimizing the meter you can see instead of the meter that is growing.** A team will spend a month shaving license count by 8 percent while a polling integration quietly consumes 40 percent of the API allocation and file storage doubles every quarter. Rank the meters by growth rate first, then by absolute spend, and fix in that order. The renewal line item is the least likely thing to break your system; the consumption meter is the one that pages someone at 3am.
+<Steps>
+
+<Step title="Measure current consumption across all four meters">
+
+Pull 24-hour API usage and data/file storage usage from Setup, inventory license tiers, and audit agent action and prompt token counts.
+
+</Step>
+
+<Step title="Right-size user and integration licenses">
+
+Map each user role to the lowest viable base license plus permission set licenses, use community licenses for external users, and isolate integration identities.
+
+</Step>
+
+<Step title="Shift integrations from records and polling to events and bulk">
+
+Replace polling with Platform Events or webhooks, combine parent-child REST work into composite requests, and move loads above 2,000 records to Bulk API 2.0.
+
+</Step>
+
+<Step title="Control storage growth and AI prompt units">
+
+Archive closed records to Big Objects within the 1 million record allocation, externalize large attachments, cap prompts under 2,000-token rounding boundaries, and minimize actions per turn.
+
+</Step>
+
+<Step title="Publish a cost section in the design document">
+
+Record the role-to-license table, peak-day API budget, 12-to-36-month storage forecast with archive triggers, and monthly Flex Credit model before procurement or launch.
+
+</Step>
+
+</Steps>
+
+**The four Salesforce cost meters and their optimization levers**
+
+| Meter | Billing unit and ceiling | Primary architectural lever |
+| --- | --- | --- |
+| Seats and licenses | Named user licenses plus permission set licenses[^4][^5] | Lower base license tier plus permission set licenses, separate integration identity |
+| API consumption | 100,000 base plus per-license 24-hour calls; 15,000 Bulk API batches[^1][^3] | Event-driven syncs, composite requests, Bulk API 2.0 for loads over 2,000 rows |
+| Data and file storage | 10 GB data plus per-user MB; 10 GB flat file storage; 1M Big Object rows[^2] | Externalize attachments and files, archive closed records to Big Objects |
+| AI consumption | Flex Credits per action and per 2,000-token prompt unit (including sandbox)[^6][^7][^8] | Narrow retrieval under 2,000 tokens, cache stable text, eliminate redundant actions |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Optimizing the meter you can see instead of the meter that is growing.** A team will spend a month shaving license count by 8 percent while a polling integration quietly consumes 40 percent of the API allocation and file storage doubles every quarter. Rank the meters by growth rate first, then by absolute spend, and fix in that order. The renewal line item is the least likely thing to break your system; the consumption meter is the one that pages someone at 3am.
+- **Designing integrations by record instead of by call.** Sending one REST callout per child record or polling every 30 seconds multiplies call volume unnecessarily and risks `REQUEST_LIMIT_EXCEEDED` errors when composite requests, events, or Bulk API 2.0 fit the workload.[^1][^3]
+- **Ignoring file storage and sandbox AI billing.** File storage stays flat at 10 GB per org regardless of edition or seat count, and sandbox agent actions still bill at 16 Flex Credits each on the rate card, so unarchived attachments and large sandbox replay suites both drive unexpected cost.[^2][^7]
+
+</Callout>
 
 ## Try it
 
@@ -168,6 +228,17 @@ That section changes review conversations. Instead of "is this design good," the
 3. An Unlimited Edition org has 400 Salesforce licenses. What are its data and file storage allocations? *(Answer: 10 GB + 400 × 120 MB = 10 GB + 48 GB = 58 GB of data storage, and 10 GB of file storage for the org.)* [^2]
 4. An agent runs 25,000 conversations a month at five standard actions each. Using the August 2026 rate card, what is the monthly action consumption? *(Answer: 125,000 actions × 20 credits = 2.5 million Flex Credits in production. The same volume in a sandbox would be 2 million credits at the 16-credit sandbox action price.)* [^7]
 5. A prompt carries 4,100 tokens per turn. How many prompt units does each turn bill, and what happens if you cut it to 1,900? *(Answer: 4,100 tokens rounds up to 3 units because billing is in 2,000-token blocks; 1,900 tokens bills 1 unit. The same conversation costs a third as much.)* [^8]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Every Salesforce architecture runs on four distinct cost meters: seats and licenses, 24-hour API allocations, separate data and file storage, and AI Flex Credits.
+- Match base user licenses to actual work, extend capabilities with permission set licenses, and keep integration identities separate from human seats.
+- Design integrations around call efficiency using Platform Events instead of polling, composite requests for bundled subrequests, and Bulk API 2.0 for volumes over 2,000 records.
+- Control variable AI and storage costs by trimming prompts below 2,000-token block boundaries, removing redundant agent actions, externalizing attachments, and archiving old records.
+
+</KeyTakeaways>
 
 ## What's next
 

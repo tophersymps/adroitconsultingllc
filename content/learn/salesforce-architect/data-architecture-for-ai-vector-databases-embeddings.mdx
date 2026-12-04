@@ -10,13 +10,22 @@ readTime: "10 min read"
 tags: [Architecture, Data, LLMs, RAG]
 ---
 
-# Lesson 15: Data Architecture for AI: Databases, Vector DBs, Embeddings, and the Same Modeling Discipline
-
 Lesson 14 gave you the Salesforce data model: objects, relationships, skew, and the discipline of deciding where records live. This lesson takes the same questions and asks them of an AI system. Because when a client says "we want an AI assistant that answers questions from our documents," the data architecture decisions you make are not new. The storage engine changes. The modeling discipline does not.
 
 Here is the thesis to hold onto: **vector search is a retrieval technique, not a different world.** Behind the embeddings and the approximate neighbor indexes is still the same job you did in lesson 14. What is a record. How do records relate. What is the source of truth. How does it scale. Where does it live. If you can model a Salesforce org, you can model a knowledge base. You just have to learn the vocabulary.
 
-## The vocabulary
+<TLDR>
+
+- Vector search retrieves by semantic proximity using embeddings and similarity metrics (such as cosine similarity) and complements rather than replaces relational and NoSQL databases.
+- Core data modeling rules carry over directly: chunks act as records, metadata acts as schema for filtering, source-document pointers provide referential integrity, and source documents remain the system of record.
+- Extensions like `pgvector` let teams store vectors alongside operational PostgreSQL tables, while Salesforce Data Cloud provides a native vector database for RAG grounding through the Einstein Trust Layer.
+- Keep vector indexes synchronized with document changes and treat embedding model upgrades as planned migrations because changing the model invalidates prior vector comparisons.
+
+</TLDR>
+
+## Deep Dive
+
+### The vocabulary
 
 Start with the pieces.
 
@@ -32,7 +41,7 @@ Start with the pieces.
 
 ![Vector search in two phases: build the index by chunking and embedding source documents, then answer a query by embedding it and running cosine similarity against the stored vectors.](</diagrams/data-architecture-for-ai-vector-databases-embeddings/1-vector-search-pipeline.png>)
 
-## Why a separate database for meaning
+### Why a separate database for meaning
 
 A relational database answers exact-match questions: "show me every account whose name equals Acme." A vector database answers meaning questions: "show me the policy passages related to 'what happens if a shipment is late?'" even when the documents never use the word "late."
 
@@ -42,7 +51,7 @@ The numbers explain the momentum. IBM reports that vector database adoption grew
 
 But here is the architect's correction to the hype: a vector database is not a replacement for your existing data systems. Coursera is explicit that vector databases complement relational and NoSQL systems rather than replace them, and that a hybrid approach, semantic search from the vector store plus the strengths of the relational engine, is where real systems land. [^2]
 
-## The same modeling discipline
+### The same modeling discipline
 
 This is the heart of the lesson. When you build a knowledge base, you are making the exact decisions you made in lesson 14, just with different names.
 
@@ -56,7 +65,7 @@ This is the heart of the lesson. When you build a knowledge base, you are making
 
 **Scaling and skew still bite.** A vector index is not magic. Approximate nearest neighbor indexes such as HNSW and IVFFlat trade a little accuracy for speed. [^6] Retrieval quality degrades when the index is stale, when chunks are poorly modeled, or when one source document dominates the store the way a parking-lot account dominates a data model. Same failure shapes, different engine.
 
-## pgvector: proof that it is one discipline
+### pgvector: proof that it is one discipline
 
 The clearest evidence that vector search belongs in the data architecture toolset, not a separate universe, is pgvector. It is an open-source extension for PostgreSQL that adds a vector data type, indexes, and similarity operators to the relational database. The project's own tagline is the thesis in six words: "store your vectors with the rest of your data." [^5]
 
@@ -78,7 +87,7 @@ Because the vectors live in Postgres, you keep everything you rely on in a relat
 
 Nothing about this is exotic. It is a column, an index, and an operator, sitting next to the rows you already manage. That is what the same modeling discipline looks like in practice.
 
-## Worked example: a field-services knowledge base
+### Worked example: a field-services knowledge base
 
 Bring lesson 14 back. That field-services company, technicians, services, sites, now wants a support agent that answers technician questions from its operations manuals and past service notes. Walk the data architecture.
 
@@ -96,7 +105,7 @@ Bring lesson 14 back. That field-services company, technicians, services, sites,
 
 ![The field-services knowledge base walkthrough in six decisions: choose the source of truth, define the chunk, model the metadata, map back to source, keep the index in sync, and decide where it lives.](</diagrams/data-architecture-for-ai-vector-databases-embeddings/3-field-services-knowledge-base.png>)
 
-## The Salesforce connection
+### The Salesforce connection
 
 You are studying for the Salesforce System Architect track, so tie this back to the platform. Salesforce Data Cloud ships a vector database. It unifies structured and unstructured data and transforms it into a vector embedding by calling an embedding model through the Einstein Trust Layer. [^8] Salesforce says this grounding of AI prompts against company data is what lets Einstein Copilot answer from your data rather than retraining the model, which it calls costly and complex. [^7]
 
@@ -104,11 +113,59 @@ The stated purpose matters for your architecture thinking. You do not retrain th
 
 An architect who understands lesson 14 can read that and see the familiar shape: a source of truth (the CRM and data lake), a derived index (the vector store), and a discipline for keeping them consistent. Salesforce just gives the pieces productized names.
 
-## The pitfall to avoid
+### Modeling a vector-backed AI knowledge base in five steps
 
-**Treating the vector database as an excuse to stop modeling.** The most common failure I see in AI data architecture is the assumption that because embeddings "just work," you can throw documents at a vector store and skip the design pass. You cannot. Without metadata you cannot filter or cite. Without source mapping you cannot trust or refresh. Without chunk modeling you retrieve noise. AWS and IBM describe the metadata and source mapping as core parts of the workflow, not optional extras. [^4] [^3]
+<Steps>
 
-A second, subtler pitfall: **forgetting the embedding model is a versioned dependency.** Change the embedding model and every stored vector becomes incomparable to new queries, because the semantic space moves. Re-embedding is a migration. Plan for it the way you plan for a schema change, with a backfill job and a cutover, not a hope.
+<Step title="Anchor the system of record outside the vector index">
+
+Leave authoritative manuals, notes, and structured records in the CRM or document store, treating the vector store strictly as a derived retrieval index.
+
+</Step>
+
+<Step title="Define chunk boundaries by unit of meaning">
+
+Split source documents into chunks that capture a complete procedure or topic without burying the answer in noise or stripping away surrounding context.
+
+</Step>
+
+<Step title="Model metadata schema and source pointers">
+
+Attach filtering fields such as document ID, section heading, product line, and update timestamp along with a referential mapping back to the original document so results can be filtered and cited.
+
+</Step>
+
+<Step title="Choose where vectors live based on stack and scale">
+
+Use relational extensions such as `pgvector` when vectors should sit beside existing SQL tables and joins, or use a dedicated vector database or Data Cloud when scale, hot ingestion, or Salesforce RAG grounding demands it.
+
+</Step>
+
+<Step title="Maintain sync jobs and plan embedding model migrations">
+
+Re-embed changed or new source documents continuously to prevent stale retrieval, and schedule full backfill migrations whenever the embedding model changes.
+
+</Step>
+
+</Steps>
+
+**How relational data modeling concepts map to vector stores**
+
+| Modeling discipline | Relational / Salesforce equivalent | Vector store equivalent | Why it matters |
+| --- | --- | --- | --- |
+| Record granularity | Object versus field boundary | Chunk boundary and size | Oversized chunks dilute retrieval; undersized chunks lose critical surrounding context |
+| Schema and filtering | Fields and `WHERE` clauses | Chunk metadata (document, section, product, timestamp) | Enables pre-filtering before vector ranking so irrelevant domains never enter the prompt |
+| Referential integrity | Foreign keys and relationships | Mapping from embedding back to source document | Supports verifiable citations, access boundaries, and replacing chunks when sources change |
+| Source of truth and scale | Authoritative table and skew control | Source documents plus sync jobs and balanced index density | Prevents stale answers, HNSW or IVFFlat degradation, and dominant-source skew |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating the vector database as an excuse to stop modeling.** Throwing raw documents into a vector store without chunk modeling, metadata schema, or source-document mapping leaves you unable to filter, cite, trust, or refresh retrieved passages. [^4] [^3]
+- **Forgetting that the embedding model is a versioned dependency.** Switching embedding models shifts the semantic space and makes newly embedded queries incomparable with previously stored vectors; treat model upgrades as planned backfill and cutover migrations.
+
+</Callout>
 
 ## Try it
 
@@ -121,6 +178,17 @@ Take a document you know, one or two pages of a real manual, contract, or policy
 5. If this store grew to a million chunks with a handful of source documents dominating, what would you watch for?
 
 If you answered all five, you modeled an AI data architecture. The fact that you never wrote a line of embedding code is the point. The discipline is not the engine.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Vector databases retrieve by semantic proximity using embeddings and similarity metrics, complementing relational and NoSQL databases in hybrid architectures rather than replacing them.
+- The same data modeling discipline applies to RAG systems: chunks define record granularity, metadata acts as queryable schema, and source mappings preserve referential integrity.
+- A vector store is always a derived index whose accuracy depends on synchronization with authoritative source documents and disciplined re-embedding whenever the embedding model version changes.
+- Tools like `pgvector` keep vectors inside PostgreSQL alongside relational joins and transactions, while Salesforce Data Cloud's vector database grounds Einstein Copilot via the Einstein Trust Layer without costly model retraining.
+
+</KeyTakeaways>
 
 ## What's next
 

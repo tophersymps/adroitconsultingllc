@@ -10,15 +10,24 @@ readTime: "15 min read"
 tags: [Salesforce, Architecture, Security, Apex]
 ---
 
-# Lesson 44: Security Review: OWASP for Apex, SOQL Injection, and Enforcing CRUD and FLS
-
 Lesson 11 built the sharing model and lesson 12 built the permission model, and both of them are configuration. An admin can read the org-wide defaults, the role hierarchy, the sharing rules, and the permission sets, and tell you what a user is allowed to see. Apex breaks that promise. Code runs with the platform's access rather than the user's, so a controller can hand a user data the declarative model says they cannot have, and nothing in the Setup UI will tell you it happened.
 
 That gap is what a security review is for. An external reviewer, a penetration tester, or an AppExchange reviewer reading your Apex is not judging whether the design is elegant. They are asking one short question: which user is this code running as, and what can that user reach through it?
 
 API version 67.0 moved the default answer in the right direction. A class compiled at 67.0 runs database operations in user mode and enforces sharing without being asked, and `WITH SECURITY_ENFORCED` does not compile at all. [^1] [^2] That helps, and it does not finish the job. User mode decides who gets an exception; it does not decide what your code does when access is denied, it does not sanitize a payload you deserialize from an untrusted source, and it does not apply to the classes still sitting at 66.0 or earlier in the same org. This lesson is the code-level half of the review: injection, access control, and the habits that keep both honest.
 
-## Define the terms first
+<TLDR>
+
+- Prevent SOQL injection with static bind variables or `Database.queryWithBinds()` for values, explicit metadata allowlists for object or field names, and typecasting for numbers and booleans.
+- Treat `with sharing` as row-level sharing only; enforce CRUD and FLS separately using `WITH USER_MODE`, `AccessLevel.USER_MODE`, `as user`, or `Security.stripInaccessible()` before DML.
+- Validate every `@AuraEnabled`, `@InvocableMethod`, `@RestResource`, and `global` entry point on the server, since UI visibility never blocks direct calls and API versions below 67.0 default to system mode.
+- Reject untrusted deserialized payloads without sanitization, replace hardcoded secrets with named credentials, log access denials without echoing sensitive data, and run Salesforce Code Analyzer plus restricted-user tests.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **OWASP Top 10**: the Open Worldwide Application Security Project's list of the most critical web application security risks. The current edition is the 2025 one, which introduced two new categories and two name changes. [^3]
 - **Injection**: a vulnerability class where untrusted data is interpreted as part of a command or query. In Apex, the relevant variant is SOQL injection, where a user controls a portion of a query. [^4]
@@ -34,7 +43,7 @@ API version 67.0 moved the default answer in the right direction. A class compil
 - **`Security.stripInaccessible`**: a method that removes fields the running user cannot access from records you hold in memory, returning them in an `SObjectAccessDecision` instead of throwing. [^9]
 - **Apex security review**: the code-level audit an ISV must pass before a managed package can be distributed, and the internal audit any org should run on its own custom code. [^10]
 
-## Where Apex lands on the OWASP Top 10
+### Where Apex lands on the OWASP Top 10
 
 The 2025 list reordered the categories rather than replacing them. Broken access control stayed at number one, injection dropped from third to fifth, and the two new entries were software supply chain failures and mishandling of exceptional conditions. [^3] Injection is still the category with the greatest number of associated CVEs, and every application tested in the data set was tested for some form of it. [^4] Two categories carry most of the Apex risk, and the rest show up in specific patterns:
 
@@ -50,7 +59,7 @@ The 2025 list reordered the categories rather than replacing them. Broken access
 
 The order matters less than the shape. Access control and injection are both "untrusted input reaches the interpreter" problems, one with the query parser as the interpreter and one with the database's permission engine as the thing being bypassed.
 
-## Injection, part one: the two shapes
+### Injection, part one: the two shapes
 
 Salesforce's own guidance splits SOQL injection into two types, because the protections differ. [^5] The first type is a user supplying an object or field name. The second is a user supplying a fragment of the query itself, typically part of a `WHERE` clause, where their input can break out of the quoted string context it was supposed to sit inside. One documented payload for the first type is a field name that arrives as `Name, Secret_Field__c WHERE Secret_Value__c > 1000000; --`, which asks for an extra field and adds a filter on it. [^5]
 
@@ -73,7 +82,7 @@ The amplifier is the execution context. Before API version 67.0, Apex database o
 
 ![Two shapes of SOQL injection side by side: a user-supplied field name that lands in the select list, and a user-supplied WHERE fragment that breaks out of its quoted string, each with its documented payload and the query it produces](</diagrams/security-review-owasp-apex-soql-injection-crud-fls/1-two-shapes-of-injection.png>)
 
-## Injection, part two: what actually closes it
+### Injection, part two: what actually closes it
 
 Four techniques are documented, and they are not interchangeable. [^5] [^11]
 
@@ -120,7 +129,7 @@ Two boundaries are worth stating as rules rather than techniques. Never let a us
 
 ![Map from what an untrusted user is allowed to supply to the control that closes it: a bind variable for a WHERE value, queryWithBinds for a query assembled at runtime, an allowlist for a field or object name, typecasting for numbers and booleans, and no execution in Apex at all for anything else](</diagrams/security-review-owasp-apex-soql-injection-crud-fls/2-which-control-closes-which-slot.png>)
 
-## Why `with sharing` is not access control
+### Why `with sharing` is not access control
 
 The single most common review finding is a class that declares `with sharing` and is treated as secure. It is not, because sharing and permissions are different layers that answer different questions. [^6] [^7]
 
@@ -134,7 +143,7 @@ A `with sharing` query on Contact returns the contacts the user can see, includi
 
 The historical context explains the tooling. Apex ran in system context by default, so the platform's own guidance was to check permissions before querying, field by field, with calls like `Schema.sObjectType.Contact.fields.Email.isAccessible()`. [^7] That works and it scales badly: it is verbose, it is easy to get wrong in the one branch nobody reviewed, and it becomes unmaintainable in a class with an inner query. The Spring '20 release replaced most of that boilerplate with `WITH SECURITY_ENFORCED` in the query and `Security.stripInaccessible()` around records in memory. [^9] User mode then folded CRUD, FLS, and sharing into a single declaration on the operation itself. [^8]
 
-## The four enforcement tools, and when each one is right
+### The four enforcement tools, and when each one is right
 
 **1. `WITH USER_MODE` (or `WITH SYSTEM_MODE`).** The clause goes on the query and the operation behaves as the running user, checking object permissions, FLS, and sharing together. It also handles polymorphic fields such as `Owner` and `Task.whatId`, checks the `WHERE` clause as well as the select list, and reports every field-level violation rather than only the first. If access is missing, the query raises an exception. [^1] [^8]
 
@@ -167,7 +176,7 @@ A useful default: user mode everywhere, system mode as an exception you can name
 
 ![Four enforcement tools compared by where each one sits and what happens on missing access: WITH USER_MODE raises, WITH SECURITY_ENFORCED no longer compiles at API 67.0, Security.stripInaccessible strips the fields and returns the records, and AccessLevel declares user or system mode at the write](</diagrams/security-review-owasp-apex-soql-injection-crud-fls/4-four-enforcement-tools.png>)
 
-## The sharing keyword is a code contract
+### The sharing keyword is a code contract
 
 The sharing keyword is not a documentation habit. It decides, per class, whether the sharing model applies:
 
@@ -178,7 +187,7 @@ The sharing keyword is not a documentation habit. It decides, per class, whether
 
 Two behaviours make this a code-level review item rather than a checkbox. First, the sharing setting of the class where a method is defined is what applies, not the setting of the class that calls it, so a `without sharing` helper called from a `with sharing` controller runs without sharing. [^7] Second, an `@AuraEnabled` method is an entry point the client can call directly, whatever the component's UI does, so hiding a button is presentation and not authorization. [^6] Triggers are the documented exception to the keyword game: a trigger cannot declare a sharing or access mode, which is why the handler class it delegates to is where you settle the access question. [^1] [^2]
 
-## Worked example: the account search screen
+### Worked example: the account search screen
 
 A Lightning search screen shipped two releases ago. It calls one Apex method, it declares `with sharing`, and it passes review in the org because the reviewers are the same team that wrote it. An external reviewer reads the code and returns four findings. Here is the walk-through an architect would run.
 
@@ -228,7 +237,7 @@ The allowlist handles the name, the bind variable handles the value, the access 
 
 ![The account search screen as a findings-to-controls map: system-mode execution context, injection through the field name and the term, no access control on the read, and an unbounded result set, each answered by the control added in the fixed method](</diagrams/security-review-owasp-apex-soql-injection-crud-fls/5-worked-example-findings-to-controls.png>)
 
-## The rest of the OWASP surface you still have to check
+### The rest of the OWASP surface you still have to check
 
 Apex reviews rarely stop at injection and access control. These are the patterns that show up next, in the order they tend to appear in findings:
 
@@ -240,33 +249,72 @@ Apex reviews rarely stop at injection and access control. These are the patterns
 
 For ISV work there is a process layer on top of all of this: a managed package must pass the security review, which requires a Code Analyzer scan submitted with the review, a Checkmarx Source Code Scanner run for any submission containing a package or component, and dynamic testing of any external endpoints that run outside the platform. [^12]
 
-## The review sequence
+### The review sequence
 
 When an architect is handed an org, a package, or a finding, this is a workable order:
 
-1. Establish the execution context of every class involved: API version, sharing keyword, and whether the database operations are user mode or system mode.
-2. Trace untrusted input to the interpreter. Every string that reaches `Database.query`, `Database.queryWithBinds`, `Search.query`, or a `Database.getQueryLocator` call, and where each fragment came from.
-3. Confirm access enforcement on every read and write that returns or receives user-visible data: `WITH USER_MODE`, `AccessLevel.USER_MODE`, or `stripInaccessible`.
-4. Check the entry points. Every `@AuraEnabled`, `@InvocableMethod`, `@RestResource`, and `global` method is reachable without your UI.
-5. Check the sharing boundary: which class crosses it, whether the crossing is deliberate, and where the authorization check sits relative to it.
-6. Check the payloads: deserialized records, callout responses, and anything else that arrives from outside the platform.
-7. Run Code Analyzer, fix what is real, and document what is a false positive.
+<Steps>
 
-## The pitfalls
+<Step title="Establish execution context">
 
-**Reading `with sharing` as a security control.** It enforces row-level sharing only. A `with sharing` query still returns fields the user cannot read and objects they have no permission to see, unless CRUD and FLS are enforced separately. [^6]
+Check every involved class's API version, sharing keyword, and whether database operations run in user mode or system mode.
 
-**Believing `escapeSingleQuotes` is a general fix.** It escapes single quotes. In a query with no quoted string to escape, it is a no-op, which is what the typecasting exercise in the Secure Server-Side Development module demonstrates by removing it. [^11]
+</Step>
 
-**Confusing injection prevention with access control.** A bind variable stops an attacker from rewriting your query. It does nothing about the fact that the query runs in system mode and returns fields the user cannot see. The two fixes are independent and both are required. [^1] [^5]
+<Step title="Trace untrusted input to query interpreters">
 
-**Using `stripInaccessible` and then ignoring the result.** The method removes fields rather than raising, so a caller that does not check `getRemovedFields()` or `getModifiedIndexes()` will happily write a record with the stripped fields silently absent. That is sometimes correct, and it is never accidental. [^9]
+Follow every string reaching `Database.query`, `Database.queryWithBinds`, `Search.query`, or `Database.getQueryLocator` back to its origin and verify bind variables or allowlists.
 
-**Trusting tests for security.** Apex tests run as a user with broad access, so a suite that passes proves the code path works, not that a restricted user gets a restricted answer. The Summer '26 migration guidance makes the same point from the other direction: existing coverage was written against the old system-mode defaults and does not validate the new ones. [^2]
+</Step>
 
-**Trusting the client.** Hiding a button, disabling a field, or gating a component is presentation. The Apex method behind it is callable, and the review starts there. [^6]
+<Step title="Confirm CRUD and FLS enforcement on reads and writes">
 
-**Sanitizing after the write.** `stripInaccessible` belongs before the DML, on the records you are about to save, not on the response you send back.
+Verify that every operation returning or receiving user-visible data enforces `WITH USER_MODE`, `AccessLevel.USER_MODE`, `as user`, or `Security.stripInaccessible()` before DML.
+
+</Step>
+
+<Step title="Audit public entry points and sharing boundaries">
+
+Inspect every `@AuraEnabled`, `@InvocableMethod`, `@RestResource`, and `global` method as directly callable without the UI, and verify whether any crossing into `without sharing` is intentional.
+
+</Step>
+
+<Step title="Inspect payloads and callout responses">
+
+Verify deserialized records, client-shaped objects, and external callout responses are validated and stripped of unauthorized fields before database writes.
+
+</Step>
+
+<Step title="Run static analysis and restricted-user tests">
+
+Run Salesforce Code Analyzer, resolve real findings, document false positives, and add Apex tests running as a minimally permissioned user.
+
+</Step>
+
+</Steps>
+
+**Apex access-enforcement tools compared**
+
+| Enforcement tool | Where it applies | Behavior on missing access |
+| --- | --- | --- |
+| `WITH USER_MODE` | SOQL queries (including `WHERE` and polymorphic fields) | Checks CRUD, FLS, and sharing together and throws on all field violations |
+| `WITH SECURITY_ENFORCED` | Legacy SOQL queries before API version 67.0 | Checks read CRUD/FLS and throws; fails to compile at API version 67.0+ |
+| `Security.stripInaccessible()` | In-memory `SObject` lists before writes or UI rendering | Strips inaccessible fields and returns an `SObjectAccessDecision` without throwing |
+| `AccessLevel` / `as user` / `as system` | DML statements and `Database` methods | Explicitly declares user mode or documented system mode at the write |
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Reading `with sharing` as a security control.** It enforces row-level sharing only. A `with sharing` query still returns fields the user cannot read and objects they have no permission to see, unless CRUD and FLS are enforced separately. [^6]
+- **Believing `escapeSingleQuotes` is a general fix.** It escapes single quotes. In a query with no quoted string to escape, it is a no-op, which is what the typecasting exercise in the Secure Server-Side Development module demonstrates by removing it. [^11]
+- **Confusing injection prevention with access control.** A bind variable stops an attacker from rewriting your query. It does nothing about the fact that the query runs in system mode and returns fields the user cannot see. The two fixes are independent and both are required. [^1] [^5]
+- **Using `stripInaccessible` and then ignoring the result.** The method removes fields rather than raising, so a caller that does not check `getRemovedFields()` or `getModifiedIndexes()` will happily write a record with the stripped fields silently absent. That is sometimes correct, and it is never accidental. [^9]
+- **Trusting tests for security.** Apex tests run as a user with broad access, so a suite that passes proves the code path works, not that a restricted user gets a restricted answer. The Summer '26 migration guidance makes the same point from the other direction: existing coverage was written against the old system-mode defaults and does not validate the new ones. [^2]
+- **Trusting the client.** Hiding a button, disabling a field, or gating a component is presentation. The Apex method behind it is callable, and the review starts there. [^6]
+- **Sanitizing after the write.** `stripInaccessible` belongs before the DML, on the records you are about to save, not on the response you send back.
+
+</Callout>
 
 ## Try it
 
@@ -278,6 +326,17 @@ A consultant hands you an Apex REST resource that a partner integration posts to
 4. The empty catch returns success. Why is that worse than returning an error? *(It reports success for a write that did not happen, and it suppresses the access-denial signal that would have revealed the attempt. Failing open is its own OWASP category.)* [^3]
 5. Where does the request body stop being untrusted? *(Only after validation and access stripping. Deserialization into typed Apex objects does not sanitize anything.)* [^9]
 6. What tool would have flagged findings 2 and 4 before the review did? *(Salesforce Code Analyzer, which includes engines for CRUD and FLS issues and runs in minutes.)* [^10]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Close SOQL injection at the interpreter boundary using bind variables or `Database.queryWithBinds()` for values, explicit allowlists for object and field names, and typecasting for numeric or boolean parameters.
+- Enforce CRUD, FLS, and sharing explicitly on every user-facing read and write (`WITH USER_MODE`, `AccessLevel.USER_MODE`, `as user`, or `Security.stripInaccessible()` before DML), because `with sharing` alone governs only record rows.
+- Audit every `@AuraEnabled`, `@InvocableMethod`, `@RestResource`, and `global` entry point, checking API version defaults, deserialized inputs, named credentials for secrets, and fail-closed exception handling.
+- Validate security posture with restricted-user Apex tests and Salesforce Code Analyzer scans rather than relying on admin-context test suites.
+
+</KeyTakeaways>
 
 ## What's next
 
