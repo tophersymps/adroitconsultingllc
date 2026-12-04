@@ -10,11 +10,19 @@ readTime: "11 min read"
 tags: [Salesforce, Architecture, Integration, Web Development, Project Management]
 ---
 
-# Lesson 28: High-Volume Event Patterns: Streaming, Pacing, and Platform Event Limits
-
 Lesson 7 taught you the two vehicles on the Salesforce event bus: Platform Events for business intent and Change Data Capture for record state. Lesson 27 locked down the security around integrations. This lesson is about what happens when the volume stops being a trickle. A few hundred events a day is a design problem you solve with a trigger and a Flow. A few hundred thousand an hour is a different animal. The event bus is a shared, multitenant resource with hard allocations, and the architect's job at that scale is to keep the flood from becoming a failure. That means three disciplines: streaming, pacing, and knowing the limits cold.
 
-## Define the terms
+<TLDR>
+
+- Stream high-volume Platform Events and Change Data Capture externally with the **Pub/Sub API** (gRPC/HTTP2 with binary Avro) instead of CometD long-polling or scheduled polling, and store `ReplayId` to catch up within the **72-hour** bus retention window.
+- Budget both rolling limits separately: **250,000 events/hour** default publishing (50,000 on Developer, 275,000 with the add-on) and **50,000 delivered per 24 hours** on Performance/Unlimited (25,000 Enterprise, 10,000 Developer), counted **per external subscriber** and shared with CDC.
+- Keep high-volume streams inside limits by **filtering** custom channels before delivery, **batching** related events into single `EventBus.publish` or composite calls to preserve order, and monitoring `PlatformEventUsageMetric`.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Streaming**: delivering event messages to subscribers as they are published, rather than having subscribers poll for changes. The subscriber holds an open connection and receives messages in near real time. [^1]
 - **Pacing**: deliberately controlling the rate at which events are published and consumed so the system stays inside its allocations and its subscribers can keep up. [^2]
@@ -22,7 +30,7 @@ Lesson 7 taught you the two vehicles on the Salesforce event bus: Platform Event
 - **Platform event allocation**: a hard cap on how many event messages an org can publish or deliver in a given window, enforced to protect the multitenant service. [^2]
 - **Replay ID**: a value Salesforce assigns to each received event message and persists in the event bus, so a subscriber can resume from a stored position after a disconnect. [^1]
 
-## Streaming: the connection that never closes
+### Streaming: the connection that never closes
 
 The older way to get data out of Salesforce is polling: your integration asks "anything new?" on a schedule. Streaming replaces that with a push model. The subscriber subscribes to a channel, and Salesforce delivers messages as they arrive. The two client families are CometD (the Bayeux protocol used by the Streaming API and the `empApi` Lightning component) and the Pub/Sub API. [^2]
 
@@ -32,7 +40,7 @@ The streaming model also changes how you think about delivery. A subscriber that
 
 ![The streaming model in one view: polling asks for changes on a schedule while streaming pushes each event over an open connection, the event bus holds messages for 72 hours while a subscriber is down, and a stored Replay ID lets the subscriber resume and catch up after a disconnect](</diagrams/high-volume-event-patterns-streaming-pacing-platform-event-limits/1-streaming-model.png>)
 
-## Pacing: matching the rate to the road
+### Pacing: matching the rate to the road
 
 Pacing is the discipline that keeps a high-volume design alive. The event bus has two rolling limits, an hourly publishing limit and a 24-hour delivery limit, and both are enforced. [^2] Pacing means you design the publish rate so you never trip them, and you design the consumer so it can absorb what the bus sends.
 
@@ -42,7 +50,7 @@ The ordering rules are the part that bites. If you publish multiple events in on
 
 On the consumption side, pacing is about not letting the subscriber fall behind. Even though Apex triggers, flows, and Process Builder processes do not count against the delivery allocation, their processing rate depends on how long each event takes to handle and how many arrive. [^2] A slow subscriber on a fast stream falls behind, and the gap between the tip of the stream and where the subscriber is processing grows. The fix is to keep subscriber work small, batch where you can, and treat the stream as a queue you drain rather than a firehose you try to drink from.
 
-## Platform event limits: the numbers that decide the design
+### Platform event limits: the numbers that decide the design
 
 The limits are the load-bearing wall of any high-volume design, so an architect needs them exact. The default allocations are enforced to ensure fair sharing of resources in the multitenant environment and to protect the service. [^2]
 
@@ -60,7 +68,7 @@ The recovery path is built on the rolling window and replay. When a subscriber h
 
 **The other limits.** Two more numbers shape the design. The maximum event message size is 1 MB, and an event object with hundreds of custom fields or many long text area fields can hit it, in which case the publishing call gets an error. [^2] And the maximum number of concurrent CometD clients across all channels and event types is 2,000 on Performance and Unlimited, 1,000 on Enterprise, and 20 on Developer. [^2] The `empApi` component consumes this allocation like any CometD client, and each logged-in user counts as one client, though multiple browser tabs for one user share a single connection. [^2]
 
-## The concrete pattern: filter, batch, monitor
+### The concrete pattern: filter, batch, monitor
 
 Three habits keep a high-volume design inside its limits.
 
@@ -70,7 +78,7 @@ Three habits keep a high-volume design inside its limits.
 
 **Monitor against the allocation.** Proactively monitor event usage rather than discovering a limit breach at 3 a.m. You can check publishing and delivery usage in Setup, via the REST API, or by querying `PlatformEventUsageMetric`. [^2] With enhanced usage metrics you can break usage down by event name, client ID, event type, and usage type, and get data by daily, hourly, and 15-minute segments. [^2] Monitoring is what turns a limit from a surprise into a number you watch.
 
-## Worked example: a telemetry flood on an Unlimited org
+### Worked example: a telemetry flood on an Unlimited org
 
 A connected-device company streams telemetry from Salesforce to a data warehouse. Each device reports state changes, and the org publishes a `Device_State_Change__e` platform event for every change. The architect designs for a peak of 200,000 events an hour.
 
@@ -84,9 +92,50 @@ A connected-device company streams telemetry from Salesforce to a data warehouse
 
 ![The telemetry-flood design walkthrough: choose the Pub/Sub transport, hold 200,000 events an hour under the 250,000 publishing cap, watch the 50,000 delivery pool shared with CDC, filter the stream with a custom channel, batch publishes in one call, plan recovery via stored Replay ID, and monitor PlatformEventUsageMetric before the pool is exhausted](</diagrams/high-volume-event-patterns-streaming-pacing-platform-event-limits/3-telemetry-scenario.png>)
 
-## The pitfall to avoid
+### Designing high-volume event streams in five steps
 
-**Treating the delivery allocation as a per-event budget instead of a per-subscriber budget.** The classic failure is an org that adds a second subscriber "because it is just one more consumer" and then watches the delivery limit trip, because every event delivered to every subscriber counts against the same pool. [^2] The second classic failure is assuming request order equals delivery order across separate publish calls, which breaks any consumer that applies events in arrival order. [^1] The fixes are the pattern above: filter streams so each subscriber only gets what it needs, batch related publishes to preserve order, and monitor usage against the allocation so a breach is a watched number, not a surprise.
+<Steps>
+
+<Step title="Select the Pub/Sub API for external high-volume streams">
+
+Use the gRPC/HTTP2 Pub/Sub API with binary Avro messages for external infrastructure instead of polling or CometD long-polling. [^2] [^4]
+
+</Step>
+
+<Step title="Size hourly publish volume and batch related events">
+
+Stay under the 250,000/hour publishing cap (50,000 Developer, 275,000 with add-on), and group ordered events into single `EventBus.publish` or REST composite calls. [^1] [^2]
+
+</Step>
+
+<Step title="Budget per-subscriber delivery across Platform Events and CDC">
+
+Multiply expected events by the number of external subscribers, add CDC volume sharing the same rolling 24-hour pool, and filter streams on custom channels before delivery. [^2]
+
+</Step>
+
+<Step title="Design Replay ID checkpointing for recovery">
+
+Persist the last received Replay ID on every subscriber so clients disconnected by network drops or rolling delivery caps can resume within the 72-hour retention window. [^1] [^2]
+
+</Step>
+
+<Step title="Monitor PlatformEventUsageMetric continuously">
+
+Query `PlatformEventUsageMetric` (or check Setup and REST API metrics) across 15-minute, hourly, and daily windows to catch surges before hitting `LIMIT_EXCEEDED` or subscription disconnects. [^2]
+
+</Step>
+
+</Steps>
+
+**High-volume platform event allocations and failure modes**
+
+| Allocation | Default limit | Who counts and what happens when exceeded |
+| --- | --- | --- |
+| Hourly publishing | 250,000/hr (Perf/Unlimited and Ent/Pro with API add-on); 50,000 Developer; 275,000 with add-on | Counts all publish paths; REST/SOAP/Bulk also spend daily API requests; exceeding fails immediately with `LIMIT_EXCEEDED` without queuing [^2] |
+| 24-hour external delivery | 50,000 (Perf/Unlimited); 25,000 Enterprise; 10,000 Developer | Shared with CDC and counted per subscriber (Pub/Sub API, CometD, `empApi`, event relays); Apex/Flow do not count; exceeding disconnects with CometD `403` or Pub/Sub limit error [^2] |
+| Event message size | 1 MB maximum per event message | Triggered by objects with hundreds of custom fields or many long text area fields; exceeding returns a publish error [^2] |
+| Concurrent CometD clients | 2,000 (Perf/Unlimited); 1,000 Enterprise; 20 Developer | Includes `empApi` across all channels; one client per logged-in user (multiple browser tabs share one connection) [^2] |
 
 ## Try it
 
@@ -94,6 +143,28 @@ A connected-device company streams telemetry from Salesforce to a data warehouse
 2. Your Unlimited org publishes 60,000 events an hour and delivers them to two external subscribers. Which allocation is at risk, and why? *(Answer: the delivery allocation, because it is 50,000 per 24 hours and is counted per subscriber, so two subscribers double the usage against the same pool.)* [^2]
 3. You publish three events in one call and three more in a second call a second later. Can you rely on all six arriving in order? *(Answer: no. Order is guaranteed within each publish call, but not across separate requests, because different application servers can process them at different speeds.)* [^1]
 4. A nightly ETL publishes 300,000 events in one hour on an Enterprise org. What happens, and what is the fix? *(Answer: the publish call fails with `LIMIT_EXCEEDED` because the hourly publishing allocation is 250,000; the events are not queued. Fix: spread the load across hours, filter what is published, or purchase an add-on.)* [^2]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating the delivery allocation as a per-event budget instead of a per-subscriber budget.** Every external subscriber multiplies usage against the same rolling 24-hour pool shared with CDC, so adding "just one more consumer" can trigger CometD `403` or Pub/Sub `limit.exceeded` disconnects. [^2]
+- **Assuming request order equals delivery order across separate publish calls.** Order is guaranteed only within a single batched publish call; separate requests can be processed by different application servers out of order, so batch related events or embed ordering fields in the payload. [^1]
+- **Treating publish call success as already persisted on the bus.** High-volume events are queued asynchronously with at-least-once writes, while exceeding the hourly publishing limit fails immediately with `LIMIT_EXCEEDED` and never queues the batch. [^1] [^2]
+- **Forgetting that REST, SOAP, and Bulk publishes also spend daily API requests.** Publishing via Pub/Sub API, Apex, flows, or processes avoids consuming daily API request allocations, whereas REST, SOAP, and Bulk API calls spend both budgets. [^2]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Use the gRPC/HTTP2 Pub/Sub API for high-volume external streaming and pair it with stored Replay IDs to recover missed events within the 72-hour event bus retention window.
+- Publish limits (250,000/hour default on Performance/Unlimited) fail fast with `LIMIT_EXCEEDED`, whereas external delivery limits (50,000/24 hours default) are counted per subscriber, shared with CDC, and disconnect clients until the rolling window clears.
+- On-platform subscribers (Apex triggers, flows, and Process Builder) do not consume external delivery allocations, though slow handlers can still fall behind the stream tip.
+- Keep high-volume architectures healthy by filtering streams on custom channels before delivery, batching ordered publishes into single calls, and alerting on `PlatformEventUsageMetric`.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -10,13 +10,22 @@ readTime: "11 min read"
 tags: [Salesforce, Architecture, Performance, RAG]
 ---
 
-# Lesson 24: Performance: Query Optimization, Selective SOQL, Indexes, and Caching
-
 Lesson 23 gave you the observability layer: debug logs, Event Monitoring, health checks, and alerts. Those tools tell you a query is slow after it happens. This lesson is about stopping the slowness before it starts. Lesson 17 handed you the volume toolkit: archiving, big objects, skinny tables, and an indexing strategy. This lesson is the craft underneath that toolkit. It answers the question that decides whether any of it pays off: how does Salesforce decide whether a query is cheap, and what can you write, measure, and cache so the cheap path is the one that runs?
 
 The core fact to internalize is that the database's own optimizer cannot do its job on Salesforce's multitenant tables. The Lightning Platform query optimizer steps in to fill that gap. It decides which index, if any, drives a query, which table drives a join, and how to order the rest to minimize database I/O. [^1] Everything in this lesson is about giving that optimizer what it needs: a selective filter on an indexed field. When you do, the optimizer narrows the read. When you do not, it has no choice but a full scan. Those are the two outcomes, and almost every performance problem in this domain is a failure to pick the first one.
 
-## Define the terms first
+<TLDR>
+
+- Give the Lightning Platform query optimizer at least one selective filter on an indexed field: standard indexes generally require matching under 30% of the first million records (under 15% after), while custom indexes require under 10% (under 5% after, capped around 333,000 records).
+- Avoid negative operators (`!=`, `NOT CONTAINS`, `NOT STARTS WITH`), leading wildcards, or `OR` branches over non-selective fields; remember non-selective SOQL on objects over 200,000 records can be terminated.
+- Measure field cardinality with `GROUP BY ROLLUP` or grouped counts and verify with Developer Console's Query Plan before requesting custom indexes or External ID indexes.
+- Skip repeated queries altogether for stable, frequently read data using Platform Cache (`Cache.Session` up to 8 hours, `Cache.Org` up to 48 hours, 10 MB Enterprise / 30 MB Unlimited & Performance, 100 KB per item) wrapped in `Cache.CacheBuilder`.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **Selective query**: a query with at least one filter on an indexed field where that filter reduces the result set below a system-defined threshold. Selectivity is the single concept that decides whether the optimizer uses an index. [^2] [^7]
 - **Selectivity**: the fraction of records a filter condition matches. The smaller the fraction, the more selective the filter, and the more likely the optimizer will use an index rather than scan the table. [^2]
@@ -27,7 +36,7 @@ The core fact to internalize is that the database's own optimizer cannot do its 
 - **Cache hit and cache miss**: a hit is a read satisfied from the cache without running the underlying query; a miss is a read that returns nothing and forces you to load and store the value. [^3] [^6]
 - **Time to live (TTL)**: how long a cached value lives before it expires, which you assign when you put the value in. [^4]
 
-## How the optimizer decides: selectivity and indexes
+### How the optimizer decides: selectivity and indexes
 
 The optimizer does not use an index just because one exists. It consults statistics about the distribution of data in each index and runs a pre-query to decide whether using the index would actually speed things up. [^2] The rule it applies is a pair of thresholds, and they are worth memorizing because they come up in every LDV review.
 
@@ -39,7 +48,7 @@ Two more facts matter. The platform maintains indexes by default on common stand
 
 ![The optimizer uses an index only when a filter is selective: standard fields need under 30 percent on the first million records and under 15 percent after, custom fields under 10 and 5, with AND forgiving and OR the expensive operator.](</diagrams/performance-query-optimization-selective-soql-indexes-caching/1-selectivity-thresholds.png>)
 
-## Writing SOQL the optimizer will use
+### Writing SOQL the optimizer will use
 
 Now the craft. You cannot control the optimizer, but you can control the shape of the query you hand it. The first rule is to filter on an indexed field. A query is only selective when one of its filters is on an indexed field and that filter pulls the result set below the threshold. [^7] If you filter on a field with no index at all, you have already lost the cheap path, no matter how tight the filter is.
 
@@ -51,7 +60,7 @@ There is a hard floor under all of this. Salesforce may terminate non-selective 
 
 ![Three rules shape a selective query: filter on an indexed field, avoid the negative operators that drop the index, and write two selective filters so the optimizer narrows the read.](</diagrams/performance-query-optimization-selective-soql-indexes-caching/2-writing-selective-soql.png>)
 
-## Measure, then index
+### Measure, then index
 
 The optimizer's own statistics are the ground truth, and you can read them with a simple query. To learn the distribution of values in a field, run a grouped count against the object. For a picklist like StageName, the docs' example is a `GROUP BY ROLLUP` over the field, which returns the record count for every value plus the total for the object. [^1] From that you know immediately whether a filter on one value is selective against the threshold. For a date field, the same idea works grouped by week and year, so you can see whether, say, a `CloseDate = THIS_WEEK` filter is cheap. [^1]
 
@@ -63,7 +72,7 @@ A custom index is created through Salesforce Customer Support or deployed as met
 
 Finally, use the Query Plan view in the Developer Console to check your work. The optimizer's behavior can change without notice as Salesforce tunes it, so the docs advise tuning non-selective queries based on what the query plan actually reports rather than assuming. [^7] The plan tells you directly whether the optimizer would use an index for your query, and that is the check that keeps you from shipping a guess.
 
-## Caching: skip the query entirely
+### Caching: skip the query entirely
 
 A selective query with the right index is fast. Caching is the layer above that: instead of making the query fast, you stop running it. Platform Cache stores frequently used session and org data in a distributed in-memory cache so you do not have to recompute or re-query it, and it isolates that cache space so one application cannot steal capacity from another. [^3] It is the right lever for values that are read far more often than they change and where a slightly stale copy is acceptable.
 
@@ -77,7 +86,7 @@ A cache is only as correct as its miss handling. The documented best practice is
 
 Choose what you cache by asking whether recomputation is expensive and the data is stable. A lookup table that changes weekly, a set of account entitlements that updates rarely, or a computed configuration value that every request touches are all good candidates. A per-user, per-moment value is a bad candidate; you would burn the cache and still miss. And remember the memory limit. With 10 MB in an Enterprise org, you are not caching large result sets. You are caching the small, hot, stable values that would otherwise be recomputed on every request.
 
-## Worked example: a slow Case dashboard
+### Worked example: a slow Case dashboard
 
 A field service org runs a dashboard that shows open Cases grouped by territory, sorted by last activity date. The dashboard used to be instant. Now, with 3 million Cases and 2.4 million of them closed, it takes minutes and occasionally times out. The architect's plan:
 
@@ -92,11 +101,56 @@ The result: the dashboard query is now selective and uses an index, so the scan 
 
 ![The six fix steps follow the measure-then-index method: identify the slow query, check it against the query plan, measure selectivity with a grouped count, index only the selective territory field, use a two-column index for the sort, and cache the stable lookup lists.](</diagrams/performance-query-optimization-selective-soql-indexes-caching/4-worked-example-case-dashboard.png>)
 
-## The pitfall to avoid
+### The pitfall to avoid
 
 **Assuming an indexed field means an indexed query.** Two failures share this root. The first is writing a filter on an indexed field with an operator the optimizer will not use. `Name != ''` is on an indexed field and is still non-selective, because it matches nearly everything and uses a negative operator. [^7] The field was never the problem. The operator and the selectivity were. The second failure is indexing a low-cardinality field and declaring victory, when the optimizer bypasses it because the filter matches too much of the table. [^2]
 
 The reverse failure lives in the cache. **Caching without a TTL plan, or caching values that change under you.** Platform Cache evicts by least recently used behavior and has hard size limits. [^4] [^5] If you put values with a long TTL into a tiny partition, or you cache data that your own code mutates elsewhere, you get stale reads and silent evictions. Cache the values that are genuinely stable, size the partition to the data, and let the TTL do the rest.
+
+### The query optimization sequence in five steps
+
+<Steps>
+
+<Step title="Inspect the slow query in Query Plan">
+
+Run the suspect SOQL query through Developer Console's Query Plan to see whether the optimizer selects an index or falls back to a full table scan.
+
+</Step>
+
+<Step title="Measure filter cardinality before indexing">
+
+Run a `GROUP BY ROLLUP` or date-grouped count to verify that target filter values sit below the optimizer's selectivity thresholds (30%/15% standard, 10%/5% custom).
+
+</Step>
+
+<Step title="Rewrite non-selective operators and compound clauses">
+
+Replace negative operators (`!=`, `NOT CONTAINS`, `NOT STARTS WITH`) and broad `OR` branches with positive filters on indexed fields, combining multiple selective `AND` conditions where possible.
+
+</Step>
+
+<Step title="Add custom, External ID, or two-column indexes selectively">
+
+Verify field eligibility (excluding long/rich text, multi-select picklists, binary, or non-deterministic formulas), mark eligible keys as External ID or request a Support custom index, and use two-column indexes for filter-plus-sort patterns.
+
+</Step>
+
+<Step title="Move hot stable lookups into Platform Cache">
+
+Store frequently read, slow-changing lookups in a dedicated `Cache.Org` or `Cache.Session` partition within the 100 KB item and 10 MB / 30 MB org limits, using `Cache.CacheBuilder` for safe miss handling.
+
+</Step>
+
+</Steps>
+
+**Indexing and Platform Cache options compared**
+
+| Mechanism | Threshold or capacity | Best use & constraint |
+| --- | --- | --- |
+| Standard field index | Selective under ~30% of first 1M rows and ~15% after | Automatic on Id, Name, CreatedDate, SystemModstamp, RecordTypeId, Division, Email (Contact and Lead), and foreign keys |
+| Custom / External ID index | Selective under ~10% of first 1M rows and ~5% after (max ~333k rows) | Custom fields via Support or External ID (auto number, email, number, text); excludes nulls by default |
+| Two-column custom index | Same custom-index selectivity rules across filter + sort pair | Ideal when a query filters on one custom field and sorts on a second (such as territory + activity date) |
+| Platform Cache (`Session` / `Org`) | 10 MB Enterprise, 30 MB Unlimited/Performance; 100 KB max item; 8h / 48h max TTL | Skips SOQL for stable hot data; requires `Cache.CacheBuilder` and LRU eviction / TTL planning |
 
 ## Try it
 
@@ -107,6 +161,28 @@ A logistics org has a custom object, `Shipment__c`, with 5 million records. A tr
 3. The `Status != 'Delivered'` pattern is the hot path, but the field is low-cardinality. Can a custom index fix it? *(No. A negative operator and a low-cardinality filter are exactly the cases where a custom index is typically not used.)* [^7] [^2]
 4. What is the better rewrite? *(Filter on the selective indexed field, for example a carrier field or an activity date that narrows the set, and express the desired state with a positive condition rather than a negation.)* [^7]
 5. The dashboard rereads a stable list of shipment routes on every load. Where does that list belong? *(Platform Cache, in an org partition with a sensible TTL, read through CacheBuilder so a miss loads it once.)* [^3] [^6]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Assuming an indexed field guarantees an indexed query.** Filtering an indexed field with negative operators like `Name != ''` or broad matches makes the query non-selective and forces a full scan, risking query termination past 200,000 records. [^7]
+- **Requesting indexes on low-cardinality fields.** Indexing a two-value status field wastes effort because the optimizer ignores indexes whose filters match above the selectivity threshold. [^2]
+- **Filtering for null values without explicit index support.** Standard custom indexes exclude null values by default, so queries checking for empty values do not use the index unless Support rebuilds it to include nulls. [^2]
+- **Caching volatile data or neglecting miss handling and TTLs.** Writing large sets into tiny partitions, skipping `Cache.CacheBuilder`, or setting mismatched TTLs causes stale reads and silent LRU evictions. [^4] [^5]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- The Lightning Platform query optimizer relies on selective filters over indexed fields (30%/15% standard, 10%/5% custom) and may terminate non-selective SOQL on objects with more than 200,000 records.
+- Positive operators, multiple narrowing `AND` clauses, and avoiding broad `OR` or negative filters (`!=`, `NOT CONTAINS`, `NOT STARTS WITH`) keep queries on the index path.
+- Always measure distribution via `GROUP BY ROLLUP` and inspect Developer Console's Query Plan before requesting custom, External ID, or two-column indexes.
+- Platform Cache eliminates repeated queries for small, stable, frequently read data when scoped into partitions within 10 MB / 30 MB limits and accessed through `Cache.CacheBuilder`.
+
+</KeyTakeaways>
 
 ## What's next
 

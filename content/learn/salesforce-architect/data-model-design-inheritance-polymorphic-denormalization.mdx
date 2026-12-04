@@ -10,13 +10,22 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, Data]
 ---
 
-# Lesson 34: Data Model Design: Inheritance, Polymorphic Relationships, and Denormalization Tradeoffs
-
 Lesson 14 shaped data around the common relationship patterns: one-to-many, many-to-many, and hierarchy, then protected it from data skew. This lesson assumes records are the hard part in a different way. Not too many of them, and not crammed onto one parent, but genuinely messy in their kind. Some records are versions of one concept that need different fields. Some records need to attach to several unrelated objects. Some objects need a number that only exists after you count thousands of children.
 
 Those three problems map to three tools: inheritance, polymorphic relationships, and denormalization. Architects reach for them constantly and mix them up constantly, because all three are responses to the same underlying pressure: the business sees uniform records, but the data wants to branch. This lesson gives each tool a clean definition, shows the representation Salesforce actually offers, and closes with a scenario that needs all three. If you can hold those three ideas apart and pick the right one for a given wrinkle, you can defend a data model in a design review instead of just drawing it.
 
-## Define the terms
+<TLDR>
+
+- Model logical inheritance using record types when mutually exclusive subtypes share most fields and need unified reporting or roll-ups, and split into separate subtype objects under a shared supertype only when schemas or sharing diverge sharply.
+- Reserve polymorphic relationships for native fields like `Who`, `What`, and `Owner` (queried with `Type` or `TYPEOF` and `instanceof`), and dissolve custom multi-parent asks onto a common ancestor or explicit junction objects.
+- Use denormalization purposefully to trade read cost for write cost via platform-maintained roll-up summary fields or cross-object formulas rather than hand-rolled trigger copies.
+- Evaluate inheritance, relationship cardinality, and aggregation together because choosing separate subtype objects blocks single-field master-detail roll-ups across them.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Inheritance (supertype / subtype)**: a modeling relationship where several subtypes share the common attributes and relationships of a supertype, and each subtype adds what is specific to it. Subtypes are mutually exclusive: any single record is exactly one subtype. The Salesforce data model notation defines a subtype as a subset of the occurrences of an entity, where the supertype entity shows the shared attributes and the subtypes show their own. [^1] In a database this is commonly called class-table or single-table inheritance. Salesforce has no object-to-object inheritance of fields or records, so you express it with record types or with separate objects tied to a shared parent, covered below.
 - **Record type**: the Salesforce feature for grouping records of one object into subtypes that can show different page layouts, required fields, and picklist values. Salesforce Ben's definition is the useful one: record types are for records that share the same concept but differ in execution. [^4]
@@ -27,7 +36,7 @@ Those three problems map to three tools: inheritance, polymorphic relationships,
 
 ![Three tools for records that stop being uniform: inheritance for records that are kinds of a common thing, polymorphic relationships for one field pointing at several object types, and denormalization for paying write cost to make reads fast, each with its Salesforce representation and its cost](</diagrams/data-model-design-inheritance-polymorphic-denormalization/1-three-tools.png>)
 
-## Inheritance: where the "kinds of a thing" live
+### Inheritance: where the "kinds of a thing" live
 
 Start with the shape that trips people up because it borrows a word from object-oriented programming. In code, inheritance means a child class gets the parent's members. In a data model, nothing is inherited at runtime. Salesforce does not let one custom object extend another and inherit its fields and records. What "inheritance" means here is logical: you have identified a supertype and a set of subtypes, and you must pick a physical representation.
 
@@ -47,7 +56,7 @@ That is when the supertype-object pattern earns its keep. If a "Vehicle" concept
 
 The mutual-exclusivity rule is the guardrail for both designs. If you find a record that legitimately belongs to two subtypes, you have not modeled subtypes at all; you have modeled two independent aspects, and they should be separate fields or separate objects, not a forced either-or. Naming a type discriminator a subtype when records can carry both is how you end up with a "type" picklist that is really two booleans wearing a costume.
 
-## Polymorphic relationships: one field, many possible parents
+### Polymorphic relationships: one field, many possible parents
 
 Inheritance handles records that are kinds of one thing. Polymorphism handles the opposite: a record whose relationship must point at several unrelated things. The platform's own vocabulary is the clearest definition. A polymorphic relationship is one where the referenced object can be one of several different object types. [^2]
 
@@ -83,7 +92,7 @@ Now the honest part. When your own custom object needs a field that can referenc
 
 So the architect's honest move is often to remove the polymorphism rather than build a workaround for it. If the candidate parents share a meaningful common ancestor, give them that ancestor and make the polymorphic child point at it, which turns a wild relationship into a normal lookup. If the children genuinely need to hang off disparate objects, model the attachment explicitly: a junction that records both the child and the specific parent it belongs to, or one lookup field per candidate object plus a type field, accepting the schema cost for clarity. Chasing a native-looking single field across many parents is usually importing a UI convenience into the data model and paying for it in every query and report.
 
-## Denormalization: paying write cost to make reads fast
+### Denormalization: paying write cost to make reads fast
 
 Where inheritance and polymorphism shape how records relate, denormalization shapes what data you store at all. A normalized model keeps every fact in one place and derives the rest on read. That is clean and consistent. It is also slow when "deriving on read" means aggregating thousands of child records every time someone opens a parent page. Denormalization copies derived data onto a record so a read does not have to compute it. Salesforce makes this cheap and automatic through roll-up summary fields, which live on the master of a master-detail relationship and display a value calculated from the detail records, maintained as those children change. [^6]
 
@@ -95,7 +104,7 @@ The same reasoning applies to cross-object formula fields, which denormalize by 
 
 The pattern behind all of it is a decision you make consciously: move a read cost to a write cost when reads are frequent and writes are rare, and keep data derived when it is cheap to derive. The failure mode is denormalizing out of reflex. Every cached field is duplicated state, and duplicated state is a promise that some process keeps it correct. When the platform maintains the copy for you, that promise is safe. When you maintain it with a trigger, you are now on the hook for every edge case that updates one copy and not the other. Before you add a stored field, ask whether a roll-up summary or a formula already does the job with the platform keeping the copies straight.
 
-## Worked example: a support escalation that needs all three
+### Worked example: a support escalation that needs all three
 
 A software company tracks support escalations. An escalation is a record a support engineer files when a case needs engineering attention. Three requirements come back from the business, and each one maps to a different tool.
 
@@ -109,15 +118,44 @@ A software company tracks support escalations. An escalation is a record a suppo
 
 Here is where the three tools interlock in a way that exposes their differences. The record types in step 2 sit on one object, so the roll-up in step 3 counts across all of them without extra work. If the architect had instead split engineering subtypes into separate objects (the deep-divergence path), the Account roll-up could not count across three objects with one field, and each subtype object would need its own roll-up or a shared supertype. That is the hidden cost of choosing separate subtype objects, and it is the reason record types are the default until divergence genuinely forces you out. Meanwhile the polymorphic ask in step 1 was answered by finding a common parent, which kept the denormalized count and the reportability clean. Each requirement got a different tool, and the tools stayed out of each other's way because the architect did not let one requirement dictate the shape of the others.
 
-## The pitfalls to avoid
+### Choosing among inheritance, polymorphism, and denormalization in four steps
 
-**Treating inheritance as if the platform inherits data.** Salesforce objects do not extend one another. When you say "Vehicle is a supertype," you are choosing record types or a shared-parent lookup, not turning on data inheritance. Design the representation, and remember that a record type cannot hide a field from the database, only from the user.
+<Steps>
 
-**Forcing unrelated records under one object to get a roll-up or a single report.** A roll-up summary needs a master-detail, and a master-detail forces lifecycle and security coupling. If your subtypes diverge that deeply, separate objects tied to a shared supertype is the cleaner inheritance choice, and you accept that aggregation across subtypes now needs more structure.
+<Step title="Verify mutual exclusivity and select the inheritance model">
 
-**Reaching for a polymorphic field when the parents share an ancestor.** Polymorphism is the platform's own mechanism on `Who` and `What`, but on a custom object it tends to be a shape you should dissolve. If the candidate parents roll up to something common, point at the common thing. Save true polymorphism for the cases where no common ancestor honestly exists and the platform gives you the field.
+Confirm each record belongs to at most one subtype, then default to record types when execution differs lightly or move to separate subtype objects under a shared supertype when fields, relationships, or sharing diverge deeply.
 
-**Denormalizing by hand when the platform already maintains the copy.** A hand-written trigger-maintained count is duplicated state you own. A roll-up summary or a cross-object formula is duplicated state the platform reconciles for you. Prefer the platform-maintained version, and remember every roll-up is a write cost and a master-detail commitment, so budget it like the scarce resource it is.
+</Step>
+
+<Step title="Dissolve custom polymorphic asks before working around them">
+
+Look for a common ancestor among candidate parent objects so you can model a standard lookup, or use an explicit junction or per-parent lookup fields rather than chasing an unreportable multi-parent field.
+
+</Step>
+
+<Step title="Pick platform-maintained denormalization where reads dominate">
+
+Use roll-up summary fields on master-detail parents or cross-object formulas when frequent reads justify write overhead or read-time calculation, avoiding custom trigger-maintained duplicate fields whenever possible.
+
+</Step>
+
+<Step title="Check cross-tool coupling before locking the schema">
+
+Verify how your subtype structure interacts with master-detail ownership, cascade deletes, object roll-up limits, and aggregate reporting across all variants.
+
+</Step>
+
+</Steps>
+
+**Comparing inheritance, polymorphic relationships, and denormalization in Salesforce**
+
+| Modeling tool | Problem it solves | Salesforce representation | Key architectural trade-off |
+| --- | --- | --- | --- |
+| Inheritance (record types) | Mutually exclusive subtypes sharing most attributes and one lifecycle | Single object with record types, page layouts, and picklist assignments | Subtypes share one physical table and record types cannot hide fields at the database layer |
+| Inheritance (supertype and subtypes) | Mutually exclusive subtypes with diverging fields, relationships, or security | Shared supertype object holding common fields plus separate subtype objects | Adds a join on reads, extra object security configuration, and multi-object inserts |
+| Polymorphic relationships | One field referencing multiple unrelated object types | Native fields (`Who`, `What`, `Owner`) queried via `Type` or `TYPEOF`, or dissolved onto a common ancestor or junction | Hinders standard reporting and list views and forces type-branching logic across Apex and validation |
+| Denormalization | Eliminating repeated child aggregations or cross-object lookups on read | Roll-up summary fields on master-detail masters or cross-object formulas | Roll-ups add write-path lock contention, enforce master-detail coupling, and consume object limits; formulas compute on read and cannot be indexed |
 
 ## Try it
 
@@ -131,6 +169,28 @@ Answer each with the tool you would reach for, and say what it costs you:
 
 **Answers:** (1) Resist the polymorphic field. Policy, claim, and vehicle all roll up to the Policy in this model, so the endorsement carries a lookup to the Policy and the context is recoverable from there; you lose a single free-form "point at anything" field and gain a reportable, securable lookup. [^2] (2) Separate objects. If the subtypes genuinely share almost nothing, forcing them into one object bloats it and creates meaningless fields, the exact failure mode of record types. Give each a shared supertype object holding the policy link and the common fields, which also lets step 3 aggregate in one place. [^1] (3) A roll-up summary count on the supertype object, which is why the shared parent in step 2 matters: if you had split subtypes with no common parent, no single master-detail could roll the pending count up. The master-detail requirement of the roll-up is what makes the shared-parent inheritance choice the load-bearing one. [^6]
 
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating inheritance as if the platform inherits data.** Salesforce objects do not extend one another. When you say "Vehicle is a supertype," you are choosing record types or a shared-parent lookup, not turning on data inheritance. Design the representation, and remember that a record type cannot hide a field from the database, only from the user.
+- **Forcing unrelated records under one object to get a roll-up or a single report.** A roll-up summary needs a master-detail, and a master-detail forces lifecycle and security coupling. If your subtypes diverge that deeply, separate objects tied to a shared supertype is the cleaner inheritance choice, and you accept that aggregation across subtypes now needs more structure.
+- **Reaching for a polymorphic field when the parents share an ancestor.** Polymorphism is the platform's own mechanism on `Who` and `What`, but on a custom object it tends to be a shape you should dissolve. If the candidate parents roll up to something common, point at the common thing. Save true polymorphism for the cases where no common ancestor honestly exists and the platform gives you the field.
+- **Denormalizing by hand when the platform already maintains the copy.** A hand-written trigger-maintained count is duplicated state you own. A roll-up summary or a cross-object formula is duplicated state the platform reconciles for you. Prefer the platform-maintained version, and remember every roll-up is a write cost and a master-detail commitment, so budget it like the scarce resource it is.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Logical inheritance in Salesforce is physically implemented either as record types on one object (preserving single-table reporting and roll-ups) or as separate subtype objects linked to a shared supertype when schemas or security diverge sharply.
+- Standard polymorphic fields (`Who`, `What`, `Owner`) are queried with `Type` or `TYPEOF` and `instanceof` in Apex, whereas custom multi-parent asks are usually cleaner when dissolved onto a common ancestor or an explicit junction object.
+- Denormalization trades write overhead or master-detail coupling for fast reads; prefer platform-maintained roll-up summary fields and cross-object formulas over trigger-maintained copies.
+- Because inheritance, relationship cardinality, and roll-up aggregation constrain one another, evaluate how subtypes aggregate and report before splitting objects.
+
+</KeyTakeaways>
+
 ## What's next
 
 You can now hold apart the three tools that bend a data model around irregular records: inheritance for kinds of a thing, polymorphic relationships for one field pointing at many things, and denormalization for paying write cost to make reads fast, and you know which physical representation Salesforce gives each one. The next lesson steps out of Salesforce data entirely and into general systems architecture. It is a domain modeling lesson in the classic sense, defining entities, aggregates, and bounded contexts, and it applies those ideas to designing agents rather than objects. You will carry the discipline of deciding what belongs together and what the boundary between two systems is into a context where the "records" are agent responsibilities instead of rows.
@@ -139,5 +199,4 @@ You can now hold apart the three tools that bend a data model around irregular r
 [^2]: developer.salesforce.com. [Understanding Relationship Fields and Polymorphic Fields, SOQL and SOSL Reference](https://developer.salesforce.com/docs/atlas.en-us.soql_sosl.meta/soql_sosl/sforce_api_calls_soql_relationships_and_polymorph_keys.htm)
 [^3]: developer.salesforce.com. [Working with Polymorphic Relationships in SOQL Queries, Apex Developer Guide](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/langCon_apex_SOQL_polymorphic_relationships.htm)
 [^4]: salesforceben.com. [Complete Guide to Salesforce Record Types](https://www.salesforceben.com/salesforce-record-types/)
-[^5]: salesforceben.com. [An Architect's Decision Guide on Choosing a Data Model in Salesforce](https://www.salesforceben.com/an-architects-decision-guide-on-choosing-a-data-model-in-salesforce/)
 [^6]: trailhead.salesforce.com. [Optimize Roll-Up Summary Fields in Salesforce](https://trailhead.salesforce.com/content/learn/modules/point_click_business_logic/roll_up_summary_fields)

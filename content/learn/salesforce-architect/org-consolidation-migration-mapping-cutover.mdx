@@ -10,11 +10,20 @@ readTime: "16 min read"
 tags: [Salesforce, Migration, Data Migration, Consolidation, Cutover, Architecture]
 ---
 
-# Lesson 47: Org Consolidation and Migration: Salesforce-to-Salesforce Movement, Field Mapping, and Cutover
-
 Lesson 46 made the case for keeping two orgs apart and showed the integration patterns that stitch them while the walls stay up. This lesson runs the decision in the other direction. At some point the cost of the split outlives the reason for it. Two orgs have drifted into duplicate customer records, double licenses, and two automation stacks that do the same work differently. The answer is to consolidate: move the records and the configuration back into a single org, cleanly, without losing data or trust. This is a data migration and a configuration migration in one, and the field mapping and cutover work you do determines whether the company lands in one org or in a messy middle where nobody trusts the numbers.
 
-## Define the terms
+<TLDR>
+
+- Run consolidation as two ordered tracks: execute the configuration track (custom objects, fields, merged picklist values, user/owner setup) before loading any data.
+- Put a unique External ID on every migrated object so upserts are idempotent, child lookups resolve by source key, and deduplicated records re-parent cleanly without fragile captured-ID passes.
+- Load records strictly in dependency order (users and roles first, then accounts, contacts/leads, cases/opportunities, and products) so every owner and parent reference resolves.
+- Rehearse the cutover at full production volume in a sandbox dry run, then freeze source writes, suppress target automation with sign-off, load, re-enable automation and sharing recalculation, and reopen only after reconciliation passes.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Org consolidation**: collapsing two or more Salesforce orgs into one, moving both the data and the configuration so there is a single source of truth, license footprint, and governance model afterward.
 - **Data migration**: the controlled movement of records from a source org, database, or spreadsheet into the target org. In a consolidation this means sourcing records from another Salesforce org rather than from an external system, which changes the tooling and the load order.[^2]
@@ -26,13 +35,13 @@ Lesson 46 made the case for keeping two orgs apart and showed the integration pa
 - **Cutover**: the planned, rehearsed moment the production migration actually runs, when source writes are frozen, loads execute in dependency order with automation suppressed, and the org reopens only after reconciliation passes. Every step has an owner, an expected duration from the dry run, and a rollback trigger.[^2]
 - **Dry run**: a full, production-volume rehearsal of the cutover in a sandbox clone, run to surface the lock, limit, and timing failures that only appear at real scale. Its purpose is to make the real cutover boring.[^2]
 
-## The context: what Salesforce-to-Salesforce actually is now
+### The context: what Salesforce-to-Salesforce actually is now
 
 If you have two orgs sharing records through Salesforce-to-Salesforce (S2S), the phrase used to describe a native way to synchronize a set of shared records between orgs. That feature is retiring. Salesforce's own release guidance confirms that S2S is fully retired in the Spring '27 release, with the recommended replacements being Data Cloud One for unified data access across orgs, Partner Cloud for partner data, and MuleSoft for flow-based integration.[^1][^4] The lesson here is not the tool, it is the timing. Any consolidation plan that leans on the classic S2S shared-record model needs to treat that wiring as short-lived, and a consolidation is the natural moment to replace it with one org that holds one authoritative copy instead of two orgs bouncing records at each other.
 
 This matters more than it looks. A data migration between orgs used to lean on S2S as the "easy" path for a small shared object set. That path disappears in Spring '27. The durable answer, and the one this lesson builds toward, is a deliberate export and reload through the bulk data tools with a proper external-ID key, which does not depend on a feature that is going away.[^1][^4]
 
-## Two migrations in one place
+### Two migrations in one place
 
 The trap in any consolidation is treating it as a data move. It is not. The records land somewhere, but if the target org does not have the matching custom objects, fields, and picklist values, the load fails at best and silently mutates data at worst. So a consolidation runs two tracks on one calendar.
 
@@ -42,7 +51,7 @@ The data track follows. You extract records from both source orgs, transform the
 
 ![Two migrations run on one calendar: the configuration track (confirm objects and fields, merge the picklists, resolve owners) runs first so the data has somewhere to land, then the data track (extract, transform, load in dependency order, reconcile) moves the records through the mapping.](</diagrams/org-consolidation-migration-mapping-cutover/1-two-tracks.png>)
 
-## The external-ID strategy is the whole data plan
+### The external-ID strategy is the whole data plan
 
 The single decision that decides whether a consolidation loads cleanly or fights you the whole way is the external ID. Put a unique key on every object you migrate, holding a source-system key that survives the move. That one field unlocks everything else.
 
@@ -54,13 +63,13 @@ A consolidation has the extra wrinkle that both source orgs have records for the
 
 ![The external ID decides whether the load stays clean: the captured-ID remap path works at ten records but collapses at a million because one mismatched parent ID orphans a subtree, while the external-ID upsert path resolves each child's parent by its source key and makes re-runs safe.](</diagrams/org-consolidation-migration-mapping-cutover/2-external-id.png>)
 
-## Load order and the people problem
+### Load order and the people problem
 
 Imagine loading a million accounts and contacts into a fresh target org. Every owner field on every record has to point at a user. If the owner on a migrated record does not exist in the target, the load is blocked or the record lands with a wrong or blank owner. So users load first, mapped from the source org's user list to the target's active users, before any owned record loads. That is the people problem hiding in a data plan, and it is why the load order always starts with users and users' roles and profiles before the first account.
 
 The reason the order is users, then accounts, then contacts and leads, then cases and opportunities, then products, is dependency direction. A child can only store a lookup if the parent exists. Load parents before children or you spend the whole run chasing validation failures on references that do not exist yet. These are not admin niceties; they are the mechanical cost of relationships that must land intact.[^3]
 
-## The cutover is a rehearsal, not an event
+### The cutover is a rehearsal, not an event
 
 Everything before this is rehearsal. The cutover is the production migration, and the reason teams dread it is that they treat the dry run as optional. On a consolidation of any real size, the dry run in a full sandbox matters because only at production volume do you discover the lock contention on a shared parent, the hourly DML limit you will exceed if a flow stays enabled, or the validation rule that rejects every fifth record. Finding those during the rehearsal means fixing them at leisure. Finding them at 2am on cutover night is how a migration earns its bad reputation.[^2]
 
@@ -78,7 +87,7 @@ Every one of those steps carries an owner, the expected duration measured in the
 
 ![The rehearsed cutover sequence freezes writes to both sources, extracts a final snapshot, suppresses automation in the target, loads in dependency order against external IDs, re-enables automation and recalculates sharing, reconciles counts and relationships, and opens the org to users only when reconciliation passes.](</diagrams/org-consolidation-migration-mapping-cutover/3-cutover-sequence.png>)
 
-## Worked example: Acme folds two orgs into one
+### Worked example: Acme folds two orgs into one
 
 Acme runs Acme-US and Acme-APAC as separate orgs, a split that made sense a decade ago and no longer does. Both hold customer, opportunity, and case data, and the overlap has produced customer records that disagree between the two.
 
@@ -87,6 +96,51 @@ The configuration track first. The architect confirms the target (one of the two
 For data, the architect assigns an external ID to Account, Contact, and Opportunity in the target, seeded from each source's existing key. The mapping workbook lists every source field, the target field it lands in, the transformation (such as a region-code expansion), and a value for when the source is empty (leave the target unchanged versus clear it). A dedup rule on name plus phone identifies roughly forty duplicate accounts across the two orgs; the more complete record wins, and the other's contacts and opportunities reparent onto the winner by the external ID.
 
 The cutover runs the sequence above. Writes freeze on Friday evening. The dry run a week earlier had already caught that a case-validation rule rejected a chunk of the finest-grained records once automation guardrails came off, so the architect secured approval to bypass that rule during the load and re-enable it after. Counts match at 3am, sharing recalculates, and the org opens Monday with one record per real customer. The company is on one license footprint, one automation stack, and one set of numbers it trusts.
+
+### The consolidation decision sequence in five steps
+
+<Steps>
+
+<Step title="Complete configuration and picklist alignment first">
+
+Deploy matching custom objects and fields in the target org, resolve merged picklist values, map active users, and retire legacy Salesforce-to-Salesforce (S2S) sharing rather than carrying it into the consolidated model.
+
+</Step>
+
+<Step title="Build the five-column mapping and dedup rules">
+
+Document every field with source, target, transformation type, missing-value rule, and input/output example, and define deduplication rules in the mapping workbook to pick surviving master records before extraction.
+
+</Step>
+
+<Step title="Seed unique External IDs across all migrated objects">
+
+Assign a unique, indexed External ID to every migrated object so bulk upserts are safely repeatable and child records resolve parent lookups by source key rather than fragile captured Salesforce IDs.
+
+</Step>
+
+<Step title="Rehearse the full volume dry run in a sandbox">
+
+Run the complete load at production volume in a full sandbox to catch lock contention, hourly DML limits, and validation rejections, recording exact step durations, owners, and rollback triggers.
+
+</Step>
+
+<Step title="Execute cutover, recalculate, and reconcile before opening">
+
+Freeze source writes, suppress target flows/triggers and approved validation rules, load in dependency order (users, accounts, contacts/leads, cases/opportunities, products), re-enable automation and recalculate sharing, and reopen only after count, sample, and relationship reconciliation passes.
+
+</Step>
+
+</Steps>
+
+**Migration strategy and cross-org choice comparison**
+
+| Migration choice | Mechanism | Key trade-off |
+| --- | --- | --- |
+| External-ID upsert | Unique indexed source key on target objects; children link via parent external ID | Requires upfront key design and field creation, but makes re-runs idempotent and re-parenting safe |
+| Captured-ID two-pass remap | Insert parents, capture generated 18-char Salesforce IDs, remap child CSVs | Works on tiny loads, but collapses at large scale where one mismatch orphans an entire subtree |
+| Configuration-first track | Align objects, fields, picklists, and users before any data load begins | Delays data extraction slightly, but prevents rejected records and silent data mutation |
+| Production-volume dry run | Full cutover rehearsal in a full sandbox measuring duration, locks, and limits | Consumes sandbox prep time, yet eliminates 2am surprises by exposing limit and validation issues early |
 
 ## Try it
 
@@ -101,6 +155,28 @@ The cutover runs the sequence above. Writes freeze on Friday evening. The dry ru
 5. Your consolidation plan currently leans on Salesforce-to-Salesforce to share a small object set between the two orgs. What architectural fact should change the plan? *(S2S is fully retired in Spring '27, with Data Cloud One, Partner Cloud, and MuleSoft as the recommended replacements, so the shared-record model built on it is short-lived and a consolidation should not carry it forward.)*[^1][^4]
 
 6. A picklist value in source org A does not exist in the target field. What must happen before a record carrying that value loads? *(The mapping decides whether the value stays, maps to an existing value, or disappears, and active picklist compatibility is resolved in the configuration track before any data moves, or the record is rejected or forcibly changed.)*[^3]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating consolidation as a data-only move.** Loading records before objects, fields, merged picklist values, and active target users exist causes bulk load rejections, blank or wrong owners, and silently mutated data. [^3]
+- **Using captured Salesforce IDs instead of External IDs.** Relying on a two-pass captured-ID map breaks at scale and turns partial or failed loads into unrecoverable duplicate or orphaned subtrees. [^3]
+- **Treating the production-volume dry run as optional.** Skipping a full-scale sandbox rehearsal leaves lock contention, hourly DML overruns from active flows, and blocking validation rules undiscovered until cutover night. [^2]
+- **Carrying forward Salesforce-to-Salesforce (S2S) sync plans.** S2S retires completely in Spring '27, so consolidation plans should migrate shared records directly or adopt Data Cloud One, Partner Cloud, or MuleSoft instead. [^1] [^4]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Org consolidation combines two sequential tracks: configuration migration (objects, fields, merged picklists, users) must finish before data migration begins.
+- A unique External ID on every migrated object turns fragile two-pass ID remapping into idempotent upserts that survive retries and cleanly re-parent deduplicated child records.
+- Dependency-ordered loading starts with users and roles before accounts, contacts/leads, cases/opportunities, and products so every owner and lookup resolves.
+- A production-volume sandbox dry run and a disciplined cutover checklist (freeze, suppress automation, load, re-enable/recalculate, reconcile before reopening) make cutover night predictable.
+
+</KeyTakeaways>
 
 ## What's next
 

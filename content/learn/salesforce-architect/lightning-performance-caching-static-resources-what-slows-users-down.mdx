@@ -10,15 +10,24 @@ readTime: "13 min read"
 tags: [Salesforce, Architecture, Lightning, Performance]
 ---
 
-# Lesson 43: Lightning Performance: Caching, Static Resources, and What Slows Users Down
-
 Lesson 42 took a Lightning Web Components screen apart and showed how the pieces fit: composition, wire, Lightning Data Service. You can get all of that architecturally right and still ship a page that users hate, because a correct component tree is not automatically a fast one. This lesson is about the cost side. Where the milliseconds actually go when a Lightning page loads, which of those costs belong to the platform, which belong to your org's configuration, and which belong to code you wrote.
 
 Lesson 24 covered the server half of performance: selective SOQL, indexes, and Platform Cache, all of which decide how fast a query comes back. This lesson covers everything that happens before and after that query: the browser, the CDN, the client-side cache the framework keeps for you, and the static assets you bundle. Connect the two and you can account for a page load end to end. Skip this half and you will spend a week indexing fields on an org whose real problem is a chart library loading on every render.
 
 The organizing idea is that a Lightning page load is not one thing. It is a bootstrap, a set of component downloads, a set of data round trips, and a render, and each of those has its own cache. Performance work is mostly the discipline of asking which cache should be absorbing this cost, and then checking whether that cache is actually switched on.
 
-## Define the terms first
+<TLDR>
+
+- Measure Experienced Page Time (EPT at P75) first and separate the client floor (network, device, browser) from org configuration before refactoring components.
+- Verify org-level caches are enabled: keep secure and persistent browser caching on in production and turn on the Lightning Component framework CDN (allowing `static.lightning.force.com`).
+- Reduce data round trips and eager DOM creation with Lightning Data Service, `@AuraEnabled(cacheable=true)` with explicit `refreshApex()`/`notifyRecordUpdateAvailable(recordIds)`, and lazy regions (`lwc:if`, tabs, Utility Bar).
+- Serve third-party libraries from Static Resources (5 MB max file, 250 MB org cap) with Public cache control when shared and load them once on first render.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms first
 
 - **Experienced Page Time (EPT)**: the total time required for a page to load into a state where a user can fully interact with it. Salesforce measures it at the 75th percentile (P75), meaning the time within which 75% of page loads complete. [^5]
 - **Initial page load vs subsequent page load**: the initial load includes rendering the page and initializing the framework, also called the Lightning Experience bootstrap. Subsequent loads happen as a user navigates within an already-initialized session, and they are generally faster because the core framework does not reload. [^5]
@@ -30,7 +39,7 @@ The organizing idea is that a Lightning page load is not one thing. It is a boot
 - **Cacheable Apex**: an Apex method annotated `@AuraEnabled(cacheable=true)`, which caches the method's results on the client. To be cacheable, a method must only get data and cannot mutate it. [^8]
 - **Lazy instantiation**: deferring the creation of a component until the user actually needs it, so its markup, data calls, and event listeners are not built during the initial load. [^6]
 
-## The floor is set by things the platform does not control
+### The floor is set by things the platform does not control
 
 Four factors set how fast Lightning Experience can possibly feel for a given user, and only one of them is your org's configuration:
 
@@ -45,7 +54,7 @@ Everything past that floor is what you can engineer. The rest of this lesson is 
 
 ![The three cache layers a Lightning page passes through in order: the browser cache for repeat visits to the same assets, the Salesforce CDN for the first request of the day, and the client-side data cache for records and server data already on the client, each shown with the session setting or mechanism that turns it on, above the floor of network, device, browser, and configuration that no org controls.](</diagrams/lightning-performance-caching-static-resources-what-slows-users-down/1-cache-layer-stack.png>)
 
-## Layer one: the browser
+### Layer one: the browser
 
 Before any Lightning code runs, the browser can answer a request from its own store. Salesforce has a session setting for exactly this, "Enable secure and persistent browser caching to improve performance," and it is selected by default. It improves page reload performance by avoiding extra round trips to the server. [^4]
 
@@ -53,7 +62,7 @@ Two facts about that setting matter. First, disabling it has a significant negat
 
 Second, the cache has a visible side effect that shows up as a bug report. When secure and persistent data caching is enabled, updates to fields on record pages in Experience Cloud are not observed immediately. To see the latest changes right away, you log out and log back in, and other users keep the old value until the cache is deleted or invalidated. [^4] Nobody escapes this with a page refresh. Design your UAT scripts knowing it.
 
-## Layer two: the CDN
+### Layer two: the CDN
 
 The browser cache only helps repeat visitors to the same assets. The CDN helps the first request of the day from anywhere in the world. Caching on the CDN improves the performance and scale of the site: users are served cached content from CDN servers that are usually closer to them than Salesforce's own servers, so page load times improve both in routine conditions and under high traffic. [^3]
 
@@ -63,7 +72,7 @@ The part of that post that should get your attention is the adoption number: onl
 
 There is a second CDN story for public sites. An Experience Cloud site published on Lightning Web Runtime (LWR) is delivered as two layers: a static layer holding the framework and the UI, which is stored on the CDN when you publish, and a dynamic layer that handles live data only when the flow needs it. [^11] The browser pulls the static layer immediately, so the page appears with almost no delay. [^11] The tradeoff is the same cache invalidation tradeoff that shows up everywhere in this lesson: because the static layer is a published artifact, component changes, including Salesforce's own updates to standard components, do not appear until you republish the site. [^11]
 
-## Layer three: the client-side data cache
+### Layer three: the client-side data cache
 
 Once the framework and components are on the client, the cost shifts to data. Two mechanisms carry the load, and lesson 42 introduced both as architecture. Here they are as performance levers.
 
@@ -75,7 +84,7 @@ The wire service is what makes the cache shareable: because a wire provisions ra
 
 ![A wire call checking the client-side cache first: a cache hit renders from the cached value with no network request and shares one copy of a record across every component that asks for it, while a miss takes one server round trip and populates the cache for the next component, with refreshApex and notifyRecordUpdateAvailable named as the explicit corrections when a cached value is wrong.](</diagrams/lightning-performance-caching-static-resources-what-slows-users-down/2-client-data-cache-flow.png>)
 
-## Static resources: getting assets out of the critical path
+### Static resources: getting assets out of the critical path
 
 Static resources are where an org's own assets live: the CSS, images, fonts, JavaScript libraries, and archives your components need. They are uploaded in Setup under Static Resources, the name can contain only underscores and alphanumeric characters and must be unique in the org, the maximum file size is 5 MB, and an org can hold up to 250 MB of static resources. [^1] In an LWC you import one from the `@salesforce/resourceUrl` scoped module. If the resource is an archive with a nested directory structure, you reach an item inside it by concatenating the path onto the imported URL. [^1]
 
@@ -92,7 +101,7 @@ Libraries that take over the DOM need one more thing. If a call to `appendChild(
 
 The same discipline applies to conditional rendering. Hiding a region with CSS leaves the element and its children in the DOM, and any event listeners on them stay live. Conditional rendering that keeps the tree from being created is the cheaper option, whether that is Aura's `aura:if`, which lazily instantiates the enclosed tree, or LWC's `lwc:if` family, which supersedes the older `if:true` and `if:false` directives. [^6] [^16] When you decide what belongs on a page, remember that Lightning Components added to a page layout are instantiated when the page loads and contribute to the overall loading time, while Quick and Global Actions, the Utility Bar, and App Builder tabs are areas where the platform instantiates lazily. [^6] Put the heavy, rarely used widget in one of those places instead of in the main region of the page.
 
-## A worked example: the slow Account record page
+### A worked example: the slow Account record page
 
 An org's Account record page has drifted. EPT at P75 sits above four seconds. The page holds eighteen components, six of which call Apex on load, one of which renders a chart by loading a charting library in `renderedCallback()` without a guard. A related list returns two hundred rows. The org was created in 2016, and nobody has ever opened Session Settings. Here is how an architect works it, in order:
 
@@ -108,31 +117,54 @@ An org's Account record page has drifted. EPT at P75 sits above four seconds. Th
 
 The order is the point. Steps 2 and 3 are configuration and diagnosis. Steps 4 through 7 are design. Doing step 7 first, because a library load is visible in a profiler, is the classic mistake: it is usually the smallest cost on the page.
 
-## The decision sequence
+### The decision sequence
 
 When you inherit a Lightning page with a performance complaint, run this sequence:
 
 ![The seven-step decision sequence for an inherited Lightning page grouped into four bands: establish the problem with experienced page time at the 75th percentile and the four factors, confirm the org level caches are switched on, audit eager instantiation and data round trips and assets, and only then look at the server side.](</diagrams/lightning-performance-caching-static-resources-what-slows-users-down/4-decision-sequence.png>)
 
-1. Establish the number: EPT at P75 for the page, plus whether the complaint is about first load or navigation.
-2. Separate the four factors. Network, device, browser, and configuration all set the floor, and only the last one is yours. [^12]
-3. Confirm the org-level caches are on: CDN delivery for the framework, secure and persistent browser caching, and Public cache control on assets that are not user-specific. [^3] [^4] [^1]
-4. Audit eager instantiation. Everything on a page layout is created at load; only specific regions instantiate lazily. [^6]
-5. Audit data: how many round trips, whether they are cacheable, and whether the same record is being fetched by several components. [^7] [^8]
-6. Audit assets: what third-party code loads, at what moment, at what size, and whether it is in a static resource with Public cache control. [^13]
-7. Only then look at the server side, and pick up lesson 24: selectivity, indexes, and partitioning.
+<Steps>
 
-## The pitfalls
+<Step title="Measure EPT at P75 and separate the four floor factors">
 
-**Treating the org-level cache settings as trivia.** Secure browser caching is on by default and disabling it has a significant negative impact, so an org that disabled it years ago for a debugging session is a real and common case. [^4] The CDN setting is off by default for any org created before Winter '19, and less than half of customers have turned it on. [^3] Check both before you profile anything.
+Establish the page's Experienced Page Time at P75 and whether the slowdown hits initial cold loads or subsequent navigation, then separate network, device, and browser factors from your Salesforce configuration. [^12]
 
-**Loading third-party libraries in the render path.** A `loadScript` call without a first-render guard re-runs on every re-render, and a library loaded through `loadScript` next to an Aura component loading the same script through `ltng:require` loads twice. [^13] [^14] Load once, in a static resource, on the render that needs it.
+</Step>
 
-**Caching mutable data, then showing stale values.** `cacheable=true` methods must only get data and cannot mutate it. [^8] If a component writes a record and expects the screen to update, the write has to be imperative and the read has to be refreshed with `refreshApex()` or `notifyRecordUpdateAvailable(recordIds)`. [^8] The wire service also does not re-evaluate when data changes behind it, for example through a trigger or an auto-launched flow, which is exactly where an architect has to design the refresh instead of hoping. [^10]
+<Step title="Confirm org-level caches are switched on">
 
-**Blaming the platform for a client-side problem.** EPT is measured on the user's device over the user's network, and both set the floor before your code runs. [^12] If the org's users are on a high-latency link with an underpowered browser, that is the finding, and the fix is a network or device conversation, not a refactor.
+Verify that CDN delivery for the Lightning component framework, secure and persistent browser caching, and Public cache control on non-user-specific assets are enabled. [^3] [^4] [^1]
 
-**Assuming an LWR site picked up a change.** The static layer is published to the CDN, so a component change, or a Salesforce update to a standard component, does not reach users until you republish. [^11] Publish is the cache invalidation step, and skipping it in a release plan produces a very confusing bug report.
+</Step>
+
+<Step title="Audit eager instantiation across the page layout">
+
+Identify components placed directly on the page layout that instantiate at load, and move secondary widgets into lazily instantiated areas such as tabs, Quick/Global Actions, the Utility Bar, or `lwc:if` blocks. [^6]
+
+</Step>
+
+<Step title="Audit client data round trips and cacheability">
+
+Check how many data round trips fire on load, whether Apex wires use `@AuraEnabled(cacheable=true)`, and whether Lightning Data Service can share a single cached record across components. [^7] [^8]
+
+</Step>
+
+<Step title="Audit static resource assets before inspecting the server">
+
+Verify third-party scripts load once on first render from a Public static resource rather than an external URL, and only then investigate server-side selectivity, indexes, and partitioning from lesson 24. [^13]
+
+</Step>
+
+</Steps>
+
+**Lightning performance cache and asset layers compared**
+
+| Layer | What it caches | How it is enabled or scoped | Key invalidation or operational caveat |
+| --- | --- | --- | --- |
+| Secure Browser Cache | Encrypted framework and record data across reloads | Session Setting enabled by default | Experience Cloud record updates require re-login or cache expiry; disable only in dev [^4] |
+| Salesforce CDN / LWR CDN | Static framework JS/JSON or published LWR static layer | Session Setting (`static.lightning.force.com`) or LWR publish | Off by default pre-Winter '19; dynamic IPs; LWR updates require site republish [^3] [^11] |
+| Client Data Cache (LDS and Cacheable Apex) | Record payloads, layout metadata, read-only Apex results | LDS wire adapters and `@AuraEnabled(cacheable=true)` | Metadata has a separate timeout; refresh stale wires with `refreshApex()` or `notifyRecordUpdateAvailable(recordIds)` [^7] [^8] |
+| Static Resources | Uploaded CSS, images, fonts, and JS libraries | Setup Static Resources (5 MB/file, 250 MB/org) with Public/Private | Public resources are cached across users and reachable by internet traffic; guard `loadScript` to first render [^1] [^13] |
 
 ## Try it
 
@@ -144,6 +176,29 @@ A service org's console case page has EPT at P75 of 4.8 seconds. The default tab
 4. What is wrong with the related list as configured? *(It returns three hundred rows without selecting only the needed columns or limiting and paging the result set, so the page pays for data nobody reads.)* [^6]
 5. The chart component's `loadScript` call: what are the two fixes? *(Guard the load so it runs on the first render only, and deliver the library from a static resource with Public cache control instead of an external URL, minified and loaded only when the tab is opened.)* [^13] [^1]
 6. The layout on this record page changed an hour ago and users still see the old one. Is that a defect? *(No. Object and layout metadata is cached in a durable store with its own timeout, so the change appears after the timeout on reload, or immediately after logging out and back in.)* [^7]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating org-level cache settings as trivia.** Disabling secure browser caching severely degrades Lightning performance, and the framework CDN defaults to off in orgs created before Winter '19; check both settings before profiling component code. [^4] [^3]
+- **Loading third-party libraries on every render.** Calling `loadScript` inside `renderedCallback()` without a first-render guard re-requests the script on every re-render, and loading the same script alongside an Aura `ltng:require` loads it twice. [^13] [^14]
+- **Caching mutable data and serving stale views.** `@AuraEnabled(cacheable=true)` methods cannot mutate records, and wired caches do not auto-refresh when triggers or flows change data behind them unless you call `refreshApex()` or `notifyRecordUpdateAvailable(recordIds)`. [^8] [^10]
+- **Blaming the platform for client-side floor limits.** EPT is measured on the user's device and network (below 150 ms latency, 3 Mbps download, and 8 GB RAM targets), so underpowered hardware or slow links cannot be refactored away in LWC. [^12]
+- **Assuming an LWR site picked up component updates automatically.** Because the static layer sits on the CDN, component changes and Salesforce standard-component updates appear only after you republish the site. [^11]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Diagnose Lightning performance at P75 Experienced Page Time from the outside in: client floor first, then browser and CDN caches, eager instantiation, client data caches, static assets, and finally server SOQL.
+- Enable both secure and persistent browser caching and the Lightning Component framework CDN before tuning individual components, noting the `static.lightning.force.com` allowlist and LWR republish requirements.
+- Eliminate redundant client round trips and eager DOM weight by sharing records through Lightning Data Service, marking read-only Apex `cacheable=true` with explicit refresh calls, and deferring heavy regions into tabs, Utility Bars, or `lwc:if`.
+- Bundle required third-party scripts in Static Resources with appropriate Public or Private cache control and a first-render guard in `renderedCallback()`.
+
+</KeyTakeaways>
 
 ## What's next
 

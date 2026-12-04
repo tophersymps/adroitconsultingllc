@@ -21,7 +21,19 @@ Here is the mental model to hold for the whole lesson. A public group is a named
 
 ![One public group is referenced by sharing rules, a queue, and a permission set, so a single membership change updates every grant at once, while the group alone grants nothing.](</diagrams/day-17-r-4a-groups-public-groups-queues-group-membership-when/1-reusable-target.png>)
 
-## What a group is
+<TLDR>
+
+- A public group is a reusable named container (users, roles, roles and subordinates, territories, or nested groups) that grants zero record access until referenced by a sharing rule, queue, or permission set.
+- Build a public group whenever the same user collection recurs across multiple sharing rules, queues, or assignments so one membership update propagates everywhere.
+- Choose membership options that stay current with minimal maintenance: use roles and subordinates or territories when aligned to org structure, and dynamic membership where supported.
+- A queue acts as an ownership-less work-distribution placeholder (`OwnerId`) that gives queue members implicit access to waiting records without needing a separate sharing rule.
+
+</TLDR>
+
+
+## Deep Dive
+
+### What a group is
 
 Salesforce has two kinds of user groups. A personal group is a list of users and public groups that an individual user creates for sharing their own records, visible only to the user who made it. Personal groups sit on the users record sharing page and are mostly a single-user convenience. The public group is the sharing construct that matters for the architect exam.[^1]
 
@@ -31,7 +43,7 @@ The key structural property is that a public group can contain almost any of the
 
 This is why the exam tip for this lesson calls groups the reusable target. A sharing rule, whether ownership-based or criteria-based, needs a group, a role, or a territory to share to. The rule does not accept a raw, hand-typed list of fifteen user IDs. When a scenario keeps referring to the same collection of people in three separate rules, the correct answer is to define that collection once as a public group, then reference the group everywhere.
 
-## Groups grant nothing by themselves
+### Groups grant nothing by themselves
 
 Here is the trap that most people trip on, and the quiz asks it directly. A public group that nobody references grants nothing. Its members see no new records the moment the group is created, because membership in a group is not itself a grant. Access only appears when a sharing rule targets the group, or a queue makes the members implicit owners, or a permission set is assigned through the group.[^1]
 
@@ -39,7 +51,7 @@ The plainest form of this question: a public group was just created but its memb
 
 Think of the group as a mailbox label rather than a delivery. Putting users into the group is like writing their names on a mailing list. The mails still need to be sent to that list by a sharing rule. Until a rule sends access to the list, everyone on the list receives nothing.[^4]
 
-## When to use a group: the recurring-set decision
+### When to use a group: the recurring-set decision
 
 The decision of when a group is the right answer comes down to one question. Does this exact set of users recur across rules, queues, or permission assignments? If yes, a group is the tool, because it centralizes "who is in the set" in one place and a single membership change propagates to everything that references the group.
 
@@ -53,7 +65,7 @@ The best answer is to create a public group with the analysts, then target that 
 
 That is the whole value proposition. Groups exist to turn a recurring collection of users into a single object that the rest of the sharing model can reference. Use them whenever you catch yourself naming the same set of people in a second, third, or fourth place.[^4]
 
-## Group membership options
+### Group membership options
 
 You have options for how to populate a group, and the choice affects how the group behaves as roles and users change. The standard options are: roles, subordinates in roles, roles and subordinates, individual users, other public groups, and territories.[^1] Each is a different granularity of "who is in the set."
 
@@ -65,7 +77,7 @@ The decision between these turns on how the team is defined. If the team maps cl
 
 There is also dynamic membership. Salesforce supports moving users into and out of groups automatically based on criteria, which keeps membership current without manual edits. Not every group type supports dynamic membership, and the feature availability and setup path differ by context, so check the current documentation for the group type you are building before relying on it. When it applies, it is the strongest form of "the group stays accurate on its own," because users enter and leave the set as the underlying criteria change rather than when an admin remembers to update a list.[^1]
 
-## Queues: the group that can own work
+### Queues: the group that can own work
 
 A queue is a special kind of group, and it earns its own section because it does two distinct jobs. Queues help teams manage shared workloads, and a queue can hold records that are waiting to be picked up. When records such as leads or cases are routed to a queue, they sit there unowned until a member claims them. The queue is the owner of record for that waiting period, the visible placeholder, and the members are the people allowed to take the records and make them theirs.[^2]
 
@@ -77,13 +89,57 @@ This is exactly the second quiz question. Which statement about queues is true? 
 
 ![A comparison of public groups and queues: groups are reusable access targets that grant nothing alone, while queues are work-distribution owners that give members implicit access to records routed to them.](</diagrams/day-17-r-4a-groups-public-groups-queues-group-membership-when/3-group-vs-queue.png>)
 
-## The shape of a queue
+### The shape of a queue
 
 A queue has a supported object, such as Case, Lead, or a custom object, and a set of members. The members can be individuals, roles, roles and subordinates, territories, or public groups. Naming a public group as a queue member is a neat intersection of the two concepts: you group the team once, then put the group in the queue, so the queue's membership inherits every future change to the group.[^2]
 
 Records enter the queue when something sets their OwnerId to the queue. That can happen through an assignment rule, a flow, an apex trigger, or manually. While the record owner is the queue, no human claims it, and the queue members can see it through their implicit access. When a member claims it, ownership transfers to that user and the record leaves the queue's implicit access, becoming subject to the normal sharing rules for an owned record.[^2]
 
 This ownership-less model is the distinguishing feature, and it is worth isolating for the exam. A queue lets records have an owner that is not a person. That single fact enables work distribution, since the record does not sit owned-but-stuck with one user, and it creates the implicit-access side effect that members can see and take the waiting work.
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Create purpose-named public groups">
+
+Open Public Groups in Setup and name each group for its business function (such as Finance Analysts or East Sales) rather than its current members.
+
+</Step>
+
+<Step title="Select low-maintenance membership sources">
+
+Populate groups using roles and subordinates or territories when aligned to the org chart, and individual users or nested groups when teams span branches.
+
+</Step>
+
+<Step title="Reference the group across rules and queues">
+
+Target the public group in sharing rules, permission-set assignments, or queue memberships so a single membership change updates every consumer.
+
+</Step>
+
+<Step title="Configure queues for shared work ownership">
+
+For unassigned incoming Leads, Cases, or custom objects, create an object-specific queue, add public groups as members, and route records to the queue via assignment rules or flows.
+
+</Step>
+
+<Step title="Test membership propagation and queue claiming">
+
+Add a user to the group and confirm they inherit rule-shared records once the rule's recalculation completes and can view and claim queued records without extra sharing rules.
+
+</Step>
+
+</Steps>
+
+**Public groups vs. queues vs. personal groups**
+
+| Construct | Can Own Records | Grants Access Alone | Valid Members | Primary Use Case |
+| --- | --- | --- | --- | --- |
+| Public Group | No | No (must be referenced) | Users, roles, roles & subordinates, territories, nested groups | Reusable target for sharing rules, queues, and assignments |
+| Queue | Yes (`OwnerId`) | Yes (implicit access to queued records) | Users, roles, roles & subordinates, territories, public groups | Shared inbox and work distribution before record claiming |
+| Personal Group | No | No (user-created manual share list) | Individual users and public groups | Individual user convenience for manual sharing |
 
 ## Config walkthrough: the numbered steps
 
@@ -95,13 +151,17 @@ When a scenario asks you to set up groups and queues to support a record-access 
 4. For work-distribution needs, create a queue, add members, and route records to the queue for ownership-less handling. Use groups as queue members so queue membership inherits team changes.
 5. Test that membership changes propagate. Add a new member to the group and confirm they immediately see the records shared to it through the referencing rules, and that queue members can see and claim queued records.
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 The first trap is the lesson's thesis: a public group by itself grants nothing. It must be referenced by a sharing rule, a permission set, or a queue to have any effect on record access. Answers that treat creating a group as the completion of a grant are wrong, and the quiz tests this explicitly.[^1]
 
 The second trap is that targets of sharing rules must be groups, roles, or territories, not raw lists of individual users. When a scenario hands you "fifteen analysts across two roles, reused in three rules," do not try to enumerate them per rule. Build the group once and target the group.[^1][^4]
 
 The third trap is that queues give implicit access to queued records for members, which some candidates mistake for a sharing-rule requirement. If a scenario says queue members must see the waiting leads, that is satisfied by the queue membership itself, not by an additional sharing rule. And separately, a queue does not replace the role hierarchy or grant access to all records of its object; its access is scoped to the records routed to it.[^2]
+
+</Callout>
 
 ## Why this matters for the exam
 
@@ -115,12 +175,23 @@ Create a criteria-based sharing rule that shares Accounts where Stage equals Won
 
 Finally, add a third user to the group and confirm they immediately see the shared Account. You have just demonstrated the entire lesson: the group is reusable, it grants nothing until referenced, and one membership change propagates to every thing that references it.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A public group grants zero record access on its own; access takes effect only when a sharing rule, queue, or permission assignment references the group.
+- Use a public group whenever a recurring set of users spans multiple rules or roles so one membership edit updates every referencing grant at once.
+- Choose self-maintaining membership sources (roles and subordinates, territories, or dynamic membership where supported) before falling back to manual user lists.
+- Use queues to hold unassigned work (`OwnerId`); queue membership grants implicit access to queued records without an extra sharing rule, ending once a user claims the record.
+
+</KeyTakeaways>
+
 ## What's next
 
 Day 18, lesson 18, moves to the next requirement and closes the groups objective from the grouping side: group sharing scenarios, covering sharing sets and the decision of groups versus account and opportunity teams. Today you learned what a group is, that it grants nothing until referenced, and that a queue is the ownership-less work-distribution variant. Next you will compare groups against the team-based sharing mechanisms and work through scenarios where the choice of container changes the outcome. Bring the habit of asking whether your recurring set is really just a queue in disguise, because that distinction is exactly what lesson 18 puts to the test.
 
-[^1]: Salesforce, "Public and Personal Groups," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.user_groups.htm&type=5>
-[^2]: Salesforce, "Set Up Queues," Salesforce Help. <https://help.salesforce.com/s/articleView?id=service.queues_overview.htm&type=5>
-[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&type=5>
-[^4]: Salesforce, "Sharing Rules," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_about_sharing_rules.htm&type=5>
-[^5]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
+[^1]: Salesforce, "Public and Personal Groups," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.user_groups.htm&type=5)
+[^2]: Salesforce, "Set Up Queues," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=service.queues_overview.htm&type=5)
+[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&type=5)
+[^4]: Salesforce, "Sharing Rules," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_about_sharing_rules.htm&type=5)
+[^5]: Salesforce, "Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)

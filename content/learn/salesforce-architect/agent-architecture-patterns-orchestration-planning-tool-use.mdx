@@ -10,13 +10,22 @@ readTime: "12 min read"
 tags: [Architecture, AI, Agents, Orchestration]
 ---
 
-# Lesson 75: Agent Architecture Patterns: Orchestration, Planning, and Tool Use
-
 Lesson 74 gave you the shapes of whole-system integration: monolith, microservices, and the platform that mediates them. Its closing question was pointed, because it is the question this course has been steering toward. Which new kind of component sits beside those systems, not just connecting them but deciding what they should do? The answer is the agent, and if you are going to architect systems in 2026 and beyond, you need a working model of what an agent actually is.
 
 Here is the thesis in one line. **An agent is a language model with three things added: the ability to call tools, a loop that lets it act and observe, and some orchestration that decides how the model, its tools, and possibly other agents combine.** This lesson is the general-system anchor for that idea. Lesson 40 gave you state: where an agent's memory lives and how it carries context forward. Lesson 5 gave you the coordination patterns. This lesson names the three capabilities that put those together, orchestration, planning, and tool use, and shows you how an architect decides between them.
 
-## First, separate workflows from agents
+<TLDR>
+
+- Separate workflows (predefined code paths for predictable tasks) from agents (LLM-directed loops for flexible, path-dependent tasks) before choosing an architecture.
+- Build on an augmented LLM with a carefully designed agent-computer interface (ACI), using clear docstrings, natural output formats, and error-proof parameter constraints.
+- Start with a single-agent run loop and split into an orchestrator-worker multi-agent pattern only when one agent is demonstrably the bottleneck and task value justifies roughly 15x chat token usage.
+- Add a plan-and-execute loop when strategy requires calling a larger planner once and delegating execution steps to cheaper executors with re-planning on unexpected results.
+
+</TLDR>
+
+## Deep Dive
+
+### First, separate workflows from agents
 
 Before any pattern makes sense, you need the distinction that every serious source draws, and it comes from Anthropic's own field work with dozens of teams. Anthropic separates **agentic systems** into two kinds. A **workflow** is a system where LLMs and tools are orchestrated through predefined code paths: the steps are known in advance and the code chooses the order. An **agent** is a system where the LLM dynamically directs its own process and tool usage, maintaining control over how it accomplishes the task. [^1]
 
@@ -26,7 +35,7 @@ Anthropic's advice on when to use each one is the pragmatic counterweight to the
 
 ![Workflow vs. Agent: the control flow lives in your code for a workflow, with predefined paths and predictable results, while an agent keeps control flow partly in the model, which decides at runtime which tool to call next and whether to keep going or stop](</diagrams/agent-architecture-patterns-orchestration-planning-tool-use/1-workflow-vs-agent.png>)
 
-## The building block: the augmented LLM
+### The building block: the augmented LLM
 
 Underneath every agent sits the same primitive, which Anthropic calls the **augmented LLM**: a language model enhanced with retrieval, tools, and memory. The model can generate its own search queries, select appropriate tools, and decide what information to retain. [^1]
 
@@ -34,7 +43,7 @@ Stop on that last sentence, because it is the whole difference between a chatbot
 
 Two implementation details matter here, because the augmented LLM is the foundation everything else builds on. First, tailor the augmentations to the use case; there is no universal set. Second, give them an easy, well-documented interface for the model. This is why the Model Context Protocol (MCP) exists, a standard way to let models integrate with a growing ecosystem of third-party tools through a simple client implementation. [^1] A clean, standard tool interface is not a nice-to-have. It is what makes the next two capabilities, tool use and orchestration, even mechanically possible.
 
-## Tool use: the model's hands
+### Tool use: the model's hands
 
 Tools are how the model reaches outside its weights. Anthropic emphasizes that no matter which agentic system you build, tools are likely an important part of it. A tool lets the model interact with external services and APIs by specifying their exact structure and definition, and when the model plans to use one, it returns a tool-use block in its response for the runtime to execute. [^1]
 
@@ -50,7 +59,7 @@ Third, design against the mistakes the model will make. Anthropic's own example 
 
 So the first architectural capability, tool use, is less about the tool-calling mechanism and more about the tool catalog you expose. It sets the boundary of what the system can act on, and how confidently it can act on it.
 
-## Orchestration: single agent or many?
+### Orchestration: single agent or many?
 
 The second capability is orchestration, and OpenAI's practical guide gives the clean framing. Orchestration patterns fall into two categories: **single-agent systems**, where one model equipped with tools and instructions executes workflows in a loop, and **multi-agent systems**, where execution is distributed across several coordinated agents. [^3]
 
@@ -66,7 +75,7 @@ This is where the architectural leverage of multi-agent systems actually lives. 
 
 But there is a real, and for this course, important, cost to that leverage. Anthropic's own data shows the token economics are harsh: agents typically use about 4x more tokens than plain chat interactions, and multi-agent systems use about 15x more tokens than chats. [^2] That single number is the reason orchestration choices and cost architecture (the very next lesson) are inseparable. More orchestration means more tokens, so the architecture has to earn the extra spend. Anthropic's own conclusion is blunt: multi-agent systems require tasks where the value is high enough to pay for the increased performance. [^2]
 
-## Planning: the model's strategy
+### Planning: the model's strategy
 
 The third capability is planning, and it answers the coordination question that orchestration leaves open: if an agent is going to act in a loop, how does it decide what to do next? The plan-and-execute pattern gives the cleanest answer, and LangChain's implementation is the standard reference.
 
@@ -80,7 +89,7 @@ LangChain's implementation takes this one step further into a form called **LLMC
 
 Read what has actually been built here and the three capabilities collapse into one system. The planner is the model's strategy and it owns the orchestration decision of what runs when. The executors are the tool use. The task graph and the re-planning loop are the orchestration runtime. The pattern is not three separate features bolted together. It is one architecture where planning decides, orchestration schedules, and tools execute.
 
-## How the three combine: a worked example
+### How the three combine: a worked example
 
 Put all three capabilities together against the client from earlier lessons, the field-services company whose technicians, services, and sites you have modeled before. The company wants an agent that can research a service problem, produce a fix recommendation, and update the relevant records, all from a single natural-language request.
 
@@ -94,7 +103,7 @@ Now add planning, and the loop becomes genuinely agentic. Instead of the orchest
 
 And then hold the lesson's most important accounting in view. The multi-agent, plan-and-execute version is dramatically more capable, and it spends dramatically more tokens, somewhere in the range of the 15x multi-agent multiplier Anthropic measured. [^2] The architect's job in this worked example is to be explicit about what that spend buys, and the answer has to be "recommendation quality on genuinely hard service cases," not "we used the impressive architecture." If the value does not clear the cost, the correct design is the single agent.
 
-## The pattern: a decision sequence
+### The pattern: a decision sequence
 
 You have the pieces, so here is the sequence an architect actually runs, and it is where every capability decision gets made.
 
@@ -107,6 +116,57 @@ You have the pieces, so here is the sequence an architect actually runs, and it 
 
 ![The Architect's Decision Sequence: classify the task, define the tool surface first, start single-agent, prefer orchestrator-worker if you split, add a planner for real strategy, and account for the token cost of every step](</diagrams/agent-architecture-patterns-orchestration-planning-tool-use/3-decision-sequence.png>)
 
+### The agent design sequence in six steps
+
+<Steps>
+
+<Step title="Classify workflow versus agent">
+
+Determine whether control flow is known in advance (choose a workflow) or requires dynamic, model-driven runtime decisions (choose an agent).
+
+</Step>
+
+<Step title="Design the tool surface first">
+
+Define a crisp catalog with ACI-grade descriptions, examples, natural parameter formats, and mistake-proof constraints such as absolute paths.
+
+</Step>
+
+<Step title="Start with a single-agent loop">
+
+Equip one model with tools and explicit exit conditions so evaluation, tracing, and maintenance remain simple while you validate performance.
+
+</Step>
+
+<Step title="Split only when bottlenecked">
+
+Move to an orchestrator-worker pattern only when a single agent hits tool or context limits, giving each parallel subagent an isolated context window.
+
+</Step>
+
+<Step title="Add a planner for multi-step strategy">
+
+Separate a larger planner model from cheaper tool executors, and include a re-planning step that adapts when evidence changes mid-run.
+
+</Step>
+
+<Step title="Verify value clears token economics">
+
+Measure expected token multipliers against task value, recognizing that agents average roughly 4x chat tokens and multi-agent systems reach roughly 15x.
+
+</Step>
+
+</Steps>
+
+**Agentic architecture patterns and trade-offs**
+
+| Pattern | Control flow owner | Typical token cost vs. chat | Best fit |
+| --- | --- | --- | --- |
+| Workflow | Predefined application code | Lowest (bounded steps) | Well-defined tasks needing predictability and consistency |
+| Single-agent loop | One LLM directing tool calls | Roughly 4x | Flexible tasks manageable within one context window |
+| Orchestrator-worker | Lead LLM delegating to subagents | Roughly 15x | High-value tasks needing parallel deep research in separate contexts |
+| Plan-and-execute | Planner LLM plus executor loops | Variable (saves planner calls) | Multi-step strategies where cheaper executors run steps and re-plan on results |
+
 ## Try it
 
 Work a system you know through the sequence.
@@ -116,6 +176,28 @@ Work a system you know through the sequence.
 3. For the same agent, state whether you would start single or multi, and name the cost of the more complex choice using the token multiplier from this lesson. [^2] [^3]
 4. Describe one scenario where a planner would re-plan after an executor returns an unexpected result, and what the re-plan would do. [^4]
 5. A client asks for the "most advanced" multi-agent architecture. Using this lesson, give the honest first response.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Defaulting to multi-agent complexity upfront.** Splitting across multiple agents multiplies both token burn (around 15x plain chat) and coordination failure modes before you have proven a single agent is the bottleneck. [^2] [^3]
+- **Neglecting the agent-computer interface (ACI).** Vague tool descriptions, overlapping tool boundaries, awkward JSON-escaped formats, or error-prone arguments like relative paths cause reliable models to fail repeatedly. [^1]
+- **Using a static workflow when path-dependent reasoning is needed, or vice versa.** Forcing an agent onto a deterministic process trades away predictability and adds latency and cost, while hardcoding a workflow onto open-ended tasks breaks on unexpected evidence. [^1]
+- **Calling the frontier planner on every tool step.** Running the largest model inside the inner execution loop burns budget unnecessarily instead of letting cheaper executors run steps between planner checks. [^4]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Choose workflows for predefined, predictable processes and reserve agents for tasks that require dynamic runtime control flow.
+- Invest HCI-level rigor in the agent-computer interface so tool descriptions, formats, and parameters actively prevent model mistakes.
+- Default to a single-agent loop and adopt orchestrator-worker multi-agent patterns only when separate context windows and parallel reasoning earn the 15x token cost.
+- Combine planning, orchestration, and tool use cleanly by pairing an upfront planner and re-planning loop with cheaper step executors.
+
+</KeyTakeaways>
 
 ## What's next
 

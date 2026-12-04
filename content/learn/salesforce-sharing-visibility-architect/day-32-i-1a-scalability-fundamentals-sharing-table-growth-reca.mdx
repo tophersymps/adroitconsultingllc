@@ -14,7 +14,19 @@ You have spent thirty-one lessons learning what each sharing mechanism does and 
 
 This is the opening lesson of the Implications of Security Model Choice domain (18% of the exam), and its objective, requirement i-1a, is blunt: given a scenario, determine the scalability implications of the sharing solution. The exam hands you a design, sometimes a sensible one, and asks what it will do to the platform when the org grows big. The answer is almost always about two things: how many share rows the design creates, and how often the platform has to rebuild them. Nail those two and you can reason about any sharing design's scaling profile without memorizing a feature list.
 
-## Define the terms
+<TLDR>
+
+- Sharing table size scales roughly as records times grantees, so deep hierarchies, wide teams, and manual shares multiply share rows rapidly
+- Group-targeted sharing rules stay near the matching-record count because group membership is stored once rather than per record
+- Recalculation is CPU-, I/O-, and lock-heavy at large data volumes, so base criteria rules on stable fields and minimize ownership and role churn
+- When fine-grained per-record access is demanded across a huge population, revisit the requirement, change the mechanism, or partition the data
+
+</TLDR>
+
+
+## Deep Dive
+
+### Define the terms
 
 **Sharing table.** The internal table (technically a set of tables, one per shareable object, with the AccountShare, OpportunityShare, and custom-object share tables being the ones you see in the data model) that stores individual record-access grants that go beyond what OWD and ownership already provide. Each row is a single grant: a parent record, a user or group granted access, and the access level (Read, Read/Write, ...). Manual shares, Apex managed shares, sharing-rule results, team memberships, and hierarchy-derived grants all land here as rows. The size of this table is the single thing that decides whether your sharing design scales.[^2]
 
@@ -34,7 +46,7 @@ This is the opening lesson of the Implications of Security Model Choice domain (
 
 **Role hierarchy.** The org's reporting-line structure. When an object has "Grant Access Using Hierarchies" enabled (on by default), a user can access records owned by users lower in their hierarchy. The hierarchy itself is not a row table, but on many objects Salesforce materializes hierarchy-derived access into share rows per ancestor, which is exactly why deep hierarchies bloat the table.[^2][^4]
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 Requirement i-1a is a judgment objective: the exam hands you a sharing design inside a scenario, and the "implication" you must name is almost always one of three outcomes. The first is table growth, a design that multiplies share rows until queries and flush operations slow down. The second is recalc cost, a design that forces the platform to rebuild a huge number of rows repeatedly. The third is the breaking point, a requirement that is structurally impossible to satisfy at scale with per-record sharing, forcing you to revisit the requirement or partition the data.
 
@@ -42,7 +54,7 @@ In production this is where architectures quietly die. I have seen an org where 
 
 The exam wants you to predict that outcome from the design before it happens. That requires thinking in terms of the multiplication underneath each mechanism: sharing table size is roughly records times grantees. A design that grants access to groups stays close to the record count. A design that grants access to individuals, or that materializes per-record, per-ancestor rows, multiplies far faster. Learn to estimate the multiplying factor of each mechanism, and the "scalability implication" of any scenario becomes a small arithmetic problem you can run in your head.
 
-## The Sharing table grows with records times grantees
+### The Sharing table grows with records times grantees
 
 The single most important sentence in this lesson: a share row is a record plus a grantee. So the Sharing table's size does not depend on how many records you have alone, and it does not depend on how many people you have alone. It depends on the product of the two, the number of grants you chose to materialize. Every mechanism you pick is really a decision about what that multiplication looks like.[^2]
 
@@ -62,7 +74,7 @@ The arithmetic runs the same way for every mechanism. Manual shares are the wors
 
 The architected pattern, and the design-intent rule this whole objective rests on, is to satisfy the requirement with the FEWEST share rows. Keep OWD restrictive so the table does not grow from the default. Share to groups rather than individuals, because a group membership is stored once and shared across records. Prefer a few criteria rules that match only the necessary records over many per-record grants. That is the entire scalability discipline in one sentence: population-level rules to groups are always leaner than per-record grants.
 
-## Recalculation cost is the hidden tax on every change
+### Recalculation cost is the hidden tax on every change
 
 Table *size* is the obvious scaling problem. Recalculation cost is the one that surprises people, because it does not show up in the data model as a growing table. It shows up as the org slowing down, or worse, as a change that times out or locks, the moment someone edits a rule or transfers a batch of records. Recalculation is the process of recomputing the sharing table, and at scale it is expensive because it is not a single row update; it is the platform re-deriving and validating many rows at once, over a large volume, under locks.[^3]
 
@@ -78,7 +90,7 @@ The design consequence is to minimize recalculation *frequency*. The most common
 
 A second recalculation driver is ownership and role churn. A design that leans on ownership-based rules and a deep hierarchy recalculates a lot whenever ownership transfers or people move roles, because each change ripples up the hierarchy and across related records. A design that keeps ownership-based grants to a minimum, or routes the requirement through team or group grants that do not re-derive on ownership change, recalcs far less often.
 
-## When the sharing model stops scaling, and what to do
+### When the sharing model stops scaling, and what to do
 
 There is a point at which no amount of tuning saves you, because the requirement itself is rooted in per-record access, and per-record access does not scale to huge populations. The failure is not a mistake in Setup; it is a structural mismatch between what the business asks for and what a row-per-grant model can deliver. When you see it, your job is not to squeeze the design, it is to revisit the requirement or the mechanism.[^2]
 
@@ -97,6 +109,54 @@ The third is to partition the data. Where the requirement genuinely demands that
 ![A diagram showing the shape that triggers a sharing redesign, followed by the three honest moves of revisiting the requirement, changing the mechanism, and partitioning the data](</diagrams/day-32-i-1a-scalability-fundamentals-sharing-table-growth-reca/4-breaking-point-redesign.png>)
 
 The mitigation list runs through every healthy design, and you should keep it whole in your head, because the quiz composes these into the "scalability implication" you have to name. Keep OWD restrictive so the table does not grow for free. Share to groups instead of individuals. Prefer criteria rules to many per-record grants. Batch and reconcile Apex and manual shares so rows get cleaned up instead of accumulating. And partition the data where a genuinely huge, genuinely fine-grained requirement demands it. Every one of those is a decision to keep the product of records times grantees small.[^2]
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Estimate projected share-row volume">
+
+Compute records times grantees across every mechanism in the design, including hierarchy depth, team size, criteria rules, and manual or Apex shares, before building.
+
+</Step>
+
+<Step title="Choose the mechanism with the fewest share rows">
+
+Start from a restrictive OWD and satisfy access with a few group-targeted criteria rules rather than deep hierarchies, wide teams, or individual shares.
+
+</Step>
+
+<Step title="Minimize recalculation frequency">
+
+Anchor criteria rules on stable classification fields that rarely change, and limit ownership transfers and role-hierarchy churn on high-volume objects.
+
+</Step>
+
+<Step title="Batch, reconcile, and monitor share-table growth">
+
+Insert Apex managed shares in bulk batches with scheduled reconciliation, clean up stale manual shares, and monitor share-table growth after go-live.
+
+</Step>
+
+<Step title="Escalate genuinely unscalable per-record demands">
+
+When a large population truly demands per-record grants, revisit the requirement for coarser boundaries, change the mechanism, or partition the data.
+
+</Step>
+
+</Steps>
+
+
+**Sharing mechanisms and their scaling multipliers**
+
+| Mechanism | Share-row multiplier | Recalculation trigger | Scalability profile |
+| --- | --- | --- | --- |
+| Restrictive OWD + group criteria rule | Near matching-record count (group stored once) | Rule edit or criteria field change | High; preferred LDV baseline |
+| Public OWD | Zero explicit share rows | OWD change | Highest, when universal access fits |
+| Role hierarchy | Records times ancestor depth | Ownership transfer or role move | Bloats rapidly on deep trees |
+| Account/Opportunity/Case Teams | Records times team member count | Team membership changes | Poor across millions of records |
+| Manual or per-record Apex shares | Records times individual grantees | Ownership change or manual/code updates | Worst bloat without batching and cleanup |
+
 
 ## Configuring a scalable sharing design, step by step
 
@@ -124,13 +184,17 @@ The scalability implication you name: table bloat, driven by the deep hierarchy 
 
 The architected fix, in order. First, reconsider the hierarchy depth. If upward visibility only ever needs the immediate manager, a two-level structure produces far fewer ancestor rows than a six-level cascade, or move the "director sees everything below" requirement to a sharing rule targeting the directors' group instead of letting the hierarchy materialize an ancestor row at every level. Second, replace the manual per-record team members with defined Case Teams or a group-based grant, so the access is expressed per structure rather than per record per person. Third, review the criteria the teams really need, and where the boundary is a group boundary, express it as a criteria rule to a group so the row count follows the matching records, not the member population. That sequence keeps every requirement satisfied while taking the design from tens of millions of rows down to something the platform serves comfortably.
 
-## Exam traps to avoid
+## Exam Traps
+
+<Callout kind="warning">
 
 **Trap: broad sharing that multiplies rows is the number one scalability mistake.** Deep hierarchies, wide teams, and stacks of manual or Apex shares each add a share row per granted ancestor or member, and they multiply across every record. When a scenario describes broad, individual, per-record sharing at volume, the correct answer is table bloat and degraded performance, not a field-level issue and not a licensing concern. Reach for the records-times-grantees arithmetic before you answer.[^2][^4]
 
 **Trap: recalculation is not free.** Heavy criteria- or ownership-based recalcs on LDV cause slowness and locks, and editing a rule, transferring ownership, or moving a role at volume re-runs the engine over many rows. A design that triggers recalculation constantly is paying a standing tax, so prefer stable criteria fields and minimize ownership and role churn where you can.[^3]
 
 **Trap: sharing rules to individuals or to very large teams scale poorly compared to groups plus rules.** A rule that grants access to a group stores the membership once and keeps the row count tied to matching records; a rule that grants to many individual users, or a team with hundreds of members spread across records, multiplies rows the way per-record grants do. When the exam contrasts these, the group-targeted rule wins on scalability.[^2]
+
+</Callout>
 
 ## Try it yourself
 
@@ -142,11 +206,23 @@ Next, feel the recalc cost. Create a criteria-based sharing rule on a field, cha
 
 Keep this whole objective in one frame. A share row is a record plus a grantee, so sharing-table size is records times the grants you materialize: deep hierarchies add a row per ancestor per record, broad teams add a row per member per record, and both multiply across your whole data volume, which is why restrictive OWD plus a few group-targeted rules keep the table lean while broad per-record sharing bloats it. Recalculation is the recompute the engine runs when you edit a rule, transfer ownership, or move a role, and at LDV it is slow and lock-heavy, so designs that minimize recalc frequency, by preferring stable criteria fields and bounded churn, scale where others stall. And when fine-grained per-record access is required across a very large population, the model itself stops scaling and you revisit the requirement, change the mechanism, or partition the data. Estimate the row volume before you build, and you predict the implication before it becomes an incident.[^2][^3]
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Sharing table growth follows records times grantees, so designs must satisfy access requirements with the fewest materialized share rows
+- Population-level rules targeting public groups scale far better than deep role hierarchies, broad record teams, or individual manual shares
+- Recalculation rebuilds many share rows under locks, so anchor criteria rules on stable fields and minimize ownership and role churn
+- When fine-grained per-record access cannot scale at volume, revisit the requirement, change the mechanism, or partition the data
+
+</KeyTakeaways>
+
+
 ## What's next
 
 Tomorrow is lesson 33, Scalability Scenarios: LDV and Sharing Design, Indexing, and Recalc Avoidance, requirement i-1b, which turns the fundamentals from today into actual scenarios. Today you learned the arithmetic underneath every sharing choice: how many rows each mechanism creates, what recalc actually costs, and where the model breaks. Lesson 33 takes that arithmetic and applies it to concrete large-data-volume designs, walks you through how indexing interacts with your sharing model, and practices avoiding unnecessary recalcs in the scenarios the exam actually presents. Bring comfort with records-times-grantees and with the idea that recalculation is never free, and lesson 33 turns that fluency into the scenario judgment this domain is really testing.
 
-[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
-[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5>
-[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&language=en_US&type=5>
-[^4]: Salesforce, "Create a User Role," Salesforce Help. <https://help.salesforce.com/s/articleView?language=en_US&id=platform.admin_roles.htm&type=5>
+[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)
+[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.managing_the_sharing_model.htm&type=5)
+[^3]: Salesforce, "Recalculate Sharing Rules Manually," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.security_sharing_recalculating.htm&language=en_US&type=5)
+[^4]: Salesforce, "Create a User Role," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?language=en_US&id=platform.admin_roles.htm&type=5)

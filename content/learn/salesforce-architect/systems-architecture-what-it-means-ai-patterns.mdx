@@ -10,13 +10,22 @@ readTime: "9 min read"
 tags: [Architecture, AI at Work]
 ---
 
-# Lesson 5: General Systems Architecture: What "Architecture" Means and Why AI Systems Reuse the Same Patterns
-
 This is the first **general systems architecture** lesson in the track, a deliberate break from Salesforce-specific content to build the cross-platform architecture thinking that every architect needs, especially one learning AI systems.
 
 Here's the thesis: **architecture is about making decisions under constraints.** Every system, whether it runs on Salesforce, AWS, a Kubernetes cluster, or an LLM agent loop, has the same fundamental concerns: components, their relationships, the rules that govern change, and the tradeoffs you accept when you pick one design over another. The patterns change names every decade, but the underlying mechanics are remarkably stable.
 
-## What "architecture" actually means
+<TLDR>
+
+- Systems architecture is defined by three elements: components, the relationships connecting them, and the governing principles enforced through delivery.
+- Classic coordination patterns such as Pipes and Filters, MapReduce, Mediator, Blackboard, Router, and Circuit Breaker map directly to modern AI agent orchestration.
+- Only the processing units change between Salesforce or Unix pipelines and LLM agent loops; the underlying latency, cost, state, and failure trade-offs stay identical.
+- A pattern alone is not an architecture until you add error handling, state persistence, observability, security boundaries, and retry logic.
+
+</TLDR>
+
+## Deep Dive
+
+### What "architecture" actually means
 
 The ISO/IEC/IEEE 42010 standard defines architecture as "the fundamental concepts or properties of a system in its environment embodied in its elements, relationships, and in the principles of its design and evolution." [^1]
 
@@ -32,13 +41,13 @@ An architect's job is to define these three things explicitly, then defend them 
 
 ![The three words of architecture: components, relationships, and principles, each with Salesforce and AI system examples](</diagrams/systems-architecture-what-it-means-ai-patterns/1-three-words-of-architecture.png>)
 
-## The same six patterns, every time
+### The same six patterns, every time
 
 Here's the insight that connects 1980s Unix to 2026 AI agents: **the coordination patterns don't change; only the processing units do.**
 
 ![The same six coordination patterns map from classic software to AI agents, each with its tradeoff](</diagrams/systems-architecture-what-it-means-ai-patterns/2-six-patterns-mapping.png>)
 
-### 1. Sequential chain (Pipes and Filters)
+#### 1. Sequential chain (Pipes and Filters)
 
 Unix pipes (`ls | grep foo | wc -l`) are the classic example. Data flows through a linear sequence of transformations. Each stage has a well-defined input, a pure transformation, and an output that becomes the next stage's input.
 
@@ -48,7 +57,7 @@ Azure's Architecture Center explicitly notes that sequential orchestration "rese
 
 **Tradeoff:** simple to debug (breakpoints at each stage), but latency adds up linearly, and errors cascade forward: an early mistake propagates through every subsequent stage.
 
-### 2. Fan-out / fan-in (MapReduce)
+#### 2. Fan-out / fan-in (MapReduce)
 
 Google's MapReduce paper (2004) formalized an idea that had existed in distributed computing for years: split a problem into independent pieces, process them in parallel, then merge results.
 
@@ -56,7 +65,7 @@ AI agents call this **parallel orchestration** or **ensemble voting**. Multiple 
 
 **Tradeoff:** lower wall-clock latency, but cost spikes (multiple LLM calls at once), and aggregation is harder than splitting: conflicting results need tie-breaking rules, not just union.
 
-### 3. Central controller (Mediator / Orchestrator)
+#### 3. Central controller (Mediator / Orchestrator)
 
 The Gang of Four's Mediator pattern (1994) centralizes communication between components so they don't talk to each other directly; they talk through the mediator. This reduces coupling but creates a single point of complexity.
 
@@ -64,7 +73,7 @@ AI agents call this **supervisor orchestration** or **hierarchical agent archite
 
 **Tradeoff:** the supervisor becomes the bottleneck and the most complex component to test. It's the right choice when different parts of the process need different permissions or models, but overused, it's a governance tax on every interaction.
 
-### 4. Blackboard (Shared state / Memory)
+#### 4. Blackboard (Shared state / Memory)
 
 The old-school Blackboard pattern has independent specialists read and write to a shared workspace, solving a problem collaboratively without direct communication. It dates to the 1970s in speech-recognition research.
 
@@ -72,7 +81,7 @@ AI agents call this **shared memory** or **context store**. A centralized state 
 
 **Tradeoff:** state management becomes the hardest problem in the system. Atomic writes, optimistic locking, and context-window budgeting matter far more than any individual agent's reasoning quality.
 
-### 5. Router (Gateway / Classifier)
+#### 5. Router (Gateway / Classifier)
 
 Every microservices architecture has a gateway that routes requests to the right service based on the request content. In a message queue system, a router reads a message header and sends it to the correct handler.
 
@@ -80,7 +89,7 @@ AI agents call this **agent routing** or **triage-first design**. An input arriv
 
 **Tradeoff:** the router must be highly accurate: a misclassification means the wrong agent gets the work, wasting cost and time. Rule-based routing is predictable but brittle; LLM-based routing is flexible but hallucinates.
 
-### 6. Circuit breaker (Guardrails / Escalation)
+#### 6. Circuit breaker (Guardrails / Escalation)
 
 Michael Nygard's "Release It!" (2007) popularized the circuit breaker pattern: when a dependency fails repeatedly, stop calling it to prevent cascading failure. The system defaults to degraded mode until the dependency recovers.
 
@@ -88,7 +97,7 @@ AI agents call this **guardrails** or **human-in-the-loop escalation**. When an 
 
 **Tradeoff:** circuit breakers that are too sensitive destroy workflow velocity; ones that are too forgiving let bad outputs reach users. Getting the threshold right requires production data, not guesswork.
 
-## A worked example: Document triage system
+### A worked example: Document triage system
 
 Let's make this concrete with a single scenario mapped across different architecture choices.
 
@@ -104,16 +113,46 @@ Let's make this concrete with a single scenario mapped across different architec
 
 All three are valid. The architect's job is to pick the right one for the constraints. If the client needs high throughput and has a tolerant error budget, parallel wins. If the client is a regulated financial institution where auditability trumps speed, sequential with checkpoints is the better call.
 
-## Pitfall: Thinking the pattern IS the architecture
+### Moving from a pattern to a production architecture
 
-The most common mistake I see in new architects, whether on Salesforce or in AI, is confusing a pattern with a complete architecture. "We use the supervisor pattern" is not an architecture. It doesn't answer:
+<Steps>
 
-- What happens when the supervisor crashes mid-workflow?
-- How does state survive if the orchestrator restarts?
-- What is the failure mode when an agent hallucinates a tool call?
-- How do you test an individual agent without running the full chain?
+<Step title="Name the components and relationships">
 
-A pattern is a starting point. Architecture is what you add (error handling, observability, state persistence, security boundaries, retry logic) to make the pattern survive in production.
+Identify every object, flow, agent, vector store, and tool function in the system along with whether each connection is synchronous, asynchronous, or backed by shared state.
+
+</Step>
+
+<Step title="Write down enforceable system principles">
+
+Establish explicit rules that govern change and runtime safety, such as timeouts on every agent call, schema validation for tool outputs, or trigger recursion guards.
+
+</Step>
+
+<Step title="Select the coordination pattern for the constraints">
+
+Choose sequential, parallel, hierarchical, shared-state, routing, or circuit-breaker topology based on latency targets, token budget, permission isolation, and auditability needs.
+
+</Step>
+
+<Step title="Add production resilience around the pattern">
+
+Layer in error handling, state persistence across restarts, observability, security boundaries, retry logic, and test isolation so individual agents can be verified independently.
+
+</Step>
+
+</Steps>
+
+**Classic coordination patterns and their AI agent equivalents**
+
+| Classic pattern | AI agent pattern | Primary trade-off |
+| --- | --- | --- |
+| Pipes and Filters | Prompt chaining / sequential orchestration | Easy to debug, but latency adds linearly and early errors cascade |
+| MapReduce | Parallel orchestration / ensemble voting | Lower wall-clock latency, but token cost multiplies and merging conflicts is hard |
+| Mediator | Supervisor / hierarchical orchestration | Supports per-task models and permissions, but supervisor becomes a complex bottleneck |
+| Blackboard | Shared memory / context store | Decouples specialists, but atomic writes and context budgeting become critical |
+| Gateway / Router | Agent routing / triage-first design | Rule-based routing is brittle while LLM routing can misclassify inputs |
+| Circuit Breaker | Guardrails / human-in-the-loop escalation | Overly strict thresholds slow delivery while loose ones let bad outputs through |
 
 ## Try it
 
@@ -124,6 +163,27 @@ Pick a system you know well: a Salesforce org, an app you deployed, or the Herme
 3. **Write down the principles.** Two lines each, imperative. Examples: "Every API callout must have a 30-second timeout." "No agent can write to production without human approval." "All tool results must be schema-validated before the next model call."
 
 You have just written an architecture description, possibly the first explicit one that system has ever had. That's the entire job.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Thinking the pattern is the architecture.** Saying "we use the supervisor pattern" leaves unanswered how the system recovers if the supervisor crashes mid-workflow, persists state across restarts, handles hallucinated tool calls, or tests individual agents in isolation.
+- **Omitting explicit, enforced principles.** Components and relationships drift without written rules such as timeouts on every call, trigger recursion guards, and schema validation before the next reasoning step.
+- **Ignoring the latency, token, and complexity cost of orchestration.** Adding parallel fan-out multiplies token consumption and merge complexity, while inserting a supervisor loop adds reasoning latency before work begins.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Every system architecture rests on three explicit elements: components, relationships, and principles enforced through delivery.
+- Modern AI orchestration patterns (chaining, ensemble voting, supervisors, shared memory, routing, and guardrails) are direct descendants of classic distributed systems patterns.
+- Choosing between sequential, parallel, and hierarchical approaches is a constraint-driven trade-off across latency, token cost, auditability, and permission boundaries.
+- A coordination pattern becomes a production architecture only when backed by error handling, observability, state persistence, security boundaries, and retry logic.
+
+</KeyTakeaways>
 
 ## What's next
 

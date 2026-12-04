@@ -10,25 +10,33 @@ readTime: "8 min read"
 tags: [Salesforce, Architecture, Integration, Data]
 ---
 
-# Lesson 7: Event-Driven Integration: Platform Events + Change Data Capture
-
 Lesson 6 introduced the three outbound archetypes; fire-and-forget was the one where "the remote system acknowledges receipt, processes asynchronously." This lesson opens the hood on that pattern's engine: the **Salesforce event bus**, and its two flagship vehicles: **Platform Events** and **Change Data Capture (CDC)**. Salesforce calls this *process integration*, "event-driven integration through the publication and subscription of platform events to other systems." [^1] It's the architecture that lets you decouple "something happened" from "someone handles it."
 
-## The mental model: producers, consumers, channels
+<TLDR>
+
+- Choose **Platform Events** when you need to communicate business intent with a custom payload you define, and choose **Change Data Capture (CDC)** when you need to mirror record state changes to an external store without writing publisher code.
+- Size your design against hard bus allocations, especially external delivery limits (50,000 per rolling 24 hours on Performance/Unlimited by default) and the default 5-entity CDC selection cap.
+- Never assume global arrival order or contiguous `ReplayId` values: reconstruct order from CDC header fields (`transactionKey`, `sequenceNumber`, `commitTimestamp`), store `ReplayId` only for resubscription within the 72-hour retention window, and make consumers idempotent.
+
+</TLDR>
+
+## Deep Dive
+
+### The mental model: producers, consumers, channels
 
 Event-driven architecture rests on three concepts: the **event producer** (publishes), the **event consumer** (subscribes and acts), and the **event channel** (the distribution vehicle between them). [^2] The point is loose coupling: producer and consumer never talk directly, so either side can scale or change independently, and one event fans out to many subscribers. Producers and consumers don't have to live outside the platform; a trigger, a Flow, or a Lightning component can produce or consume an event. [^2] The bus itself is the decoupling mechanism: "The event bus decouples event publishers from event subscribers." [^3]
 
 ![The event bus decouples publishers from subscribers: producers publish once, the bus fans the event out to every subscriber, and neither side knows the other exists](</diagrams/event-driven-integration-platform-events-change-data-capture/1-event-bus-mental-model.png>)
 
-## Platform Events: you define the message
+### Platform Events: you define the message
 
-Platform Events, introduced in 2017, let you define a custom event structure (a message with your fields), publish it, and let subscribers react. They've since evolved into **High Volume Platform Events (HVPEs)**, which "greatly expand the publish/subscribe allocations over the original offering." [^1] New platform events are high-volume by default; the older standard-volume type can no longer be created and is being **retired in Summer '27**, so you should be migrating any legacy standard-volume events. [^4]
+Platform Events, introduced in 2017, let you define a custom event structure (a message with your fields), publish it, and let subscribers react. They've since evolved into **High Volume Platform Events (HVPEs)**, which "greatly expand the publish/subscribe allocations over the original offering." [^1] New platform events are high-volume by default; the older standard-volume type can no longer be created and is **scheduled for retirement on December 15, 2026**, so you should be migrating any legacy standard-volume events. [^9]
 
 You publish from Apex (`EventBus.publish()`), a Flow (a Create Records element on the event object), or REST/SOAP/Bulk APIs; you subscribe with Apex triggers, Flows, the `empApi` Lightning component, or externally via the **Pub/Sub API**, a gRPC/HTTP2 interface delivering binary Avro messages, and the modern way to stream platform events and CDC to your own infrastructure. [^5] [^1]
 
 **What Platform Events are for: business intent.** "Order Shipped," "Payment Failed," "Contract Renewed": you define the payload, you decide when it's published, and it carries meaning beyond a raw record change.
 
-## Change Data Capture: the record-change firehose
+### Change Data Capture: the record-change firehose
 
 CDC is the fastest way to start publishing: select an object in Setup and Salesforce automatically creates a platform event object for it (`AccountChangeEvent` for Account, `Shipment__ChangeEvent` for a custom `Shipment__c`), then publishes **created, updated, deleted, and undeleted** record changes to it. [^1] It's available in Enterprise, Performance, Unlimited, and Developer editions. [^6]
 
@@ -36,7 +44,7 @@ CDC is the fastest way to start publishing: select an object in Setup and Salesf
 
 ![Platform Events carry business intent with a custom payload you define; Change Data Capture carries record state with the record's fields, noise included. Choose by what the message means](</diagrams/event-driven-integration-platform-events-change-data-capture/2-platform-events-vs-cdc.png>)
 
-### Choosing how to publish
+#### Choosing how to publish
 
 Michael Norton's summary chart is the architect's cheat sheet: [^1]
 
@@ -49,7 +57,7 @@ Michael Norton's summary chart is the architect's cheat sheet: [^1]
 
 Filtered streams (custom channels with complex filters) went GA in Winter '23 so CometD subscribers can receive only the events they care about. [^1]
 
-## The limits that shape the design
+### The limits that shape the design
 
 - **Publishing:** 250,000 event messages per hour (Performance/Unlimited and Enterprise/Pro with API add-on; 50,000 in Developer Edition). A platform event add-on raises this to 275,000/hour. [^4]
 - **Delivery** (to Pub/Sub API, CometD, `empApi`, and event relays, but *not* to Apex triggers or Flows): 50,000 delivered per rolling 24 hours on Performance/Unlimited, 25,000 on Enterprise, 10,000 on Developer. The add-on moves delivery to a monthly entitlement: e.g., 150,000 per 24 hours plus a 4.5 million monthly entitlement on Performance/Unlimited. [^4]
@@ -57,7 +65,7 @@ Filtered streams (custom channels with complex filters) went GA in Winter '23 so
 - **Concurrent CometD subscribers:** 2,000 (Performance/Unlimited), 1,000 (Enterprise), 20 (Developer) across all channels and event types. [^7]
 - **Message size:** 1 MB maximum for a change event. Exceed it and the event is replaced by a **gap event** (e.g., `GAP_UPDATE`) that tells subscribers a change happened without the field details. [^7]
 
-## Durability, replay, and the ordering question
+### Durability, replay, and the ordering question
 
 **Retention:** high-volume events (platform events *and* CDC) are stored in the event bus for **72 hours**; PushTopic, generic, and legacy standard-volume events for 24 hours. [^3]
 
@@ -77,7 +85,7 @@ Two more CDC realities: change events for the same operation on multiple records
 
 **Design rule:** if downstream correctness depends on processing order, don't rely on arrival order; carry an explicit sequence (or use CDC's `sequenceNumber`/`commitTimestamp`) and make consumers idempotent: upsert, don't blind-apply. The `changeOrigin` header field helps you detect and skip events your own API integration initiated, avoiding "a deep cycle of changes" between systems. [^8]
 
-## Worked example: order fulfillment across three systems
+### Worked example: order fulfillment across three systems
 
 An e-commerce company runs Salesforce as the order front office. The warehouse (WMS) and the ERP are external; a notification service sends customer emails. The architect's event design:
 
@@ -87,9 +95,49 @@ An e-commerce company runs Salesforce as the order front office. The warehouse (
 4. **Recovery.** When the WMS disconnects, it stores the last `ReplayId` and resubscribes with it, replaying everything within the 72-hour window. [^3]
 5. **Allocation check.** The team estimates ~18,000 change events/day from customer-facing updates but notices the nightly ETL updates every Order record in bulk; that alone would blow past a 25,000/24h Enterprise delivery allocation and risk "failed event deliveries." Fix: move the ETL window's objects to a filtered custom channel, or keep ETL-driven updates off CDC-selected fields. [^1] [^4]
 
-## The pitfall to avoid
+### The event-driven design sequence in five steps
 
-**Assuming the bus delivers in order.** Two rapid updates to the same record land at the warehouse in the wrong order; the downstream system shows a stale value until reconciliation. The fix isn't "publish slower"; it's the ordering discipline above: sequence fields in the payload (or CDC's header fields), idempotent consumers, replay-based recovery. The second classic failure is the **CDC flood**: enabling CDC on an object a nightly ETL touches and burning the entire delivery allocation ("overload your allocations and lead to failed event deliveries"). [^1]
+<Steps>
+
+<Step title="Separate business intent from record state">
+
+Use Platform Events when subscribers need a custom payload representing a business milestone, and use CDC when an external store simply needs to stay synchronized with record changes.
+
+</Step>
+
+<Step title="Select the publishing mechanism and filtering">
+
+Choose between CDC, filtered custom CDC channels, record-triggered Flows, or Apex triggers based on whether you can tolerate bulk/ETL noise or must filter before publishing.
+
+</Step>
+
+<Step title="Size against publishing, delivery, and entity limits">
+
+Verify hourly publish throughput (250,000/hr default on Performance/Unlimited and Enterprise with add-on), 24-hour external delivery allocations, and the 5-entity CDC selection cap before enabling bulk-touched objects.
+
+</Step>
+
+<Step title="Design consumers for ordering, replay, and loops">
+
+Reconstruct CDC order using `transactionKey`, `sequenceNumber`, and `commitTimestamp`, persist `ReplayId` for 72-hour catch-up, identify messages by `EventUuid`, and inspect `changeOrigin` to avoid update loops.
+
+</Step>
+
+<Step title="Handle gap, overflow, and merged events">
+
+Make downstream handlers idempotent and handle merged `recordIds` arrays plus `GAP_UPDATE` or overflow events whenever a change exceeds the 1 MB message limit or hits load throttling.
+
+</Step>
+
+</Steps>
+
+**Event bus vehicle comparison**
+
+| Vehicle | Best fit | Key trade-off |
+| --- | --- | --- |
+| High Volume Platform Events (HVPE) | Business intent with custom fields and controlled publishing | Requires defining event schemas and maintaining Flow or Apex publishers |
+| Change Data Capture (CDC) | Real-time external replication of record creates, updates, and deletes | Emits every record change including batch, ETL, and data-load noise |
+| CDC with filtered custom channels | Record replication where subscribers only need specific subsets | Reduces external delivery count, though Salesforce still publishes the underlying change events |
 
 ## Try it
 
@@ -97,6 +145,28 @@ An e-commerce company runs Salesforce as the order front office. The warehouse (
 2. A Flow must tell an external system "invoice approved" with an approval number, and a second system must trigger a follow-up task. Platform Event or CDC? *(Answer: Platform Event: that's business intent with a custom payload and two subscribers.)*
 3. Your warehouse consumer must never apply changes out of order within one save operation. Which header fields do you sort on? *(Answer: `transactionKey` to group, `sequenceNumber` to order within the group, `commitTimestamp` across transactions; treat `commitNumber` as diagnostic only.)*
 4. Your subscriber was down for an hour. How does it catch up without missing or duplicating events? *(Answer: persist the last `ReplayId`, resubscribe with it; events are retained 72 hours for high-volume events. Use `EventUuid` for identity, not `ReplayId`.)*
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Assuming the bus delivers in order.** Two rapid updates to the same record can land at a subscriber in the wrong order and leave downstream systems with stale values; the fix isn't "publish slower," it's explicit sequence fields (or CDC header reconstruction), idempotent consumers, and replay-based recovery. [^3] [^8]
+- **Triggering a CDC flood from bulk jobs.** Enabling CDC on an object that nightly ETL or batch Apex touches publishes every non-user change, which can "overload your allocations and lead to failed event deliveries." [^1]
+- **Treating `commitNumber` as a global uniqueness contract.** `commitNumber` is documented for diagnostic purposes and may not be unique or sequential across database instances or org migrations; use `transactionKey`, `sequenceNumber`, and `commitTimestamp` for ordering instead. [^8]
+- **Computing `ReplayId` values or ignoring `EventUuid`.** `ReplayId` values are opaque, non-contiguous, and not guaranteed unique across org migrations; store the last received `ReplayId` only to resubscribe within the 72-hour retention window and use `EventUuid` for message identity. [^3]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Platform Events express business intent with custom schemas, whereas Change Data Capture broadcasts raw record state and includes every bulk or ETL update unless filtered or avoided.
+- High-volume events retain messages for 72 hours and deliver externally via Pub/Sub API, CometD, `empApi`, and event relays against strict 24-hour delivery and 5-entity CDC caps.
+- Correctness on a distributed event bus requires idempotent consumers, `ReplayId` checkpointing, `EventUuid` identity checks, `changeOrigin` loop detection, and CDC header-based ordering.
+- Legacy standard-volume platform events retire on December 15, 2026; all new designs belong on High Volume Platform Events and the gRPC/HTTP2 Pub/Sub API. [^9]
+
+</KeyTakeaways>
 
 ## What's next
 
@@ -110,3 +180,4 @@ You can now design event-driven integration with the right vehicle, sized alloca
 [^6]: developer.salesforce.com. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.change_data_capture.meta/change_data_capture/cdc_intro.htm)
 [^7]: developer.salesforce.com. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.change_data_capture.meta/change_data_capture/cdc_allocations.htm)
 [^8]: developer.salesforce.com. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.change_data_capture.meta/change_data_capture/cdc_event_fields_header.htm)
+[^9]: help.salesforce.com. [Standard-Volume Platform Events Retirement](https://help.salesforce.com/s/articleView?id=002280033&type=5)

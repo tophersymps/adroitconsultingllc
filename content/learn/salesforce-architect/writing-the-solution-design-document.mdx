@@ -10,13 +10,22 @@ readTime: "16 min read"
 tags: [Architecture, Solution Design, NFRs, Sequence Diagrams, Salesforce]
 ---
 
-## Lesson 58: Writing the Solution Design Document: Structure, NFRs, and Sequence Diagrams
-
 Lesson 21 showed how to turn a single requirement into an architecture document, and the lessons since have built up the vocabulary: data modeling, governor limits, integration patterns, security, accessibility, and the rest. This lesson is about putting all of that into one artifact a build team can actually work from. A design document is the contract between the architect's head and the people who write code. If it is not structured, its requirements are not measurable, and its behavior is not described, then the build team has to guess, and guessing is where drift starts.
 
 The title of this lesson names three things because those are the three pillars of a usable design document: a structure that makes the document navigable, non-functional requirements that can be tested, and sequence diagrams that describe behavior in order. This lesson covers all three, then folds them into a worked example and a try-it prompt.
 
-## Why the document needs a structure
+<TLDR>
+
+- Organize every solution design document top-down across seven fixed sections, from context and constraints down to detailed design, testing, and operations.
+- Write every non-functional requirement with a quantity, a number, and a condition so teams can test solution SLOs separately from the Salesforce platform SLA.
+- Specify nontrivial flows using UML sequence diagrams (`sd` frame, `instance : class` lifelines, solid sync arrows, stick async arrows, and dotted return lines).
+- Model failure and branching paths explicitly with `alt`, `opt`, and `loop` fragments before building so error handling is decided on paper rather than during an incident.
+
+</TLDR>
+
+## Deep Dive
+
+### Why the document needs a structure
 
 A solution design document is a written description of how a system will be built or changed, written before the build starts, so that the team building it and the people approving it agree on what is being built. That definition matters for one reason: it is a communication device, not a form to fill out. Its value comes from whether a developer can find the decision they need without rereading the whole thing, and whether a reviewer can tell what was decided and why.
 
@@ -36,7 +45,7 @@ The order is not arbitrary. It moves from the widest view to the narrowest, then
 
 ![The seven sections of a solution design document, read top down from context and goals through detailed design to testing and operational notes](</diagrams/writing-the-solution-design-document/1-document-structure.png>)
 
-## Writing non-functional requirements that can be tested
+### Writing non-functional requirements that can be tested
 
 A non-functional requirement, an NFR, is a quality constraint on how the system behaves, as opposed to what it does. Functionality is "what": the system records an order. Non-functionality is "how well": the system records an order in under two seconds, at 99.9 percent availability, without exposing the pricing to the wrong user. Lesson 21 introduced NFRs as part of turning a requirement into a document. This lesson goes deeper into the hard part: making them measurable.
 
@@ -58,7 +67,7 @@ The pattern is the same across all three: quantity, number, condition. "We can s
 
 There is one Salesforce-specific caution in writing NFRs. Governor limits cap how much any tenant can consume, and a solution must scale gracefully within those limits rather than by requesting more capacity. [^1] An NFR that demands more scale than the platform allows is not a requirement; it is a conflict that must be surfaced back to the stakeholder. The architect's job is to translate a business desire into an NFR that the platform can actually satisfy, or to say clearly when it cannot.
 
-## Sequence diagrams: behavior in order, on paper
+### Sequence diagrams: behavior in order, on paper
 
 The third pillar of the design document is the sequence diagram. A sequence diagram shows how a set of participants interact, in the order the interactions happen. [^3] It is a UML diagram, and UML is the standardized graphical language used to visualize, specify, construct, and document the artifacts of a software system. [^6] For the architect, the sequence diagram is the part of the document that says exactly what happens, step by step, when a user does something, so the build team does not have to infer the order from a wall of prose.
 
@@ -72,7 +81,7 @@ Messages run between the lifelines, top to bottom, in the order they happen. [^4
 
 Real flows are not straight lines, so UML gives the architect combined fragments to group messages. [^7] Three cover most cases. An alternative fragment, labeled "alt" in the name box, models if-then-else logic: send one set of messages when a guard is true, a different set otherwise. [^7] An option fragment, labeled "opt", models a sequence that happens only when a condition holds, and otherwise is skipped. [^7] A loop fragment, labeled "loop", models a sequence that repeats. [^7] A guard is the condition in square brackets that controls which path runs, such as "[orderTotal > 0]". [^7] These are enough to describe the branching that real integrations contain, without going deeper into the notation than a build team needs.
 
-## Worked example: an order placement flow
+### Worked example: an order placement flow
 
 Put all three pillars on one concrete case. A client wants an order to be placed through a Salesforce Experience Cloud site, validated against an external inventory service, and written to the database. The solution involves an Experience Cloud page, a Lightning Web Component for the order form, an Apex class that orchestrates the callout, a third-party inventory API, and an Order object with related OrderLineItem records.
 
@@ -88,19 +97,44 @@ One combined fragment makes the design honest. The architect knows a stock check
 
 The lesson of the example is that the three pillars are not three separate tasks. The structure organizes the document, the NFRs say how well it must behave, and the sequence diagram checks that the behavior described actually works. A sequence diagram that cannot be drawn for a flow is a flow that has not been designed.
 
-## Pitfalls to design around
+### Drafting a build-ready solution design document
 
-Four failures recur across solution design documents, and naming them saves real rework.
+<Steps>
 
-![Four failures that recur in design documents: an NFR that cannot be measured, an unlabelled or overloaded diagram, drawing the diagram to justify a built design, and treating the platform SLA as the solution's SLO](</diagrams/writing-the-solution-design-document/4-pitfalls.png>)
+<Step title="Lay out the seven-section structure">
 
-The first is an NFR that cannot be measured. A phrase like "must be robust" is a hope, not a requirement. Rewrite every NFR until it names a quantity, a number, and a condition, or remove it.
+Organize the document top-down through context and goals, assumptions and constraints, non-functional requirements, solution overview, detailed design, testing and rollout, and operational notes.
 
-The second is an unlabelled or overloaded diagram. A sequence diagram without a frame name ("sd ..."), or crammed with dozens of lifelines and every return message, stops communicating. [^4] Name the diagram, keep the participants to the ones that matter to the point, and include return messages only when the value matters. [^5]
+</Step>
 
-The third is writing the sequence diagram to justify a design that was already built, then discovering the flow does not match. The document is a design artifact, not a record after the fact. If drawing the diagram reveals a conflict, the design should change, not the diagram.
+<Step title="Convert vague qualities into measurable NFRs">
 
-The fourth is treating the platform SLA as the solution's SLO. The Salesforce SLA governs the platform; the architect is responsible for the reliability of everything built on it and must set the solution's own targets. [^1] Writing "the platform is 99.99 percent available" as the order flow's reliability NFR misses the parts the architect and the team control and own.
+Write every performance, reliability, and security target with a quantity, a number, and a condition so the solution SLOs are testable within Salesforce governor limits. [^1] [^2]
+
+</Step>
+
+<Step title="Draw sequence diagrams for nontrivial flows">
+
+Frame each diagram with an `sd` label, place participants across `instance : class` lifelines, and trace synchronous solid arrows, asynchronous stick arrows, and meaningful dotted returns top to bottom. [^3] [^4] [^5]
+
+</Step>
+
+<Step title="Specify failure paths with combined fragments">
+
+Add `alt`, `opt`, and `loop` fragments with bracketed guards to define fallback behavior, such as routing an order to manual review when an external inventory API times out. [^7]
+
+</Step>
+
+</Steps>
+
+**Vague vs. testable NFRs and sequence diagram elements**
+
+| Design element | Common vague or incomplete form | Testable or specification-ready standard |
+| --- | --- | --- |
+| Performance NFR | "The order page should load fast" | Confirmation renders within two seconds for 90% of users at launch peak |
+| Reliability NFR | "Platform is 99.99% available" | Restore service within four hours (RTO) with at most 15 minutes data loss (RPO) [^2] |
+| Security NFR | "Access must be secure" | External users read only account fields granted through the sharing model |
+| Sequence diagram | Unlabeled box with dozens of lifelines and every return | `sd` frame, `instance : class` lifelines, key returns, and `alt`/`opt`/`loop` guards [^4] [^5] [^7] |
 
 ## Try it
 
@@ -111,6 +145,30 @@ First, write the design document outline for a solution that places an order thr
 Second, write three non-functional requirements for that solution as real NFRs: one performance, one reliability, one security. Check each against the test: does it name a quantity, a number, and a condition? If not, rewrite it. For reliability, state an RTO and an RPO, because those two numbers force the design choices. [^1]
 
 Third, draw the sequence diagram for the happy path and for the failure path where the inventory API is unavailable. Use the notation from this lesson: a frame labeled "sd ...", lifelines in the "instance : class" form, synchronous calls with solid arrowheads, the return value on a dotted line, and an alternative fragment for the failure branch. [^4][^5][^7] When you finish, reread your own diagram and ask whether a developer who saw only it could implement the flow without asking you a question. If they could, the diagram has done its job.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Writing an NFR that cannot be measured.** A phrase like "must be robust" is a hope, not a requirement; rewrite every NFR until it names a quantity, a number, and a condition, or remove it.
+- **Drawing an unlabelled or overloaded sequence diagram.** A diagram without an `sd ...` frame name or crammed with dozens of lifelines and every return message stops communicating; keep participants focused and include return arrows only when the value matters. [^4] [^5]
+- **Drawing the sequence diagram after building to justify an existing design.** The document is a design artifact rather than an after-the-fact record, so when drawing the diagram exposes a conflict, change the design instead of bending the diagram.
+- **Treating the Salesforce platform SLA as the solution's SLO.** The Salesforce SLA covers the platform, whereas the architect owns reliability targets and governor-limit headroom for everything built on top of it. [^1]
+
+![Four failures that recur in design documents: an NFR that cannot be measured, an unlabelled or overloaded diagram, drawing the diagram to justify a built design, and treating the platform SLA as the solution's SLO](</diagrams/writing-the-solution-design-document/4-pitfalls.png>)
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A fixed top-down solution design document structure keeps sponsors, reviewers, and developers aligned without forcing anyone to hunt for decisions.
+- Measurable NFRs name a quantity, a number, and a condition across performance, reliability (RTO and RPO), and security while respecting Salesforce governor limits.
+- Solution SLOs belong to the architect and are distinct from the underlying Salesforce platform SLA.
+- UML sequence diagrams with `sd` frames, typed lifelines, sync/async arrows, and combined fragments expose missing steps and failure paths before build starts.
+
+</KeyTakeaways>
 
 ## What's next
 

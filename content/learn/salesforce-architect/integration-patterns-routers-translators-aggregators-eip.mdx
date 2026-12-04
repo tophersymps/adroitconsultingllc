@@ -10,13 +10,22 @@ readTime: "14 min read"
 tags: [Salesforce, Architecture, Integration, EIP]
 ---
 
-# Lesson 73: Enterprise Integration Patterns: Routers, Translators, Aggregators, and EIP
-
 Every integration you have ever touched is built from the same handful of moves. Data leaves one system, travels to another, gets pointed in the right direction, gets reshaped so the receiver can read it, and often gets combined with data that came from somewhere else. The moves repeat so often that architects gave them names, and the names became a shared language. That language is the **Enterprise Integration Patterns**, usually shortened to **EIP**, from Gregor Hohpe and Bobby Woolf's 2003 book of the same name and its companion website. [^1]
 
 Lesson 72 handled the operational layer around a single API: the gateway, throttling, versioning, observability. This lesson zooms one level up, away from any one product, and teaches the shapes that connect systems. The Salesforce-specific plumbing you already know, callouts, Named Credentials, platform events, Composite API, fits inside these shapes. When you can name the shape, design reviews get faster and more honest, because you and the reviewer are no longer describing geometry in prose. You say "this is a content-based router" and everyone pictures the same thing.
 
-## What EIP actually is
+<TLDR>
+
+- Use the EIP vocabulary to separate routing, transformation, and stateful combination into named, reviewable components rather than inline trigger or Flow side effects.
+- Keep a Message Router focused strictly on destination rules in one place without modifying the message payload.
+- Isolate schema conversions in named Message Translators mapped against a Canonical Data Model so integration work scales as N plus M rather than N times M.
+- Design every Aggregator around an explicit correlation key, completeness condition (wait for all, time out, or first best), and aggregation algorithm.
+
+</TLDR>
+
+## Deep Dive
+
+### What EIP actually is
 
 A pattern, in the EIP sense, is a named solution to a problem that recurs. The value is not the novelty; it is the shared name. Integration is full of decisions where the first answer that comes to mind is not the one that survives contact with a second and third system. A pattern captures the trade-offs that experienced architects made, so a newcomer does not have to relive every mistake. [^1]
 
@@ -26,7 +35,7 @@ Do not memorize the whole catalog at once. The starting point for an architect i
 
 ![The EIP catalog as it applies to a Salesforce integration: a message crosses channels, passes through the Routing family, the Transformation family, and the Aggregation step, and finally lands through an endpoint, with system management watching from below](</diagrams/integration-patterns-routers-translators-aggregators-eip/1-eip-catalog.png>)
 
-## The Message Router: deciding where a message goes
+### The Message Router: deciding where a message goes
 
 The **Message Router** is a special filter that consumes a message from one channel and republishes it to a different channel depending on a set of conditions. [^3] Two properties of the router define everything else about it.
 
@@ -40,7 +49,7 @@ In Salesforce terms, the router shape shows up wherever one incoming thing must 
 
 ![A content-based router in action: one Order Message enters the router, which reads the destination field and fans it to either the US queue, the EU queue, or the warehouse queue without changing the message body](</diagrams/integration-patterns-routers-translators-aggregators-eip/2-content-based-router.png>)
 
-## The Message Translator: reshaping for the receiver
+### The Message Translator: reshaping for the receiver
 
 Integration never happens between systems that speak the same data format. A CRM stores a customer's phone and address; an accounting system stores tax IDs. Each system is built around its own data model, and each expects to receive messages that mimic its own internal format. [^4] The **Message Translator** is the answer: a filter placed between components that translates one data format into another. It is the messaging equivalent of the Adapter pattern from object-oriented design. [^4]
 
@@ -52,7 +61,7 @@ That is where the **Canonical Data Model** comes in. Rather than translate every
 
 In Salesforce, External Services and Apex are where translators live. External Services takes an external service described by an OpenAPI spec and generates an invocable action, so a Flow can call a named external operation without hand-writing the HTTP layer. [^5] Your translator sits beneath that action, mapping the Apex or Flow object to the field names the external system expects. A well-built translator isolates that mapping so a change to the partner's schema touches one class, not a trigger that happens to do some JSON handling.
 
-## The Aggregator: combining related messages
+### The Aggregator: combining related messages
 
 Sometimes the hard part is not where a message goes or what it looks like, but that the answer requires several messages that arrive at different times. The **Aggregator** is the pattern for exactly that. It is a stateful filter that collects and stores individual messages until a complete set of related messages has arrived, then publishes a single message distilled from them. [^6]
 
@@ -68,7 +77,7 @@ The aggregator is the mirror image of the **Splitter**, which takes one message 
 
 ![The aggregator shape: responses from the ERP, billing, and shipping systems each carry an Order ID, the aggregator correlates them by that key, waits for the set or a timeout, then combines them into one complete order record](</diagrams/integration-patterns-routers-translators-aggregators-eip/3-worked-example-order-lifecycle.png>)
 
-## A worked example: order lifecycle through all three shapes
+### A worked example: order lifecycle through all three shapes
 
 Put the patterns together with a concrete case. A manufacturer receives an order in Salesforce and must push inventory, billing, and shipping information to three separate external systems, then combine their acknowledgements back into a single view of the order's state.
 
@@ -80,7 +89,7 @@ The inbound leg is the aggregator. The ERP, billing, and warehouse each push an 
 
 Now read the system's failure behavior through the patterns, the way a review does. If the shipping system never answers, the router is not the problem, routing only decided where the message went. The translators are not the problem, each mapped its contract cleanly. The aggregator is doing its designed job: it honored its completeness condition and published an order with a visibly incomplete shipping leg, exactly the behavior the architect specified. The named patterns tell you where to look and what to expect, and they make the review about the decisions, not the code.
 
-## The patterns you should carry forward
+### The patterns you should carry forward
 
 Keep three habits from this lesson, and they will serve every integration you design.
 
@@ -90,13 +99,43 @@ Keep three habits from this lesson, and they will serve every integration you de
 
 **Reach for the aggregator with an explicit completeness condition, never an implicit one.** The moment work fans out and answers come back separately, someone has decided when the result is "done." Make that decision a named one. Write down whether you wait for all, time out, or take the first best, and write down what missing pieces mean for the published result. The failure is never "the aggregator got stuck"; the failure is an aggregator with no agreed completeness condition, which is an order that waits forever and nobody knows why.
 
-## Common mistakes
+### Composing an EIP flow in four steps
 
-**Routing by modifying the message.** A router that also rewrites the payload stops being a router and becomes a router plus a stealth translator. You still need the translation, but it should be a named, testable step, not a side effect of the routing decision. Keep the router's job to the destination. [^3]
+<Steps>
 
-**Translating inline instead of in a named component.** A trigger that parses a JSON payload and maps fields, then a second trigger for the other inbound format, is a Normalizer without a name. Give the translation a home, and the Canonical Data Model a contract, before the second format arrives. That is also when the N plus M math starts to matter.
+<Step title="Centralize destination choices in a Message Router">
 
-**An aggregator with no completeness decision.** The hardest part of an aggregator is not the correlation key; it is agreeing on when to stop waiting. If the design doc says "gather the responses" and nothing else, you have deferred the decision that decides whether the system can ever finish. Time out, release with incomplete, and say which pieces may be missing.
+Inspect message attributes such as region or record type in a single decision component (a Flow decision or Apex switch) and republish the unmodified message to the target channel.
+
+</Step>
+
+<Step title="Stamp a Correlation Identifier on fanned-out work">
+
+Attach a shared business key or correlation ID during routing so asynchronous replies from external systems can be matched back to the originating record.
+
+</Step>
+
+<Step title="Map each endpoint through a Message Translator">
+
+Convert between external formats and one internal Canonical Data Model inside dedicated translator classes or External Services wrappers instead of inline triggers.
+
+</Step>
+
+<Step title="Define correlation, completeness, and combination in an Aggregator">
+
+Specify which messages belong together, when the set is complete (wait for all, time out, or first best), and how partial or complete responses combine into the final record.
+
+</Step>
+
+</Steps>
+
+**Core EIP building blocks in a Salesforce integration**
+
+| EIP pattern | Primary job | Typical Salesforce home | Defining design rule |
+| --- | --- | --- | --- |
+| Message Router | Choose destination channel without altering payload | Flow decision element or Apex router switch | Keep all routing rules in one place and leave body unchanged |
+| Message Translator | Convert message structure between formats | Dedicated Apex adapter class or External Services layer | Map endpoints to a Canonical Data Model for N plus M scaling |
+| Aggregator | Collect and combine related asynchronous messages | Platform event subscriber or polling Queueable | Explicitly specify correlation key, completeness condition, and algorithm |
 
 ## Try it
 
@@ -107,6 +146,27 @@ Keep three habits from this lesson, and they will serve every integration you de
 5. A review asks why you did not just read the destination and reshape the message in the same step. Give the two reasons from this lesson that routing and translation should stay separate.
 
 For scenario 4, the honest answer is that the aggregator publishes the order with the shipping leg marked incomplete, because that is the completeness condition the architect chose. The code that formats that partial result is the translator's job, and the record's destination was decided long ago by the router.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Routing by modifying the message.** A router that also rewrites the payload becomes a router plus a stealth translator; keep routing focused solely on destination and place translation in its own testable step. [^3]
+- **Translating inline instead of in a named component.** Parsing JSON or mapping fields inside scattered triggers creates an unnamed Normalizer; isolate conversions behind a dedicated translator and Canonical Data Model before a second format arrives.
+- **Building an aggregator with no completeness decision.** Saying "gather the responses" without specifying wait for all, time out, or first best leaves orders waiting indefinitely when a downstream system stays silent.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Naming EIP patterns gives architecture reviews a shared vocabulary that exposes where routing, transformation, and aggregation responsibilities actually live.
+- Content-based routers scale cleanly only when routing criteria reside in one place and never mutate message contents.
+- Translators paired with a Canonical Data Model prevent N-times-M point-to-point mapping sprawl as additional external systems join.
+- Stateful aggregators require explicit correlation keys, completeness conditions (such as wait for all with timeout or first best), and fallback behavior for missing legs.
+
+</KeyTakeaways>
 
 ## What's next
 

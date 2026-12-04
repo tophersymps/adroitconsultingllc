@@ -10,13 +10,22 @@ readTime: "12 min read"
 tags: [Salesforce, Architecture, CTA, Certifications]
 ---
 
-# Lesson 69: CTA Design Scenario Practice: A Real Scenario End to End
-
 Lesson 61 gave you the map of the CTA. This lesson is the drill. Every principle in this track, integration patterns, data modeling, identity, sharing, environment strategy, reliability, performance, gets pointed at a single messy client scenario and has to come out as one coherent architecture you can defend out loud. The material is not new. The skill is. It is the difference between knowing the components and being able to assemble them into a whole, under a clock, in front of a board.
 
 This lesson walks one scenario end to end, the way you would actually attack it on the exam. I show my working at each stage: what I read, what I decided, what I weighed, and what I gave up. Then there is a fresh scenario for you to run the same drill on. Do not read the worked example and feel prepared. Run the second one yourself and check your answers against the criteria the board applies, because that is the only repetition that builds the skill.
 
-## Define the terms
+<TLDR>
+
+- Start every scenario by extracting the business why and constraints before drawing anything, then assign one unambiguous system of record per entity.
+- Design data models around standard objects first and protect fragile external APIs at the integration seam with queues, caching, idempotency keys, and explicit failure paths.
+- Lock identity and least-privilege sharing per user class, and express NFRs with measurable numbers for latency, reliability, availability, and recovery.
+- Record every tradeoff explicitly alongside the rejected alternative and cost, then present from installed base through decisions to acknowledged risks.
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 - **Design scenario**: the exam's core task. A rich client case with functional requirements, non-functional requirements, constraints, and an existing environment you do not control, which you must solve and then defend. [^1]
 - **Board answer**: a solution structured as a set of choices, each justified by a requirement or constraint, that holds together across data, integration, identity, security, and governance at once.
@@ -28,7 +37,7 @@ This lesson walks one scenario end to end, the way you would actually attack it 
 
 Keep these terms pinned while you read the walkthrough. Every decision in it is one of these verbs: fix the system of record, design a seam, set a target, record a tradeoff.
 
-## The method: an order that keeps the whole from collapsing
+### The method: an order that keeps the whole from collapsing
 
 A scenario feels like a wall of text. The way through it is a fixed sequence, and the sequence matters because the pieces depend on each other. Here is the order I use, and it is the order the walkthrough follows.
 
@@ -45,7 +54,7 @@ Steps 2 and 3 could swap order in some cases, but step 2 is almost always first.
 
 ![The CTA method as a fixed eight-step sequence, from reading for the why through fixing the system of record, the data model, integration seams, identity, the numbers, and the tradeoffs, ending in the board answer](</diagrams/cta-design-scenario-practice-end-to-end/1-cta-method-sequence.png>)
 
-## Worked example: Aurora Manufacturing Group, walked end to end
+### Worked example: Aurora Manufacturing Group, walked end to end
 
 Let me run the method on a full scenario. I will invent this one in the shape a real board scenario takes.
 
@@ -82,17 +91,50 @@ Each tradeoff names what was given up. That is what transforms a list of choices
 
 **Step 8: assemble the board answer.** The presentation leads with the client's existing environment and the why, then walks data, then integration, then identity, then the numbers, then the decision records. Every slide ties a choice back to a requirement or constraint: the queue exists because of the unreliable ERP; the standard model exists because of the budget and the cautious stakeholder; the identity model exists because ADFS is already there. The closing is a short risk register, the top risks being stale pricing and the hand-built replay logic, each with a mitigation. That structure, open with the installed base, close with acknowledged risk, is the shape of a board-grade answer. [^1]
 
-## The failure modes the board punishes
+### The end-to-end scenario design sequence in five steps
 
-The worked example goes right. Let me name the ways it goes wrong, because recognizing them is half the exam.
+<Steps>
 
-![The five failure modes the board punishes: two systems owning the same fact, designing only the happy path, NFRs with no numbers, tradeoffs presented as free, and solutioning the words instead of the why](</diagrams/cta-design-scenario-practice-end-to-end/3-failure-modes.png>)
+<Step title="Extract the business why and hard constraints">
 
-- **Two systems owning the same fact.** The instant you keep order status in both Salesforce and the ERP without a single owner, the single customer view drifts and the board has its first question. One fact, one owner.
-- **Designing only the happy path.** A design that assumes every API call succeeds is not a design. The ERP is flaky under load by the scenario's own words. The absence of a failure, retry, and reconciliation story is a fatal seam.
-- **NFRs with no numbers.** "The system should be fast and reliable" is not an NFR. The board wants a target they can test, and if you cannot name the target, you have not designed for it. [^2]
-- **Tradeoffs presented as free.** Every choice has a cost. A candidate who presents a solution with no acknowledged tradeoff reads as someone who has never made a real call. [^3]
-- **Solutioning the words instead of the why.** Building the literal portal, the literal app, while the business need was a joined data model and shared rules. Reframing that ask was step 1, and skipping it is the most common way a competent candidate hands in the wrong solution. [^4]
+Read past literal feature requests to identify the underlying business goal and mark immutable constraints such as existing ERPs, identity providers, budgets, and timelines.
+
+</Step>
+
+<Step title="Fix systems of record and anchor the data model">
+
+Assign one authoritative owner per entity so two systems never own the same fact, then design around standard objects and queryable child records.
+
+</Step>
+
+<Step title="Protect integration seams and least-privilege identity">
+
+Buffer fragile systems using queues, short-lived caches, or polling queues with idempotency keys, and enforce SSO plus role-scoped sharing per user class.
+
+</Step>
+
+<Step title="Set measurable NFRs and record explicit tradeoffs">
+
+Attach concrete targets for latency, drop rates, availability, and RPO/RTO, and document each chosen option alongside what it cost and why it fits.
+
+</Step>
+
+<Step title="Deliver a requirement-tied board narrative">
+
+Open with the installed base and business why, walk data through integration, identity, and NFRs, and close with the top risks and mitigations.
+
+</Step>
+
+</Steps>
+
+**Aurora Manufacturing Group: decision record and tradeoff summary**
+
+| Domain | Architecture choice | Tradeoff accepted |
+| --- | --- | --- |
+| ERP availability | Queueable Apex plus brief cache with quote snapshot | Availability may be a few minutes stale instead of burning the flaky SOAP API[^2] |
+| Data model | Standard objects (`Account`, `Opportunity`, `Quote`, `Work Order`) first | Less custom flexibility in exchange for lower maintenance and standard reporting[^3] |
+| Integration queuing | In-platform outbound message and polling queue, no new middleware | Manual replay and reconciliation logic in exchange for staying within budget |
+| Channel scope | Internal single customer view first, no customer portal in phase one | Defers external self-service because the core requirement is internal visibility |
 
 ## Try it
 
@@ -109,6 +151,33 @@ Work these:
 5. How would you open the board presentation, given a cautious CFO who named compliance first? *(Lead with the client's existing environment and the compliance constraint, so the CFO hears that the audit-grade logging the business depends on is the spine of the design, not an afterthought. Everything else ties back to it.)* [^4]
 
 Check each answer against the board criterion: does it connect a requirement or constraint to a concrete component and justify the choice? Any answer that is platform trivia with no tie to the scenario is not a board answer. Run it again on the same scenario with a different constraint removed each time, until the sequence is reflexive.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+The worked example goes right. Let me name the ways it goes wrong, because recognizing them is half the exam.
+
+![The five failure modes the board punishes: two systems owning the same fact, designing only the happy path, NFRs with no numbers, tradeoffs presented as free, and solutioning the words instead of the why](</diagrams/cta-design-scenario-practice-end-to-end/3-failure-modes.png>)
+
+- **Two systems owning the same fact.** The instant you keep order status in both Salesforce and the ERP without a single owner, the single customer view drifts and the board has its first question. One fact, one owner.
+- **Designing only the happy path.** A design that assumes every API call succeeds is not a design. The ERP is flaky under load by the scenario's own words. The absence of a failure, retry, and reconciliation story is a fatal seam.
+- **NFRs with no numbers.** "The system should be fast and reliable" is not an NFR. The board wants a target they can test, and if you cannot name the target, you have not designed for it.[^2]
+- **Tradeoffs presented as free.** Every choice has a cost. A candidate who presents a solution with no acknowledged tradeoff reads as someone who has never made a real call.[^3]
+- **Solutioning the words instead of the why.** Building the literal portal, the literal app, while the business need was a joined data model and shared rules. Reframing that ask was step 1, and skipping it is the most common way a competent candidate hands in the wrong solution.[^4]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A board-grade scenario answer follows a strict dependency order: extract the why, fix systems of record, model data, design failure-resilient integrations, lock identity and sharing, quantify NFRs, and log tradeoffs.
+- Every fact must have exactly one system of record so downstream views and integrations never drift into conflicting truth.
+- Protect weak external dependencies with asynchronous queuing, caching, idempotent keys, and explicit failure alerting rather than optimistic synchronous callouts.
+- Justify every decision by connecting it to a scenario requirement or constraint and explicitly stating the tradeoff accepted.
+
+</KeyTakeaways>
 
 ## What's next
 

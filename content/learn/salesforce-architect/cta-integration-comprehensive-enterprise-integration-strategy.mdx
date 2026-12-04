@@ -14,7 +14,18 @@ Lesson 61 gave you the map: the CTA is scored on the integration of concerns, no
 
 Let me be clear about what that shift costs, because it is the difference between passing an exam and passing a board. When you are asked to design integration for one flow, you pick a pattern and move on. When you are asked to design an enterprise integration strategy, you are answering a different set of questions: who owns each piece of data, which systems must be coupled and which must be deliberately uncoupled, where the synchronous seam ends and the asynchronous one begins, whether a single integration hub concentrates risk or removes it, and how new systems join the architecture ten years from now without a rewrite. Those are strategy questions, not pattern questions, and the board judges your answers to them. [^1]
 
-## What an integration strategy actually is
+<TLDR>
+
+- Start every enterprise integration strategy by naming the authoritative system of record and direction of flow for each major business object before choosing any integration pattern.
+- Select point-to-point, middleware, or Salesforce as an integration hub based on flow count and complexity, team skills, and operating budget rather than fashion.
+- Draw synchronous seams only where callout counts and latency fit inside Apex transaction limits (100 callouts, 10-second default timeout, 120-second cumulative limit), and move heavy or unreliable dependencies onto asynchronous event-driven seams.
+- Anchor all cross-system exchanges on one canonical data model and govern inbound access with named, versioned APIs.
+
+</TLDR>
+
+## Deep Dive
+
+### What an integration strategy actually is
 
 An **integration strategy** is the set of standing decisions about how the systems in an enterprise exchange data. The word "standing" matters. A strategy is not a per-project choice; it is the policy that makes per-project choices consistent. When a new application needs an order shipped to the ERP, the strategy should already answer whether that happens synchronously or asynchronously, who the system of record is, what the message shape looks like, and how a failure is retried. The architect implementing the new app then works inside those answers instead of re-deciding them each time.
 
@@ -29,7 +40,7 @@ Salesforce's own guidance frames this in terms of reusable patterns. It does not
 
 That list is the strategy menu. A comprehensive integration strategy is mostly the discipline of assigning every real flow on this chart to the right pattern, and then holding that assignment stable as the company grows. When the board asks you why an order handoff is batch and a quote is request-reply, you should be able to answer in terms of the load, the latency tolerance, and the failure tolerance of each flow, not in terms of which pattern you like.
 
-## The ownership decision comes first
+### The ownership decision comes first
 
 Before any pattern is chosen, you must decide who owns each piece of data. **System of record** is the term for the system whose version of a fact is authoritative when two systems disagree. This is the first and most consequential decision in any integration strategy, and it has a clear direction: when Salesforce participates, it is usually the system of record for the data it is the front office for (accounts, quotes, opportunities, service cases), while a backend system such as an ERP remains the system of record for fulfillment data (orders, inventory, billing). [^1]
 
@@ -39,7 +50,7 @@ So an integration strategy begins as a table. One column is the business object.
 
 ![Meridian-owned integration: Salesforce owns the quote and the sales order, which flows out to the ERP, while the ERP owns order status and inventory, which flow back, one owner per fact with no reconciliation loop](</diagrams/cta-integration-comprehensive-enterprise-integration-strategy/1-ownership-table.png>)
 
-## Salesforce as hub, middleware, or point-to-point
+### Salesforce as hub, middleware, or point-to-point
 
 The most visible strategy decision, and the one clients and boards both push hardest on, is the shape of the integration topology. Three broad options exist, and each is right in different circumstances. This is consulting judgment, so it gets no citation; it is a tradeoff you must be able to argue with the client's constraints in hand.
 
@@ -53,7 +64,7 @@ There is no universally correct answer, and the board will reward you for arguin
 
 ![The three integration topologies: point-to-point links grow with the number of systems squared, middleware centralizes many complex high-volume flows, and Salesforce as a hub fans in and out with no platform license](</diagrams/cta-integration-comprehensive-enterprise-integration-strategy/2-topology-comparison.png>)
 
-## The synchronous and asynchronous seams
+### The synchronous and asynchronous seams
 
 Every integration strategy must decide, flow by flow, where data moves synchronously and where it moves asynchronously. The decision is a tradeoff between freshness and resilience, and the right answer is rarely "everything real-time."
 
@@ -65,7 +76,7 @@ Where the flow does not fit, the strategy moves the work off the synchronous pat
 
 The **event-driven seam** deserves special attention because it is the modern answer to decoupling. Platform events let Salesforce exchange real-time event messages with external applications, publishing events that subscribers receive in real time. [^4] The architecture it enables is event-driven: publishers and subscribers are decoupled, so the system that produces a fact does not need to know which other systems consume it or how many. [^1] When the quote is approved, Salesforce publishes an event; any subscriber that cares (the ERP, a warehouse system, a notification service) listens on its own schedule. Adding a new consumer later does not change the publisher at all, which is the property that keeps an integration strategy from growing stale as the enterprise adds systems.
 
-## The canonical data model and API governance
+### The canonical data model and API governance
 
 Two more standing decisions round out a comprehensive strategy, and both are easy to skip and expensive to skip.
 
@@ -75,7 +86,7 @@ First, the **canonical data model**. When systems exchange data, they often disa
 
 Second, **API governance**. A strategy that names a system of record and a canonical model still has to decide how external systems are allowed to touch Salesforce data. This is the remote call-in pattern, and the strategy should govern it: which APIs are exposed, who can call, what the contract is, and how version changes are handled so a running consumer is not broken by a contract change. [^1] Governance is what keeps the integration model from devolving into hand-rolled endpoints that no one owns. It is the difference between an integration architecture and an integration tangle.
 
-## Worked example: Meridian's order handoff
+### Worked example: Meridian's order handoff
 
 Let me put all of this to work on the scenario Lesson 61 introduced, so you see the strategy assemble from the pieces. Meridian Logistics, a freight forwarder, runs Salesforce Sales Cloud as its front office for quoting and order management, and a legacy on-premises ERP for fulfillment whose API is unreliable at high volume. The business wants a single view of customer orders and automated handoff of orders to the ERP. A three-month budget is fixed.
 
@@ -89,11 +100,49 @@ Let me put all of this to work on the scenario Lesson 61 introduced, so you see 
 
 Notice what the strategy did not do. It did not pick a pattern and stop. It made six coherent decisions: ownership, topology, the synchronous cut, the asynchronous cut, the canonical shape, and governance, and it justified each against a constraint in the scenario. That coherence, decisions that reinforce rather than contradict each other, is what the CTA integration domain is really grading. [^1]
 
-## The pitfall to avoid
+### Assembling an enterprise integration strategy in five steps
 
-**Treating integration as a menu of patterns instead of a set of decisions.** The most common failure is a candidate who can recite request-reply and fire-and-forget but who builds a point-to-point mess with no stated owner, or who makes everything synchronous and then hits the callout budget. [^2] The board is not impressed by breadth of vocabulary. It is impressed by whether the vocabulary is arranged into an architecture that survives the client's constraints.
+<Steps>
 
-The second trap is **choosing topology on fashion.** Point-to-point is not automatically bad and middleware is not automatically better. A shop with four stable flows does not need a platform; a shop with forty heterogeneous flows probably does. When a candidate maps a problem to a topology without weighing volume, team, and budget, the board hears someone who has memorized a trend rather than reasoned about an enterprise.
+<Step title="Establish the system of record table">
+
+Name the authoritative owner and direction of flow for every major business object before selecting integration patterns so no two systems compete to own the same fact.
+
+</Step>
+
+<Step title="Select the integration topology">
+
+Weigh flow count and complexity, team platform strength, and operating budget to choose deliberately among point-to-point links, dedicated middleware, or Salesforce as the integration hub.
+
+</Step>
+
+<Step title="Assign each flow to an integration pattern">
+
+Map every business flow to one of the six Salesforce integration patterns based on load, latency tolerance, and failure tolerance.
+
+</Step>
+
+<Step title="Draw the synchronous and asynchronous seams">
+
+Keep only fast, low-volume flows within the Apex transaction callout budget (100 callouts, 10-second default timeout, 120-second cumulative limit) on a synchronous path, and move high-volume or unreliable dependencies onto asynchronous queues or platform events.
+
+</Step>
+
+<Step title="Define the canonical model and API governance">
+
+Agree on one canonical shape per cross-system object at system boundaries and govern inbound remote call-in access with named, versioned API contracts.
+
+</Step>
+
+</Steps>
+
+**Enterprise integration topology trade-offs**
+
+| Topology | When to choose | Key trade-off |
+| --- | --- | --- |
+| Point-to-point | A small number of stable flows with simple, direct contracts | Fastest to stand up initially, but connection count scales quadratically as systems are added and contract changes ripple across links |
+| Middleware | Many complex, high-volume flows across heterogeneous systems with non-Salesforce specialists | Centralizes transformation, routing, orchestration, and monitoring, at the cost of platform licensing, operations, and staffing |
+| Salesforce as integration hub | Salesforce-first teams with moderate flows centered on Salesforce as the front office | Avoids standing up a separate middleware license while aggregating external views, requiring explicit partial-failure handling in Salesforce |
 
 ## Try it
 
@@ -105,6 +154,26 @@ Take the Meridian scenario you just read and design the integration strategy you
 4. Draft one paragraph of API governance for the remote call-in consumers, including how a version change to the order contract is handled.
 
 When you are done, compare each decision against the criterion the board applies: does it name the constraint it is responding to, and does it stay consistent with the other four decisions? If your ownership table contradicts your asynchronous seam (for example, an ERP that is the record for fulfillment but is expected to push order status synchronously on every change), the strategy is incoherent and a judge will find the seam.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating integration as a menu of patterns instead of a set of decisions.** The most common failure is a candidate who can recite request-reply and fire-and-forget but who builds a point-to-point mess with no stated owner, or who makes everything synchronous and then hits the callout budget. [^2] The board is not impressed by breadth of vocabulary. It is impressed by whether the vocabulary is arranged into an architecture that survives the client's constraints.
+- **Choosing topology on fashion.** Point-to-point is not automatically bad and middleware is not automatically better. A shop with four stable flows does not need a platform; a shop with forty heterogeneous flows probably does. When a candidate maps a problem to a topology without weighing volume, team, and budget, the board hears someone who has memorized a trend rather than reasoned about an enterprise.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- An integration strategy is a set of standing decisions across ownership, topology, sync/async seams, canonical shape, and API governance rather than a per-flow pattern checklist.
+- Declaring one authoritative system of record per business object prevents two-way reconciliation loops before any integration is built.
+- Synchronous designs must respect the Apex callout limits (100 callouts, 10-second default timeout, 120-second cumulative limit per transaction), whereas event-driven asynchronous seams decouple publishers from slow or unreliable subscribers.
+- A canonical data model contains field-shape differences at system boundaries, and versioned API governance keeps new consumers from breaking existing contracts.
+
+</KeyTakeaways>
 
 ## What's next
 

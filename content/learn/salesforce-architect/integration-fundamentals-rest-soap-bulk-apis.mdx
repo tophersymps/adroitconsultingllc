@@ -10,13 +10,21 @@ readTime: "9 min read"
 tags: [Salesforce, Architecture, Integration]
 ---
 
-# Lesson 4: Integration Fundamentals: REST, SOAP, Bulk APIs, and Picking the Right One
-
 Salesforce never lives alone. It sits between the ERP, the e-commerce platform, the marketing automation tool, and a dozen SaaS apps, and every one of them needs to move records in and out. Choosing *which API* moves those records is one of the most visible decisions a System Architect makes, and it's a favorite exam topic because the "right" answer depends on volume, latency, and direction, not on which API you like best. This lesson builds the decision framework: what REST, SOAP, and Bulk actually are, the limits that constrain them, and how to pick.
 
 The reason this decision is architecturally load-bearing rather than a preference is that an API choice is really three commitments stacked on top of each other. It commits you to a payload format, which determines how much transformation lives on each side. It commits you to a communication style, synchronous or asynchronous, which determines what happens to the caller when the platform is slow or unavailable. And it commits you to a share of a finite, org-wide request allocation that every other integration also draws from. Get the format wrong and you write transformation code forever. Get the sync model wrong and an outage in one system becomes an outage in two. Get the volume wrong and the org's daily API budget is gone by lunchtime.
 
-## The API options in one table
+<TLDR>
+
+- Decide an API in order across three axes: first **synchronous versus asynchronous** (can the caller wait?), second **volume** (2,000 records is the threshold to move to Bulk API 2.0), and third **payload format** (JSON/XML, WSDL XML, CSV, or Avro).
+- Use **REST** (and **Composite** up to 25 subrequests per call) for lightweight interactive flows, **SOAP** (Enterprise or Partner WSDL, up to 200 records per `create()`/`update()`) for strict contract-driven ERP and finance batches, and **Bulk API 2.0** for async operations over 2,000 records or up to 1 TB/day bulk queries.
+- Design against all three org-wide limit layers: **24-hour total API requests** (per org, not per user), **concurrent requests running 20 seconds or longer** (25 in production/sandbox, 5 in Developer/trial), and **10-minute timeouts**.
+
+</TLDR>
+
+## Deep Dive
+
+### The API options in one table
 
 Salesforce ships a dozen-plus APIs, but for plain data movement the Help doc "Which API Do I Use?" narrows the field. The essentials:
 
@@ -37,7 +45,7 @@ When you are sizing an integration, work the axes in order. Decide first whether
 
 ![Sizing an integration works the axes in order: can the caller wait, is the volume above 2,000 records, then match the format the other system speaks](</diagrams/integration-fundamentals-rest-soap-bulk-apis/4-decision-framework.png>)
 
-## REST API: the default choice
+### REST API: the default choice
 
 REST API is "one of several web interfaces that you can use to access your Salesforce data without using the Salesforce user interface." You send HTTP requests to endpoints called **resources** (records, query results, metadata), each exposed by a URI. Its primary benefit: "it doesn't require much tooling to access your data. It's simpler to use than SOAP API but still provides plenty of functionality." [^2]
 
@@ -51,7 +59,7 @@ The second is the **Composite** resource, and it is the single most useful lever
 
 It is also worth knowing what REST is not for, because the failure mode is subtle. REST is a synchronous interface, so every request holds a connection on both sides for its duration. When a caller loops REST calls one record at a time, it is not just burning request allocation. It is also holding connections, and if enough of those calls run past the long-running threshold it begins consuming the concurrency allowance described below. The problem compounds: the same anti-pattern that exhausts the daily allocation also crowds out the concurrency budget that the org's other integrations depend on.
 
-## SOAP API: the contract-driven option
+### SOAP API: the contract-driven option
 
 SOAP API is the older sibling: WSDL-based, XML only, synchronous. You generate a WSDL that describes the org's objects, then call operations like `create()` and `query()` from any language that supports web services. There are two WSDLs: the **enterprise WSDL**, generated from your org's schema (regenerate it whenever objects or fields change), and the **partner WSDL**, a loosely-typed version for apps that run against many orgs. [^4]
 
@@ -61,7 +69,7 @@ Salesforce's own guidance names its niche: "you can use SOAP API to integrate Sa
 
 The 200-record cap and the all-or-nothing failure behavior are worth treating as features rather than annoyances, because that is how the finance and ERP integrations that use SOAP tend to view them. A batch of 150 journal entries that either lands completely or fails completely is a much easier thing to reconcile than a partial success, and reconciliation is the job of the systems that speak SOAP. The practical consequence for design is that you size SOAP batches to stay at or under 200 and you treat failure as an expected outcome that needs a handling path, not an exception. If the source system can produce more than 200 records per cycle, either chunk the calls or move the volume to Bulk and accept the loss of whole-operation semantics.
 
-## Bulk API 2.0: scale without the wait
+### Bulk API 2.0: scale without the wait
 
 Bulk API 2.0 is "based on REST principles and optimized for working with large sets of data": insert, update, upsert, or delete many records **asynchronously**. You submit a job, Salesforce processes it in the background, and you come back for results later. It speaks CSV, and because it's asynchronous, "Salesforce doesn't guarantee a service level agreement." [^6]
 
@@ -73,7 +81,7 @@ Use the newer API: the old Bulk API still exists, but "use Bulk API 2.0 instead 
 
 That batching detail is the concrete difference. In the earlier Bulk API you were responsible for splitting your job into batches and managing each one, which meant tuning batch sizes and handling partial failures across many batches. Bulk API 2.0 takes the whole job and handles the batching internally, so the integration hands over a CSV and a job definition and then reads back results. Less code, fewer failure modes, and the platform does the tuning. When a project still has an older Bulk integration running, "modernize it" is usually a smaller piece of work than teams expect and it removes a meaningful amount of custom batching logic.
 
-## The limits that make the choice matter
+### The limits that make the choice matter
 
 Salesforce balances API load with **three types of limits**, and the architect who ignores them gets a 3 AM page: [^7]
 
@@ -93,7 +101,7 @@ Bulk has its own layer of allocations: **15,000 batches per rolling 24 hours** (
 
 Notice that these limits are measured in a different unit than the REST allocation. REST is counted in requests, Bulk is counted in batches and records. That is a useful signal about the intended use of each API, and it is why the sizing rule is expressed in records rather than calls. The 7-day result retention is also an operational constraint with teeth: a reconciliation job that runs weekly is running right at the edge of the window, and a job that runs on a longer cadence will lose the results it needs. Design the checking step to run well inside 7 days of the ingest job, not at the boundary.
 
-## Worked example: an order sync architecture
+### Worked example: an order sync architecture
 
 A retailer runs Salesforce for order management and needs four integrations. Here's the architect's reasoning:
 
@@ -108,15 +116,49 @@ Three of those four choices are driven by limits rather than by preference, whic
 
 Now stress the design the way a review board would. What happens if the nightly ERP job fails halfway? With Bulk, the job reports its failures with the source row identifiers, and because the ingest results stay retrievable for 7 days, the integration team can reprocess the failed rows without re-exporting the whole file. What happens if the warehouse export runs two hours long? Nothing depends on its completion, because it is a query job whose results are collected later. What happens if the website order call times out at peak? The caller has no Order ID, so the front end needs a retry path and the org needs a way to detect a duplicate if the first request actually succeeded. That last question is answered in a later lesson on integration reliability, and the point to carry forward is that the API choice did not create the duplicate risk. It surfaced it.
 
-## The pitfall to avoid
+### Selecting and sizing a data-movement API in five steps
 
-**Using a synchronous API for a bulk problem.** The classic failure: a developer takes a working REST integration and loops it, 100,000 records, one HTTP call each. That's 100,000 API calls against an Enterprise allocation of maybe 125,000 for the whole day, so the org's limit is gone by noon, every other integration starts failing with `REQUEST_LIMIT_EXCEEDED`, and the vendor (you) gets the call. The rule of thumb from the docs is also a cost rule: above 2,000 records, go Bulk. [^6]
+<Steps>
 
-The second trap is subtler: **ignoring the concurrency limit for long-running calls.** A middleware that fires 30 parallel sync REST queries, each running 25 seconds, exceeds the 25-long-running-request ceiling and gets throttled. Design for batch over burst, and when you size an org's API allocation, remember limits are org-wide, so one chatty integration starves every other one. [^7]
+<Step title="Decide synchronous versus asynchronous communication">
 
-A third trap is worth adding, because it is the one that shows up in mature orgs rather than new ones: **choosing the API that is convenient for the calling system instead of the one that fits the data shape.** A system that already speaks SOAP will happily push 50,000 records through SOAP in 250-call chunks of 200, and every one of those calls will succeed. It will also consume a meaningful share of the daily allocation, run slowly, and require custom chunking code that has to handle the all-or-nothing failure of each 200-record batch. The integration "works." It is also the kind of thing that gets rewritten two years later at the client's expense, because the shape of the data was always bulk and the API never was.
+Check whether the caller needs an immediate response in the same request (REST or SOAP) or can hand off work and reconcile later (Bulk API 2.0 or Pub/Sub API). [^1] [^6]
 
-The fourth trap is a design-hygiene one: **treating the 2,000-record rule as a hard cliff in both directions.** The rule is a threshold of good judgment, not a switch. A one-time migration of 5,000 records is technically above the line, and using Bulk for it means accepting asynchronous processing and a results-reconciliation step for a job you could also split into 25 compliant calls. Either answer can be right. What matters is that the choice is made deliberately, with the async tradeoff named, rather than inherited from whoever wrote the first version of the script.
+</Step>
+
+<Step title="Apply the 2,000-record volume threshold">
+
+Route operations above 2,000 records to Bulk API 2.0 (which manages batching automatically), and handle smaller batches with bulkified REST Composite or SOAP calls. [^3] [^6]
+
+</Step>
+
+<Step title="Match the payload contract and batch cap">
+
+Choose JSON/XML via REST Composite (up to 25 subrequests per call) for web and iPaaS flows, or WSDL XML via SOAP (`create()`/`update()` capped at 200 records) when strict Enterprise or Partner contracts apply. [^3] [^4] [^5]
+
+</Step>
+
+<Step title="Budget org-wide requests, concurrency, and retention">
+
+Verify 24-hour org-wide API call consumption, keep synchronous calls under 20 seconds to avoid the 25-request concurrency cap, and schedule Bulk reconciliation well within the 7-day result retention window. [^7] [^8]
+
+</Step>
+
+<Step title="Instrument API usage monitoring">
+
+Track the `Sforce-Limit-Info` header, the `/limits` endpoint, or System Overview in Setup so no single integration silently starves other org consumers. [^7]
+
+</Step>
+
+</Steps>
+
+**Operational limits and trade-offs by API**
+
+| API | Operational limits | Key trade-off |
+| --- | --- | --- |
+| REST API + Composite | Up to 25 subrequests per Composite call; 10-minute timeout; shares 24-hour org request pool and 25 concurrent long-running (20s+) cap | Minimal tooling and single-call chaining via Composite, but synchronous calls hold connections and still time out on bulk volumes [^2] [^3] [^7] |
+| SOAP API (Enterprise / Partner WSDL) | Up to 200 records per `create()` or `update()` call (exceeding fails entire call); 10-minute timeout | Strong compile-time schema contract (Enterprise WSDL) or multi-org flexibility (Partner WSDL), but schema edits require regenerating Enterprise WSDL [^4] [^5] [^7] |
+| Bulk API 2.0 | 15,000 batches and 150M records uploaded per 24h; 10,000 query jobs/day (up to 1 TB/day); results retained 7 days | Automatic batching and high throughput for 2,000+ record jobs, in exchange for no completion SLA and mandatory result reconciliation [^1] [^6] [^8] |
 
 ## Try it
 
@@ -130,6 +172,28 @@ A manufacturer's middleware must move data in these shapes. For each, pick the A
 **Answers:** (1) REST: single record, synchronous, user waits. (2) Bulk API 2.0 ingest: 250k records is massively past the 2,000 threshold, CSV input, async. (3) SOAP `create()`: the finance system already speaks WSDL, and 150 records fits the 200-per-call cap with whole-operation failure semantics on excess. (4) Bulk API 2.0 query job: a bulk read that doesn't need to block the caller; results stay available for 7 days. If you picked "REST in a loop" for any of these, re-read the pitfall above.
 
 Then do the arithmetic, because exam questions and real sizing exercises both reward it. Take an Enterprise org with 100,000 base requests plus 1,000 per license, and suppose the org has 200 Salesforce licenses. That is 100,000 + 200,000, or 300,000 requests a day. Now price out a hypothetical integration that syncs 5,000 changed records every hour, 24 hours a day, one REST call per record: 120,000 calls a day, or 40 percent of the org's entire allocation, from a single integration that does not touch a single bulk record. Convert it to Composite batches of 25 and the same work costs 4,800 calls. That difference is the entire lesson in one calculation, and it is worth running against any integration you are asked to review.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Using a synchronous API in a loop for bulk volumes.** Looping REST one record at a time for 100,000 records burns an Enterprise org's shared daily API allocation and triggers `REQUEST_LIMIT_EXCEEDED` across unrelated integrations; switch to Bulk API 2.0 above 2,000 records. [^6] [^7]
+- **Ignoring the concurrency limit for calls taking 20 seconds or longer.** Firing 30 parallel sync queries that each run 25 seconds exceeds the 25-call concurrency ceiling in production and sandboxes even when total daily request count is small. [^7]
+- **Choosing an API for caller convenience instead of data shape.** Pushing 50,000 records through 200-record SOAP chunks wastes daily API requests and forces custom chunking and all-or-nothing retry handling for a workload that belongs on Bulk API 2.0. [^5] [^6]
+- **Treating the 2,000-record threshold as a blind mechanical switch.** A one-time migration slightly above 2,000 records can be weighed deliberately against REST Composite batches if avoiding async job reconciliation matters more than throughput. [^3] [^6]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Choose data-movement APIs by working three axes in order: communication style (synchronous vs. async), record volume (above or below 2,000 records), and payload contract.
+- REST (with Composite folding up to 25 subrequests into one API call) serves interactive web/mobile apps, while SOAP (Enterprise or Partner WSDL, capped at 200 records per call) fits contract-driven ERP and finance integrations.
+- Bulk API 2.0 handles async jobs over 2,000 records and bulk queries up to 1 TB/day with automatic batching, trading away a guaranteed SLA and requiring reconciliation within 7 days.
+- All API consumers share one 24-hour org-wide request allocation and a 25-request concurrency cap on calls lasting 20 seconds or longer, making monitoring via `Sforce-Limit-Info` and `/limits` mandatory.
+
+</KeyTakeaways>
 
 ## What's next
 
