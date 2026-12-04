@@ -302,6 +302,17 @@ Run Salesforce Code Analyzer, resolve real findings, document false positives, a
 | `Security.stripInaccessible()` | In-memory `SObject` lists before writes or UI rendering | Strips inaccessible fields and returns an `SObjectAccessDecision` without throwing |
 | `AccessLevel` / `as user` / `as system` | DML statements and `Database` methods | Explicitly declares user mode or documented system mode at the write |
 
+## Try it
+
+A consultant hands you an Apex REST resource that a partner integration posts to. It accepts a JSON body, deserializes it into a list of Contact records, sets the owner from a request parameter, and inserts them. The class is at API version 66.0, has no sharing keyword, and it catches every exception and returns `{ "success": true }`. Answer before reading on.
+
+1. What is the execution context, and what does it mean for the insert? *(API 66.0 with no sharing keyword means the class behaves as `without sharing` in most contexts, and its DML runs in system mode, so the insert ignores the app's object permissions, FLS, and sharing.)* [^1] [^2]
+2. The payload is client-supplied. What protects the write? *(Nothing yet. The records come from untrusted input, so they need validation and `Security.stripInaccessible(AccessType.CREATABLE, records)` before the insert, or `insert records as user`.)* [^8] [^9]
+3. The owner comes from a request parameter. What is the finding? *(Mass assignment: the caller chooses the owner, which is a record-level access decision made by an untrusted party. The server should decide the owner.)* [^6]
+4. The empty catch returns success. Why is that worse than returning an error? *(It reports success for a write that did not happen, and it suppresses the access-denial signal that would have revealed the attempt. Failing open is its own OWASP category.)* [^3]
+5. Where does the request body stop being untrusted? *(Only after validation and access stripping. Deserialization into typed Apex objects does not sanitize anything.)* [^9]
+6. What tool would have flagged findings 2 and 4 before the review did? *(Salesforce Code Analyzer, which includes engines for CRUD and FLS issues and runs in minutes.)* [^10]
+
 ## Exam Traps
 
 <Callout kind="warning">
@@ -315,17 +326,6 @@ Run Salesforce Code Analyzer, resolve real findings, document false positives, a
 - **Sanitizing after the write.** `stripInaccessible` belongs before the DML, on the records you are about to save, not on the response you send back.
 
 </Callout>
-
-## Try it
-
-A consultant hands you an Apex REST resource that a partner integration posts to. It accepts a JSON body, deserializes it into a list of Contact records, sets the owner from a request parameter, and inserts them. The class is at API version 66.0, has no sharing keyword, and it catches every exception and returns `{ "success": true }`. Answer before reading on.
-
-1. What is the execution context, and what does it mean for the insert? *(API 66.0 with no sharing keyword means the class behaves as `without sharing` in most contexts, and its DML runs in system mode, so the insert ignores the app's object permissions, FLS, and sharing.)* [^1] [^2]
-2. The payload is client-supplied. What protects the write? *(Nothing yet. The records come from untrusted input, so they need validation and `Security.stripInaccessible(AccessType.CREATABLE, records)` before the insert, or `insert records as user`.)* [^8] [^9]
-3. The owner comes from a request parameter. What is the finding? *(Mass assignment: the caller chooses the owner, which is a record-level access decision made by an untrusted party. The server should decide the owner.)* [^6]
-4. The empty catch returns success. Why is that worse than returning an error? *(It reports success for a write that did not happen, and it suppresses the access-denial signal that would have revealed the attempt. Failing open is its own OWASP category.)* [^3]
-5. Where does the request body stop being untrusted? *(Only after validation and access stripping. Deserialization into typed Apex objects does not sanitize anything.)* [^9]
-6. What tool would have flagged findings 2 and 4 before the review did? *(Salesforce Code Analyzer, which includes engines for CRUD and FLS issues and runs in minutes.)* [^10]
 
 ## What an architect should walk away with
 

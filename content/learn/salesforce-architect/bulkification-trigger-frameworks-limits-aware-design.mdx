@@ -249,18 +249,6 @@ Accumulate all records to insert or update into lists and execute one DML statem
 | Trigger handler class | Routes events and invokes service methods | Carries the static recursion guard flag across the transaction[^5][^6] |
 | Helper / service class | Executes collection-based queries, memory aggregation, and bulk DML | Accepts collections so logic is reusable and unit-testable[^1][^5] |
 
-## Exam Traps
-
-<Callout kind="warning">
-
-- **SOQL or DML inside a loop.** The single largest cause of `System.LimitException`. A query or a statement inside a per-record `for` loop makes resource use scale with batch size, and the governor budget does not. Query once, bind the collection, aggregate in memory, and issue DML on lists.[^1][^4]
-- **Assuming single-record input.** Triggers that index `Trigger.new[0]` or otherwise assume one record work on a UI save and break on a data load or API batch. Write for the collection and every origin works.[^4]
-- **Letting the trigger become the logic.** Logics that live entirely in the trigger body cannot be unit tested, ordered, or reused, and they tend to swallow every new rule until they are unreadable. Move logic to handler and service classes behind a single trigger per object.[^5][^6]
-- **Multiple triggers on one object.** Order of execution becomes uncontrollable and all the triggers share the same governor budget, so redundant queries compound. One entry point per object, as Lesson 32 established, is also the trigger-framework rule.[^6]
-- **Forgetting that triggers batch at 200.** If you size an assumption to "a few records," a real load reveals the batch behavior. Design the budget for the largest realistic batch, not the demo.[^4]
-
-</Callout>
-
 ## Try it
 
 A custom object carries high record volume and the org wants to add automation. For each scenario, name the bulkification fix or the framework decision:
@@ -276,6 +264,18 @@ A custom object carries high record volume and the org wants to add automation. 
 5. A load of 1000 records fires a trigger. How many times does the trigger execute, and why does a per-firing budget make each one safe? *(Five times, because triggers batch at 200 records. Each firing is a transaction with its own governor budget, so per-firing spend is what must stay under the limits.)* [^4]
 
 6. Where does the business logic belong so it can be called from a Flow invocable method and a unit test alike? *(A helper or service class, per Lesson 31's layering, which the trigger handler calls.)* [^5][^7]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **SOQL or DML inside a loop.** The single largest cause of `System.LimitException`. A query or a statement inside a per-record `for` loop makes resource use scale with batch size, and the governor budget does not. Query once, bind the collection, aggregate in memory, and issue DML on lists.[^1][^4]
+- **Assuming single-record input.** Triggers that index `Trigger.new[0]` or otherwise assume one record work on a UI save and break on a data load or API batch. Write for the collection and every origin works.[^4]
+- **Letting the trigger become the logic.** Logics that live entirely in the trigger body cannot be unit tested, ordered, or reused, and they tend to swallow every new rule until they are unreadable. Move logic to handler and service classes behind a single trigger per object.[^5][^6]
+- **Multiple triggers on one object.** Order of execution becomes uncontrollable and all the triggers share the same governor budget, so redundant queries compound. One entry point per object, as Lesson 32 established, is also the trigger-framework rule.[^6]
+- **Forgetting that triggers batch at 200.** If you size an assumption to "a few records," a real load reveals the batch behavior. Design the budget for the largest realistic batch, not the demo.[^4]
+
+</Callout>
 
 ## What an architect should walk away with
 

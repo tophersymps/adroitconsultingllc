@@ -160,17 +160,6 @@ Track the `Sforce-Limit-Info` header, the `/limits` endpoint, or System Overview
 | SOAP API (Enterprise / Partner WSDL) | Up to 200 records per `create()` or `update()` call (exceeding fails entire call); 10-minute timeout | Strong compile-time schema contract (Enterprise WSDL) or multi-org flexibility (Partner WSDL), but schema edits require regenerating Enterprise WSDL [^4] [^5] [^7] |
 | Bulk API 2.0 | 15,000 batches and 150M records uploaded per 24h; 10,000 query jobs/day (up to 1 TB/day); results retained 7 days | Automatic batching and high throughput for 2,000+ record jobs, in exchange for no completion SLA and mandatory result reconciliation [^1] [^6] [^8] |
 
-## Exam Traps
-
-<Callout kind="warning">
-
-- **Using a synchronous API in a loop for bulk volumes.** Looping REST one record at a time for 100,000 records burns an Enterprise org's shared daily API allocation and triggers `REQUEST_LIMIT_EXCEEDED` across unrelated integrations; switch to Bulk API 2.0 above 2,000 records. [^6] [^7]
-- **Ignoring the concurrency limit for calls taking 20 seconds or longer.** Firing 30 parallel sync queries that each run 25 seconds exceeds the 25-call concurrency ceiling in production and sandboxes even when total daily request count is small. [^7]
-- **Choosing an API for caller convenience instead of data shape.** Pushing 50,000 records through 200-record SOAP chunks wastes daily API requests and forces custom chunking and all-or-nothing retry handling for a workload that belongs on Bulk API 2.0. [^5] [^6]
-- **Treating the 2,000-record threshold as a blind mechanical switch.** A one-time migration slightly above 2,000 records can be weighed deliberately against REST Composite batches if avoiding async job reconciliation matters more than throughput. [^3] [^6]
-
-</Callout>
-
 ## Try it
 
 A manufacturer's middleware must move data in these shapes. For each, pick the API and justify it in one line:
@@ -183,6 +172,17 @@ A manufacturer's middleware must move data in these shapes. For each, pick the A
 **Answers:** (1) REST: single record, synchronous, user waits. (2) Bulk API 2.0 ingest: 250k records is massively past the 2,000 threshold, CSV input, async. (3) SOAP `create()`: the finance system already speaks WSDL, and 150 records fits the 200-per-call cap with whole-operation failure semantics on excess. (4) Bulk API 2.0 query job: a bulk read that doesn't need to block the caller; results stay available for 7 days. If you picked "REST in a loop" for any of these, re-read the pitfall above.
 
 Then do the arithmetic, because exam questions and real sizing exercises both reward it. Take an Enterprise org with 100,000 base requests plus 1,000 per license, and suppose the org has 200 Salesforce licenses. That is 100,000 + 200,000, or 300,000 requests a day. Now price out a hypothetical integration that syncs 5,000 changed records every hour, 24 hours a day, one REST call per record: 120,000 calls a day, or 40 percent of the org's entire allocation, from a single integration that does not touch a single bulk record. Convert it to Composite batches of 25 and the same work costs 4,800 calls. That difference is the entire lesson in one calculation, and it is worth running against any integration you are asked to review.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Using a synchronous API in a loop for bulk volumes.** Looping REST one record at a time for 100,000 records burns an Enterprise org's shared daily API allocation and triggers `REQUEST_LIMIT_EXCEEDED` across unrelated integrations; switch to Bulk API 2.0 above 2,000 records. [^6] [^7]
+- **Ignoring the concurrency limit for calls taking 20 seconds or longer.** Firing 30 parallel sync queries that each run 25 seconds exceeds the 25-call concurrency ceiling in production and sandboxes even when total daily request count is small. [^7]
+- **Choosing an API for caller convenience instead of data shape.** Pushing 50,000 records through 200-record SOAP chunks wastes daily API requests and forces custom chunking and all-or-nothing retry handling for a workload that belongs on Bulk API 2.0. [^5] [^6]
+- **Treating the 2,000-record threshold as a blind mechanical switch.** A one-time migration slightly above 2,000 records can be weighed deliberately against REST Composite batches if avoiding async job reconciliation matters more than throughput. [^3] [^6]
+
+</Callout>
 
 ## What an architect should walk away with
 

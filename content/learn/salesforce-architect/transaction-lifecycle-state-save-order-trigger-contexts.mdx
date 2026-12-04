@@ -204,17 +204,6 @@ Write update logic to be idempotent or static-guarded against a workflow rule re
 | `after insert` | Uncommitted row in database with assigned Id | Create child records or update related objects using transaction DML budget [^2] [^3] |
 | `after update` | Uncommitted updated row plus `Trigger.oldMap` | Propagate changes to related records; never issue DML back onto the same record [^3] [^4] |
 
-## Exam Traps
-
-<Callout kind="warning">
-
-- **Updating the same record in an after trigger.** Issuing DML back onto the record you just saved consumes an extra DML statement from the transaction budget and forces a full re-entry into the save order starting at step 1; mutate the target record in `before` context instead. [^3]
-- **Reading a parent roll-up summary inside an after trigger.** Roll-up summary recalculation runs at step 16, well after step 9 after triggers, so any logic built on that roll-up field during `after insert` or `after update` acts on a stale value. [^1]
-- **Assuming a transaction hits only one operation context.** Upserts and multi-step flows routinely exercise all four save contexts (`before insert`, `before update`, `after insert`, `after update`) in one transaction, breaking triggers that guess context instead of switching on `Trigger.operationType`. [^1] [^5]
-- **Writing non-reentrant update handlers.** A workflow field update at step 12 re-fires `before update` and `after update` triggers one extra time, doubling side effects unless handlers are guarded or idempotent. [^1]
-
-</Callout>
-
 ## Try it
 
 1. A before insert trigger sets a field, then a validation rule in Setup rejects that value. What order made that possible, and where would you look to fix it? *(Before triggers run before custom validation rules, step 5 before step 6. The rejection is a product of the field the trigger set, not a broken rule.)*[^2]
@@ -230,6 +219,17 @@ Write update logic to be idempotent or static-guarded against a workflow rule re
 6. Where can you still set a default before the record is written without spending DML budget? *(Before context. Values set on `Trigger.new` in a before trigger or before-save Flow are persisted by the same save with no separate DML statement.)*[^3]
 
 7. Name the modern replacement for a chain of `Trigger.isBefore` and `Trigger.isInsert` checks inside one handler. *(Dispatch on `System.TriggerOperation`, an enum with members such as `BEFORE_INSERT` and `AFTER_UPDATE`, routed through a single trigger per object into a handler class.)*[^5]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Updating the same record in an after trigger.** Issuing DML back onto the record you just saved consumes an extra DML statement from the transaction budget and forces a full re-entry into the save order starting at step 1; mutate the target record in `before` context instead. [^3]
+- **Reading a parent roll-up summary inside an after trigger.** Roll-up summary recalculation runs at step 16, well after step 9 after triggers, so any logic built on that roll-up field during `after insert` or `after update` acts on a stale value. [^1]
+- **Assuming a transaction hits only one operation context.** Upserts and multi-step flows routinely exercise all four save contexts (`before insert`, `before update`, `after insert`, `after update`) in one transaction, breaking triggers that guess context instead of switching on `Trigger.operationType`. [^1] [^5]
+- **Writing non-reentrant update handlers.** A workflow field update at step 12 re-fires `before update` and `after update` triggers one extra time, doubling side effects unless handlers are guarded or idempotent. [^1]
+
+</Callout>
 
 ## What an architect should walk away with
 

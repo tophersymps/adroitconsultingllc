@@ -136,16 +136,6 @@ Define how long downstream read models may lag behind recent writes and schedule
 | Asynchronous Apex queue | Downstream work can run in background | 200 SOQL, 12 MB heap, 60,000 ms CPU | Delayed execution and enqueue depth caps |
 | Platform event bus | Decoupled multi-subscriber broadcast | Queued and buffered distributed bus | Rare unpersisted message loss and reordering |
 
-## Exam Traps
-
-<Callout kind="warning">
-
-- **Treating the queue and the bus as a transactional database.** Assuming a queued or published message is durable, ordered, and immediately visible ignores that Salesforce's platform event bus "doesn't have the same guarantees as a transactional database." [^1] Without idempotent consumers, sequence fields, replay, and reconciliation, lost, reordered, or stale reads compound errors across the pipeline. [^3]
-- **Forcing synchronous calls when the caller does not need the answer.** Blocking on slow downstream work ties up the caller's CPU, heap, and transaction time up to Salesforce's 120-second cumulative callout cap, turning downstream latency into caller timeouts. [^5]
-- **Ignoring queue capacity and backpressure.** Replacing synchronous calls with async workers without tracking queue depth or Salesforce's 50-job synchronous enqueue limit (and 1-job limit from async transactions) lets bursts overwhelm the buffer. [^8]
-
-</Callout>
-
 ## Try it
 
 Work through this decision sequence for a pipeline you know, whether a Salesforce integration or an agent workflow.
@@ -155,6 +145,16 @@ Work through this decision sequence for a pipeline you know, whether a Salesforc
 3. For each eventually-consistent read, estimate the inconsistency window and name the reconciler that closes it. If the status screen can show stale data, who re-syncs it, and how often?
 4. Prove the pipeline is safe under reordering. If two messages arrive in the wrong order, does the consumer still converge? Carry a sequence field and an idempotency key on every message. [^1]
 5. Pick one synchronous leg and one async leg, and write one line each describing the failure mode if that leg's law is ignored. The sync leg fails if the caller times out mid-round-trip. The async leg fails if a message is lost or applied twice.
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating the queue and the bus as a transactional database.** Assuming a queued or published message is durable, ordered, and immediately visible ignores that Salesforce's platform event bus "doesn't have the same guarantees as a transactional database." [^1] Without idempotent consumers, sequence fields, replay, and reconciliation, lost, reordered, or stale reads compound errors across the pipeline. [^3]
+- **Forcing synchronous calls when the caller does not need the answer.** Blocking on slow downstream work ties up the caller's CPU, heap, and transaction time up to Salesforce's 120-second cumulative callout cap, turning downstream latency into caller timeouts. [^5]
+- **Ignoring queue capacity and backpressure.** Replacing synchronous calls with async workers without tracking queue depth or Salesforce's 50-job synchronous enqueue limit (and 1-job limit from async transactions) lets bursts overwhelm the buffer. [^8]
+
+</Callout>
 
 ## What an architect should walk away with
 

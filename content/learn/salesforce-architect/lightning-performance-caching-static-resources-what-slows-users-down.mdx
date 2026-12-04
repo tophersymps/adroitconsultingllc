@@ -166,6 +166,17 @@ Verify third-party scripts load once on first render from a Public static resour
 | Client Data Cache (LDS and Cacheable Apex) | Record payloads, layout metadata, read-only Apex results | LDS wire adapters and `@AuraEnabled(cacheable=true)` | Metadata has a separate timeout; refresh stale wires with `refreshApex()` or `notifyRecordUpdateAvailable(recordIds)` [^7] [^8] |
 | Static Resources | Uploaded CSS, images, fonts, and JS libraries | Setup Static Resources (5 MB/file, 250 MB/org) with Public/Private | Public resources are cached across users and reachable by internet traffic; guard `loadScript` to first render [^1] [^13] |
 
+## Try it
+
+A service org's console case page has EPT at P75 of 4.8 seconds. The default tab holds twenty-two components, including the full case feed, four components with wired Apex calls, an unfiltered related list of three hundred cases, and a chart component that calls `loadScript` in `renderedCallback()` without a guard. The org predates Winter '19 and the CDN setting is off. Answer before reading on.
+
+1. Which two changes cost nothing and can be made today? *(Enable the CDN for the Lightning component framework after IT allowlists `static.lightning.force.com`, and confirm secure and persistent browser caching is enabled. Both are session settings, and both are on by default only in newer orgs.)* [^3] [^4]
+2. Where does the case feed belong, and why? *(In a tab or another lazily instantiated region. Components on a page layout are instantiated at page load, while App Builder tabs and the Utility Bar are instantiated lazily.)* [^6]
+3. Four wired Apex calls on one page: what do you check first? *(Whether the methods are cacheable. A method used with `@wire` must be `cacheable=true`, and cacheable results come from the client cache when available.)* [^8]
+4. What is wrong with the related list as configured? *(It returns three hundred rows without selecting only the needed columns or limiting and paging the result set, so the page pays for data nobody reads.)* [^6]
+5. The chart component's `loadScript` call: what are the two fixes? *(Guard the load so it runs on the first render only, and deliver the library from a static resource with Public cache control instead of an external URL, minified and loaded only when the tab is opened.)* [^13] [^1]
+6. The layout on this record page changed an hour ago and users still see the old one. Is that a defect? *(No. Object and layout metadata is cached in a durable store with its own timeout, so the change appears after the timeout on reload, or immediately after logging out and back in.)* [^7]
+
 ## Exam Traps
 
 <Callout kind="warning">
@@ -177,17 +188,6 @@ Verify third-party scripts load once on first render from a Public static resour
 - **Assuming an LWR site picked up component updates automatically.** Because the static layer sits on the CDN, component changes and Salesforce standard-component updates appear only after you republish the site. [^11]
 
 </Callout>
-
-## Try it
-
-A service org's console case page has EPT at P75 of 4.8 seconds. The default tab holds twenty-two components, including the full case feed, four components with wired Apex calls, an unfiltered related list of three hundred cases, and a chart component that calls `loadScript` in `renderedCallback()` without a guard. The org predates Winter '19 and the CDN setting is off. Answer before reading on.
-
-1. Which two changes cost nothing and can be made today? *(Enable the CDN for the Lightning component framework after IT allowlists `static.lightning.force.com`, and confirm secure and persistent browser caching is enabled. Both are session settings, and both are on by default only in newer orgs.)* [^3] [^4]
-2. Where does the case feed belong, and why? *(In a tab or another lazily instantiated region. Components on a page layout are instantiated at page load, while App Builder tabs and the Utility Bar are instantiated lazily.)* [^6]
-3. Four wired Apex calls on one page: what do you check first? *(Whether the methods are cacheable. A method used with `@wire` must be `cacheable=true`, and cacheable results come from the client cache when available.)* [^8]
-4. What is wrong with the related list as configured? *(It returns three hundred rows without selecting only the needed columns or limiting and paging the result set, so the page pays for data nobody reads.)* [^6]
-5. The chart component's `loadScript` call: what are the two fixes? *(Guard the load so it runs on the first render only, and deliver the library from a static resource with Public cache control instead of an external URL, minified and loaded only when the tab is opened.)* [^13] [^1]
-6. The layout on this record page changed an hour ago and users still see the old one. Is that a defect? *(No. Object and layout metadata is cached in a durable store with its own timeout, so the change appears after the timeout on reload, or immediately after logging out and back in.)* [^7]
 
 ## What an architect should walk away with
 

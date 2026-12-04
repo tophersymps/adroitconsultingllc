@@ -135,6 +135,16 @@ Move inactive compliance records and massive append-only histories out of transa
 | Big Objects | Store 1M to 1B+ non-transactional rows | Max 100 custom big objects per org | No triggers, flows, sharing rules, Shield encryption, or REST API |
 | Archiving | Shed cold data from active storage | Enterprise starts at 10 GB plus 20 MB/user | Must pair retention with a defined retrieval and write-retry path |
 
+## Try it
+
+A logistics org has 20 million tracking events in a custom object, 2 million closed Shipments, and a dashboard of open Shipments that times out. Answer before reading on.
+
+1. A field on Shipment has three possible values and a custom index. Will the optimizer reliably use it for a filter on one value? *(Only if the filter is selective: a custom index is used when the filter matches less than 10% of the first million records and less than 5% of the additional records. A three-value field likely matches far more, so probably not.)* [^4]
+2. Where do the 20 million tracking events belong? *(A big object, if they are append-only and queried rarely. They do not need to live in a transactional sObject.)* [^1]
+3. The open-Shipment dashboard queries many fields and is slow despite good indexes. What lever fits? *(A skinny table on the Shipment object, if the dashboard references a stable field set, because it avoids the standard/custom join. Request it through Support.)* [^3]
+4. How do you write to a big object safely? *(From asynchronous Apex, retrying the entire batch on partial failure, since big objects are non-transactional.)* [^2]
+5. What do you do with Shipments closed more than two years ago? *(Archive them to a big object (or external archive) and remove them from the active table, with a defined retrieval path.)* [^1] [^6]
+
 ## Exam Traps
 
 <Callout kind="warning">
@@ -145,16 +155,6 @@ Move inactive compliance records and massive append-only histories out of transa
 - **Treating big objects like transactional sObjects.** Assuming partial batch failures can be rolled back or handled with triggers, flows, or REST API calls breaks archive jobs under non-transactional semantics. [^1] [^2]
 
 </Callout>
-
-## Try it
-
-A logistics org has 20 million tracking events in a custom object, 2 million closed Shipments, and a dashboard of open Shipments that times out. Answer before reading on.
-
-1. A field on Shipment has three possible values and a custom index. Will the optimizer reliably use it for a filter on one value? *(Only if the filter is selective: a custom index is used when the filter matches less than 10% of the first million records and less than 5% of the additional records. A three-value field likely matches far more, so probably not.)* [^4]
-2. Where do the 20 million tracking events belong? *(A big object, if they are append-only and queried rarely. They do not need to live in a transactional sObject.)* [^1]
-3. The open-Shipment dashboard queries many fields and is slow despite good indexes. What lever fits? *(A skinny table on the Shipment object, if the dashboard references a stable field set, because it avoids the standard/custom join. Request it through Support.)* [^3]
-4. How do you write to a big object safely? *(From asynchronous Apex, retrying the entire batch on partial failure, since big objects are non-transactional.)* [^2]
-5. What do you do with Shipments closed more than two years ago? *(Archive them to a big object (or external archive) and remove them from the active table, with a defined retrieval path.)* [^1] [^6]
 
 ## What an architect should walk away with
 

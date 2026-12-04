@@ -157,17 +157,6 @@ Verify how your subtype structure interacts with master-detail ownership, cascad
 | Polymorphic relationships | One field referencing multiple unrelated object types | Native fields (`Who`, `What`, `Owner`) queried via `Type` or `TYPEOF`, or dissolved onto a common ancestor or junction | Hinders standard reporting and list views and forces type-branching logic across Apex and validation |
 | Denormalization | Eliminating repeated child aggregations or cross-object lookups on read | Roll-up summary fields on master-detail masters or cross-object formulas | Roll-ups add write-path lock contention, enforce master-detail coupling, and consume object limits; formulas compute on read and cannot be indexed |
 
-## Exam Traps
-
-<Callout kind="warning">
-
-- **Treating inheritance as if the platform inherits data.** Salesforce objects do not extend one another. When you say "Vehicle is a supertype," you are choosing record types or a shared-parent lookup, not turning on data inheritance. Design the representation, and remember that a record type cannot hide a field from the database, only from the user.
-- **Forcing unrelated records under one object to get a roll-up or a single report.** A roll-up summary needs a master-detail, and a master-detail forces lifecycle and security coupling. If your subtypes diverge that deeply, separate objects tied to a shared supertype is the cleaner inheritance choice, and you accept that aggregation across subtypes now needs more structure.
-- **Reaching for a polymorphic field when the parents share an ancestor.** Polymorphism is the platform's own mechanism on `Who` and `What`, but on a custom object it tends to be a shape you should dissolve. If the candidate parents roll up to something common, point at the common thing. Save true polymorphism for the cases where no common ancestor honestly exists and the platform gives you the field.
-- **Denormalizing by hand when the platform already maintains the copy.** A hand-written trigger-maintained count is duplicated state you own. A roll-up summary or a cross-object formula is duplicated state the platform reconciles for you. Prefer the platform-maintained version, and remember every roll-up is a write cost and a master-detail commitment, so budget it like the scarce resource it is.
-
-</Callout>
-
 ## Try it
 
 An insurance company needs a data model for policy endorsements. An endorsement is a change to a policy, and it can be attached to a policy, a claim, or a vehicle. Endorsements come in types that differ heavily: a "driver change" endorsement carries almost no shared fields with a "coverage limit" endorsement. A policy page must show how many endorsements are pending.
@@ -179,6 +168,17 @@ Answer each with the tool you would reach for, and say what it costs you:
 3. The policy page needs a pending-endorsement count. Where does that number live, and what relationship does your step-2 choice force?
 
 **Answers:** (1) Resist the polymorphic field. Policy, claim, and vehicle all roll up to the Policy in this model, so the endorsement carries a lookup to the Policy and the context is recoverable from there; you lose a single free-form "point at anything" field and gain a reportable, securable lookup. [^2] (2) Separate objects. If the subtypes genuinely share almost nothing, forcing them into one object bloats it and creates meaningless fields, the exact failure mode of record types. Give each a shared supertype object holding the policy link and the common fields, which also lets step 3 aggregate in one place. [^1] (3) A roll-up summary count on the supertype object, which is why the shared parent in step 2 matters: if you had split subtypes with no common parent, no single master-detail could roll the pending count up. The master-detail requirement of the roll-up is what makes the shared-parent inheritance choice the load-bearing one. [^6]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Treating inheritance as if the platform inherits data.** Salesforce objects do not extend one another. When you say "Vehicle is a supertype," you are choosing record types or a shared-parent lookup, not turning on data inheritance. Design the representation, and remember that a record type cannot hide a field from the database, only from the user.
+- **Forcing unrelated records under one object to get a roll-up or a single report.** A roll-up summary needs a master-detail, and a master-detail forces lifecycle and security coupling. If your subtypes diverge that deeply, separate objects tied to a shared supertype is the cleaner inheritance choice, and you accept that aggregation across subtypes now needs more structure.
+- **Reaching for a polymorphic field when the parents share an ancestor.** Polymorphism is the platform's own mechanism on `Who` and `What`, but on a custom object it tends to be a shape you should dissolve. If the candidate parents roll up to something common, point at the common thing. Save true polymorphism for the cases where no common ancestor honestly exists and the platform gives you the field.
+- **Denormalizing by hand when the platform already maintains the copy.** A hand-written trigger-maintained count is duplicated state you own. A roll-up summary or a cross-object formula is duplicated state the platform reconciles for you. Prefer the platform-maintained version, and remember every roll-up is a write cost and a master-detail commitment, so budget it like the scarce resource it is.
+
+</Callout>
 
 ## What an architect should walk away with
 

@@ -146,6 +146,16 @@ Store frequently read, slow-changing lookups in a dedicated `Cache.Org` or `Cach
 | Two-column custom index | Same custom-index selectivity rules across filter + sort pair | Ideal when a query filters on one custom field and sorts on a second (such as territory + activity date) |
 | Platform Cache (`Session` / `Org`) | 10 MB Enterprise, 30 MB Unlimited/Performance; 100 KB max item; 8h / 48h max TTL | Skips SOQL for stable hot data; requires `Cache.CacheBuilder` and LRU eviction / TTL planning |
 
+## Try it
+
+A logistics org has a custom object, `Shipment__c`, with 5 million records. A trigger fires after insert on Shipment and runs a query filtering by `OwnerId` and by `Status != 'Delivered'`. The query keeps failing with a non-selective query error. Answer before reading on.
+
+1. Why does the trigger's query fail even though OwnerId is an indexed field? *(The `Status != 'Delivered'` filter is a negative operator, and it matches most of the table, so the query is non-selective. Salesforce may terminate non-selective queries on objects past 200,000 records.)* [^7]
+2. How does the architect confirm which filter is the problem? *(Use the Query Plan view in the Developer Console, and run a grouped count to see the distribution of Status and Owner values against the thresholds.)* [^7] [^1]
+3. The `Status != 'Delivered'` pattern is the hot path, but the field is low-cardinality. Can a custom index fix it? *(No. A negative operator and a low-cardinality filter are exactly the cases where a custom index is typically not used.)* [^7] [^2]
+4. What is the better rewrite? *(Filter on the selective indexed field, for example a carrier field or an activity date that narrows the set, and express the desired state with a positive condition rather than a negation.)* [^7]
+5. The dashboard rereads a stable list of shipment routes on every load. Where does that list belong? *(Platform Cache, in an org partition with a sensible TTL, read through CacheBuilder so a miss loads it once.)* [^3] [^6]
+
 ## Exam Traps
 
 <Callout kind="warning">
@@ -156,16 +166,6 @@ Store frequently read, slow-changing lookups in a dedicated `Cache.Org` or `Cach
 - **Caching volatile data or neglecting miss handling and TTLs.** Writing large sets into tiny partitions, skipping `Cache.CacheBuilder`, or setting mismatched TTLs causes stale reads and silent LRU evictions. [^4] [^5]
 
 </Callout>
-
-## Try it
-
-A logistics org has a custom object, `Shipment__c`, with 5 million records. A trigger fires after insert on Shipment and runs a query filtering by `OwnerId` and by `Status != 'Delivered'`. The query keeps failing with a non-selective query error. Answer before reading on.
-
-1. Why does the trigger's query fail even though OwnerId is an indexed field? *(The `Status != 'Delivered'` filter is a negative operator, and it matches most of the table, so the query is non-selective. Salesforce may terminate non-selective queries on objects past 200,000 records.)* [^7]
-2. How does the architect confirm which filter is the problem? *(Use the Query Plan view in the Developer Console, and run a grouped count to see the distribution of Status and Owner values against the thresholds.)* [^7] [^1]
-3. The `Status != 'Delivered'` pattern is the hot path, but the field is low-cardinality. Can a custom index fix it? *(No. A negative operator and a low-cardinality filter are exactly the cases where a custom index is typically not used.)* [^7] [^2]
-4. What is the better rewrite? *(Filter on the selective indexed field, for example a carrier field or an activity date that narrows the set, and express the desired state with a positive condition rather than a negation.)* [^7]
-5. The dashboard rereads a stable list of shipment routes on every load. Where does that list belong? *(Platform Cache, in an org partition with a sensible TTL, read through CacheBuilder so a miss loads it once.)* [^3] [^6]
 
 ## What an architect should walk away with
 

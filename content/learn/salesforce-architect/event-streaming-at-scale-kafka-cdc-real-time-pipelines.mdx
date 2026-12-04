@@ -159,6 +159,14 @@ Track both the Salesforce replay ID and Kafka consumer offsets for reconnect rec
 | Pub/Sub API subscriber | Custom bridge to external streams | Gives full control over transforms and Kafka keying, at the cost of operating a stateful client tracking `ReplayId` |
 | Event Relay | Managed bridge to Amazon EventBridge | Removes forwarder operations from your team, at the cost of supported destinations and payload control |
 
+## Try it
+
+1. A team says "we need all order events in strict order, so we use one topic partition." What is the design cost, and what is the better partition choice? *(Answer: a single partition forces all orders through one ordered stream and caps throughput. Partition on the order ID as the key, guaranteeing order within each order while letting independent orders proceed in parallel.)* [^4]
+2. A downstream system has been double-counting orders since a consumer restarted. What is the likely cause, and what are the two fixes? *(Answer: at-least-once delivery re-delivered events after the restart because the consumer re-read from its last committed offset. Fix by making the consumer idempotent or by deduplicating on a stable event ID.)* [^1][^4]
+3. A business asks for "the reason the case status changed." Does Change Data Capture answer this, and if not, what does? *(Answer: no. CDC records the state change, not the intent behind it. Feed an explicit business intent captured at the point of the action, which on Salesforce is a platform event.)* [^2][^3]
+4. A fast consumer and a slow batch consumer read the same topic. Why does the fast consumer not have to wait for the slow one? *(Answer: consumers hold independent offsets and read different positions in the immutable log. The fast consumer follows the live tip while the batch consumer replays from an older offset, and neither blocks the other.)* [^4]
+5. You are enabling CDC on an object to feed a Kafka cluster. What two delivery positions does the design need to track, and why do they differ? *(Answer: the Salesforce replay ID on the capture side, so a subscriber resumes after a disconnect, and the consumer offset on the streaming side, so each Kafka consumer resumes from where it stopped. They differ because they are the durable positions of two different transports.)* [^3][^4]
+
 ## Exam Traps
 
 <Callout kind="warning">
@@ -169,14 +177,6 @@ Track both the Salesforce replay ID and Kafka consumer offsets for reconnect rec
 - **Setting a retention window the slowest consumer cannot meet.** If the slowest batch consumer can be down longer than the retention window, replay becomes impossible and events are permanently lost. Size retention to the lag your slowest legitimate consumer must be able to bridge, and alert when lag threatens to exceed it.
 
 </Callout>
-
-## Try it
-
-1. A team says "we need all order events in strict order, so we use one topic partition." What is the design cost, and what is the better partition choice? *(Answer: a single partition forces all orders through one ordered stream and caps throughput. Partition on the order ID as the key, guaranteeing order within each order while letting independent orders proceed in parallel.)* [^4]
-2. A downstream system has been double-counting orders since a consumer restarted. What is the likely cause, and what are the two fixes? *(Answer: at-least-once delivery re-delivered events after the restart because the consumer re-read from its last committed offset. Fix by making the consumer idempotent or by deduplicating on a stable event ID.)* [^1][^4]
-3. A business asks for "the reason the case status changed." Does Change Data Capture answer this, and if not, what does? *(Answer: no. CDC records the state change, not the intent behind it. Feed an explicit business intent captured at the point of the action, which on Salesforce is a platform event.)* [^2][^3]
-4. A fast consumer and a slow batch consumer read the same topic. Why does the fast consumer not have to wait for the slow one? *(Answer: consumers hold independent offsets and read different positions in the immutable log. The fast consumer follows the live tip while the batch consumer replays from an older offset, and neither blocks the other.)* [^4]
-5. You are enabling CDC on an object to feed a Kafka cluster. What two delivery positions does the design need to track, and why do they differ? *(Answer: the Salesforce replay ID on the capture side, so a subscriber resumes after a disconnect, and the consumer offset on the streaming side, so each Kafka consumer resumes from where it stopped. They differ because they are the durable positions of two different transports.)* [^3][^4]
 
 ## What an architect should walk away with
 

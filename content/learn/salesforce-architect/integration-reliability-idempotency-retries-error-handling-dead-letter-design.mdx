@@ -145,6 +145,14 @@ Persist unrecoverable messages in an `Integration_Error__c` custom object, Case,
 | Platform events / CDC | Subscriber exception or missed `ReplayId` | Replay from last captured `ReplayId` within 72 hours | Subscriber checkpoint store and DLQ |
 | ETL batch | Job failure or row-level rejections | Checkpoint restart or delayed restart after triage | External ETL control and error tables |
 
+## Try it
+
+1. A REST create call times out, the client retries, and Salesforce ends up with two identical orders. Which reliability mechanism prevents this, and where does it live? *(Answer: idempotency, enforced on the receiving side: a unique field on the object, an upsert by external ID, or a message-ID dedupe store.)* [^2]
+2. You get HTTP 503 from a downstream service at 3 PM and again at 3:05 PM. Retryable or poisoned, and how do you know? *(Answer: transient: 503 means the server is down for maintenance or overloaded; retry with backoff, and escalate to the DLQ only after the budget is spent.)* [^8]
+3. A composite API call returns HTTP 200, but the order was never created. Where did the failure information go? *(Answer: into the response body: composite endpoints return 200 even when subrequests fail and the transaction rolls back. Check the body, not just the status.)* [^1]
+4. Your platform-event subscriber was down for two hours and missed a burst of events. How does it recover without losing anything? *(Answer: replay from the last successfully captured replay ID; high-volume event messages are retained for 72 hours.)* [^1]
+5. A nightly batch import succeeds overall but 40 of 10,000 records fail validation. Immediate restart or delayed restart, and why? *(Answer: delayed restart: it gives you time to triage and correct the data causing the errors, per the integration patterns guide.)* [^1]
+
 ## Exam Traps
 
 <Callout kind="warning">
@@ -155,14 +163,6 @@ Persist unrecoverable messages in an `Integration_Error__c` custom object, Case,
 - **Storing ETL control tables only inside Salesforce.** Keeping control and error tables outside Salesforce lets the ETL hub track checkpoints and restart cleanly even when Salesforce is unavailable. [^1]
 
 </Callout>
-
-## Try it
-
-1. A REST create call times out, the client retries, and Salesforce ends up with two identical orders. Which reliability mechanism prevents this, and where does it live? *(Answer: idempotency, enforced on the receiving side: a unique field on the object, an upsert by external ID, or a message-ID dedupe store.)* [^2]
-2. You get HTTP 503 from a downstream service at 3 PM and again at 3:05 PM. Retryable or poisoned, and how do you know? *(Answer: transient: 503 means the server is down for maintenance or overloaded; retry with backoff, and escalate to the DLQ only after the budget is spent.)* [^8]
-3. A composite API call returns HTTP 200, but the order was never created. Where did the failure information go? *(Answer: into the response body: composite endpoints return 200 even when subrequests fail and the transaction rolls back. Check the body, not just the status.)* [^1]
-4. Your platform-event subscriber was down for two hours and missed a burst of events. How does it recover without losing anything? *(Answer: replay from the last successfully captured replay ID; high-volume event messages are retained for 72 hours.)* [^1]
-5. A nightly batch import succeeds overall but 40 of 10,000 records fail validation. Immediate restart or delayed restart, and why? *(Answer: delayed restart: it gives you time to triage and correct the data causing the errors, per the integration patterns guide.)* [^1]
 
 ## What an architect should walk away with
 

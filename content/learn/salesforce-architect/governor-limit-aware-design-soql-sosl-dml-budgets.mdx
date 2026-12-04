@@ -276,17 +276,6 @@ Log and assert `Limits.getQueries()`, `Limits.getQueryRows()`, `Limits.getDmlSta
 | Batch Apex (`execute()` chunk) | 200 SOQL per chunk; 50,000 rows (`start()` `QueryLocator` up to 50M) | 150 DML stmts; 10,000 DML rows per chunk | Limits reset on every `execute()` chunk, isolating large data volumes into safe pieces [^1] |
 | Certified Managed Package pool | Separate 100 sync SOQL per namespace (11x cumulative cap) | Separate 150 DML stmts per namespace | Only security-reviewed AppExchange packages get separate pools; uncertified packages spend your org's pool [^1] |
 
-## Exam Traps
-
-<Callout kind="warning">
-
-- **Budgeting only for your own trigger.** Everything that fires during a save, including Flows, rollups, and uncertified packages, shares one transaction pool; leave deliberate headroom or the next small feature breaks production. [^1]
-- **Assuming Scheduled Apex receives async limits.** Scheduled Apex is governed by synchronous limits (100 SOQL, 6 MB heap, 10,000 ms CPU), so running heavy work directly in `execute()` fails early; enqueue a Queueable or start a Batch job instead. [^1]
-- **Wrapping per-record updates in `Database.setSavePoint` and `Database.rollback`.** Each savepoint/rollback cycle spends three DML statements, which exhausts the 150-statement meter inside a loop; use `Database.insert(records, false)` for bulk partial success. [^1]
-- **Using SOSL for immediate "create then find" workflows.** SOSL queries a search index with indexing lag and caps results before permissions and filters apply; use selective SOQL on an indexed field when immediate post-commit lookup is required. [^4]
-
-</Callout>
-
 ## Try it
 
 1. A loop updates one record per iteration and fails at the 151st record. Which meter fired, and what does the other meter show? *(The DML statement meter, at 150. The row meter is still near zero. Batching the same work into one `update` on a list fixes it and costs one statement.)*[^1]
@@ -304,6 +293,17 @@ Log and assert `Limits.getQueries()`, `Limits.getQueryRows()`, `Limits.getDmlSta
 7. An uncertified AppExchange package is installed and a sensitive save starts failing on query limits. What is the design question, and what would have caught it? *(The package shares the org's per-transaction pool, so the question is what the package queries in the same transaction. A budget sheet that lists every consumer on the object, not just your own code, catches it during review.)*[^1]
 
 8. A custom object holds configuration values that three triggers read on every record. What moves the query cost to zero, and what is the tradeoff? *(Custom metadata types do not count against the SOQL query limit in a transaction. The tradeoff is deployability: metadata records are deployed as metadata, with the same change-set and release process as the rest of your configuration.)*[^1]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Budgeting only for your own trigger.** Everything that fires during a save, including Flows, rollups, and uncertified packages, shares one transaction pool; leave deliberate headroom or the next small feature breaks production. [^1]
+- **Assuming Scheduled Apex receives async limits.** Scheduled Apex is governed by synchronous limits (100 SOQL, 6 MB heap, 10,000 ms CPU), so running heavy work directly in `execute()` fails early; enqueue a Queueable or start a Batch job instead. [^1]
+- **Wrapping per-record updates in `Database.setSavePoint` and `Database.rollback`.** Each savepoint/rollback cycle spends three DML statements, which exhausts the 150-statement meter inside a loop; use `Database.insert(records, false)` for bulk partial success. [^1]
+- **Using SOSL for immediate "create then find" workflows.** SOSL queries a search index with indexing lag and caps results before permissions and filters apply; use selective SOQL on an indexed field when immediate post-commit lookup is required. [^4]
+
+</Callout>
 
 ## What an architect should walk away with
 

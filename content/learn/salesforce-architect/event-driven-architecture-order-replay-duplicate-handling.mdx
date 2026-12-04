@@ -147,16 +147,6 @@ Pair message dedupe with external ID upserts gated by sequence checks so genuine
 | `transactionKey`, `sequenceNumber`, `commitTimestamp` | Reconstructs intra-transaction and cross-transaction CDC order | Group by `transactionKey`, sort by `sequenceNumber`, order with `commitTimestamp` |
 | `commitNumber` | System change number for diagnostic inspection | Not guaranteed unique or sequential across database migrations; never build logic on it |
 
-## Exam Traps
-
-<Callout kind="warning">
-
-- **Assuming arrival order equals publish order.** A consumer that applies events strictly in arrival order breaks when separate publish calls arrive out of sequence, because order is guaranteed only within a single publish batch; carry explicit ordering in payload sequences or CDC header fields, and never rely on `commitNumber`. [^6] [^7]
-- **Omitting Replay ID persistence or exceeding the 72-hour window.** A subscriber without a stored Replay ID loses events missed during a disconnect, and any downtime past the 72-hour bus retention window requires an API backfill; always pass stored Replay IDs back verbatim. [^3] [^4] [^8]
-- **Using non-atomic dedupe or ignoring business-key idempotency.** In an at-least-once bus, checking for a key before applying work in a separate step lets concurrent deliveries both win; enforce a unique constraint on `EventUuid` atomically and use sequence-gated external ID upserts. [^1] [^3] [^9]
-
-</Callout>
-
 ## Try it
 
 Answer before reading on, then check.
@@ -166,6 +156,16 @@ Answer before reading on, then check.
 3. A platform event arrives twice. Why is this expected, and what makes it harmless? *(The bus delivers at-least-once, so a duplicate is the normal contract, not a bug. An idempotent consumer with a unique-key dedupe guard (for example on the Event UUID) skips the second delivery, and an operation that upserts by business key prevents double-application.)* [^3] [^9]
 4. Why must your dedupe check be atomic with the work, not a separate check-then-act? *(Two concurrent deliveries of the same event can both pass a check before either commits. A unique constraint on the dedupe key (or an idempotency key enforced atomically) lets only one commit succeed and turns the loser into a handled duplicate.)* [^1]
 5. Your consumer needs to identify a specific event for logging and dedupe. Which field do you use, and which do you avoid? *(Use the Event UUID, which uniquely identifies the event message. Avoid the Replay ID for identity: it marks a stream position, is opaque and non-contiguous, and is not guaranteed unique across migrations.)* [^6] [^3]
+
+## Exam Traps
+
+<Callout kind="warning">
+
+- **Assuming arrival order equals publish order.** A consumer that applies events strictly in arrival order breaks when separate publish calls arrive out of sequence, because order is guaranteed only within a single publish batch; carry explicit ordering in payload sequences or CDC header fields, and never rely on `commitNumber`. [^6] [^7]
+- **Omitting Replay ID persistence or exceeding the 72-hour window.** A subscriber without a stored Replay ID loses events missed during a disconnect, and any downtime past the 72-hour bus retention window requires an API backfill; always pass stored Replay IDs back verbatim. [^3] [^4] [^8]
+- **Using non-atomic dedupe or ignoring business-key idempotency.** In an at-least-once bus, checking for a key before applying work in a separate step lets concurrent deliveries both win; enforce a unique constraint on `EventUuid` atomically and use sequence-gated external ID upserts. [^1] [^3] [^9]
+
+</Callout>
 
 ## What an architect should walk away with
 
