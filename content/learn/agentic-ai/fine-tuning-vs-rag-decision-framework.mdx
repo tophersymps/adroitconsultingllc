@@ -14,7 +14,18 @@ Every serious agent project reaches the same fork. You have a model that is broa
 
 That distinction is the whole lesson. It is worth spending the time to get it crisp, because the framework for choosing between them follows directly from it. RAG changes what the model sees. Fine-tuning changes how it behaves. Pick the wrong one and you spend serious money training a model to do something retrieval did for free, or you build a retrieval pipeline to solve a behavior problem the weights needed to absorb.[^1]
 
-## The core distinction: what changes
+<TLDR>
+
+- Use RAG when the gap is missing, proprietary, or fast-changing knowledge that must cite sources or honor per-user access controls.
+- Use fine-tuning when the gap is durable behavior, brand voice, strict output formatting, or niche terminology backed by hundreds to thousands of labeled pairs.
+- Walk the five decision questions per use case rather than globally: knowledge vs. behavior, change cadence, citations and access scope, labeled data availability, and cost amortization.
+- Ship RAG first when in doubt to gather real queries, and combine fine-tuned behavior with retrieved current facts in the mature hybrid pattern.
+
+</TLDR>
+
+## Deep Dive
+
+### The core distinction: what changes
 
 Start with the mechanism, because everything else is a consequence.
 
@@ -26,7 +37,7 @@ The one-line rule that the sources converge on: fine-tuning changes behavior, st
 
 ![RAG leaves the model weights untouched and feeds the prompt retrieved context at answer time, while fine-tuning adapts the internal parameters so the model carries a durable behavior with no retrieval stage in the call path](</diagrams/fine-tuning-vs-rag-decision-framework/1-rag-vs-finetune-mechanism.png>)
 
-## The framework: five questions, in order
+### The framework: five questions, in order
 
 Do not ask "RAG or fine-tuning?" as if it were one global decision. The answer changes per use case, and the framework below is per-use-case too. Walk it in order, and each answer narrows the choice.
 
@@ -42,7 +53,7 @@ Do not ask "RAG or fine-tuning?" as if it were one global decision. The answer c
 
 **5. How do the costs land?** RAG carries no training cost but an ongoing operational one: vector databases, embedding pipelines, retrieval infrastructure, and a retriever that quietly caps your answer quality if it is weak. [^1][^2] Fine-tuning is the mirror image: a significant upfront training bill, then cheaper per-query serving, because a smaller, specialized, fine-tuned model can replace a larger generalist one and there is no retrieval stage in the path. [^2] The economics favor fine-tuning when query volume is high enough to amortize the training cost. [^2] In practice, most teams do not have to choose by foresight. Build the RAG version first, watch the queries, and let the observed failure patterns tell you which flows are worth fine-tuning. That is the phased path the decision sources recommend: start with RAG for the quick win, then fine-tune the highest-value, highest-volume flows while keeping retrieval for knowledge currency. [^2][^4]
 
-## Worked example: a support agent, both gaps at once
+### Worked example: a support agent, both gaps at once
 
 A decision framework stays abstract until you run it on a real case. Take the support assistant you have probably glimpsed in earlier lessons in this course: it routes tickets, drafts replies, and drafts summaries.
 
@@ -98,7 +109,7 @@ def recommend(query_volume, change_freq_months, needs_citations,
 
 Run it on the support agent: behavior gap (fine-tuning +2), facts change monthly (RAG +3), citations and per-user scope required (RAG +3), labeled pairs exist at volume (fine-tuning +2). RAG leads clearly, with a strong fine-tuning tail, which is the hybrid verdict, the same one the qualitative read reached.
 
-## The watchouts on each side
+### The watchouts on each side
 
 The framework picks a side, but both sides carry traps, and knowing them keeps you honest.
 
@@ -108,7 +119,7 @@ Fine-tuning has traps of its own, and they are less visible to the teams doing i
 
 There is also a newer pattern worth having in your vocabulary: RAFT, from UC Berkeley in 2024, fine-tunes a model specifically to read retrieved documents well and ignore the irrelevant ones, so it sharpens how a model consumes RAG context rather than replacing retrieval. [^1] If a hybrid system underperforms because the model argues back against good retrieved evidence, RAFT-style training is one direction to look. But that is a lesson for another day. For today, the point is that retrieval and fine-tuning are not rivals. They operate on different layers, and the strongest systems use both.
 
-## The pattern to take away
+### The pattern to take away
 
 The whole framework reduces to one move. Separate the two questions your system must answer: what should the model know, and how should it behave. Give the first to retrieval, which can cite and stay current. Give the second to fine-tuning, which can hold a durable skill in its weights.
 
@@ -117,17 +128,79 @@ The whole framework reduces to one move. Separate the two questions your system 
 3. If you have both gaps, run both: fine-tune the behavior, retrieve the facts. That is the mature enterprise pattern. [^2]
 4. When in doubt, ship RAG first. It is an afternoon to stand up over documents you already have, and the observed queries it produces are exactly the data you need to design a fine-tuning set later. [^1][^4]
 
+### Choosing between RAG and fine-tuning in five steps
+
+<Steps>
+
+<Step title="Classify the gap as knowledge or behavior">
+
+Determine whether the model lacks domain documents and current facts (RAG) or lacks consistent tone, schema formatting, or style (fine-tuning).
+
+</Step>
+
+<Step title="Check knowledge change frequency">
+
+Route facts changing monthly or faster to RAG so updates require indexing rather than retraining, reserving fine-tuning for behaviors stable across quarters.
+
+</Step>
+
+<Step title="Audit citation and per-user access needs">
+
+Choose RAG whenever regulated outputs must cite source passages or enforce user-scoped document visibility and deletion without retraining weights.
+
+</Step>
+
+<Step title="Inventory available labeled examples">
+
+Verify whether you already possess hundreds to thousands of labeled prompt-output pairs for fine-tuning, or ship RAG first over existing documents.
+
+</Step>
+
+<Step title="Match cost structure and hybridize">
+
+Ship RAG to capture real query traffic, then fine-tune high-volume behavioral flows while keeping retrieval for factual currency.
+
+</Step>
+
+</Steps>
+
+**RAG vs. fine-tuning vs. hybrid compared**
+
+| Approach | What changes | Best fit | Key trade-off |
+| --- | --- | --- | --- |
+| RAG | Prompt context at inference time | Changing facts, citations, per-user access | Ongoing retrieval and chunking ops, quality capped by retriever accuracy |
+| Fine-tuning | Model weights during training | Voice, tone, strict formats, niche skills | Upfront training cost and frozen facts, risks catastrophic forgetting |
+| Hybrid | Weights for behavior plus RAG for facts | Enterprise agents with tone and live policy needs | Combines both operational surfaces, yields highest reliability on complex flows |
+
 ## Try it
 
 Pick a system you work on or want to build and take it through the five questions on paper. Name the gap in one sentence: is it about what the model knows or how it behaves? Then answer the other four with real numbers where you can, how often the underlying data changes, whether answers must cite sources or honor per-user access, how many labeled examples you could assemble this quarter, and roughly how many queries the system will serve. Write the verdict, then check it against the worked example above. If your reasoning produced "hybrid," say which gap each half solves. The value of the exercise is not the label. It is that you now know which half of a system is a retrieval problem and which is an engineering-versus-model problem, before you spend money solving the wrong one.
 
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Fine-tuning to teach changing facts.** Anything learned into weights freezes at training time, so using fine-tuning for volatile policies or catalogs forces an expensive retrain on every document update.[^1][^3]
+- **Shipping static RAG without a freshness pipeline.** A vector store fed once by batch upload silently goes stale as source documents change, causing fluent answers over outdated text.[^2]
+- **Baking restricted data into shared weights.** Fine-tuning cannot filter chunks per user or erase a deleted document without retraining, breaking per-user access control and audit provenance.[^2][^5]
+- **Starting with fine-tuning before labeled traffic exists.** Without hundreds to thousands of curated input-output pairs, fine-tuning stalls while RAG can ship immediately and collect real production queries.[^1]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- RAG changes what a model sees at inference time without altering weights, making it the default for current facts, source citations, and per-user access controls.
+- Fine-tuning changes how a model behaves by adapting weights on labeled examples, making it the right fit for consistent brand voice, strict output formats, and niche behavioral skills.
+- Evaluate every use case in sequence across five criteria: knowledge vs. behavior gap, update cadence, provenance and access control, labeled example availability, and volume economics.
+- Ship RAG first when uncertain to establish immediate value and collect real query distributions, then pair fine-tuned behavioral consistency with retrieved factual currency in a hybrid architecture.
+
+</KeyTakeaways>
+
 ## What's next
 
 This lesson built the choice between fine-tuning and RAG. Next lesson goes deep on the fine-tuning side of that decision: how to build a fine-tuning dataset, how Low-Rank Adaptation (LoRA) makes training affordable on a single GPU, how to evaluate a tuned model before you trust it, and the pitfalls that sink fine-tuning projects in practice. If this lesson left you leaning toward fine-tuning for your behavior gap, the datasets, LoRA, and evaluation material in lesson 65 is where you learn to do it without lighting compute on fire.
-
-## Summary
-
-Fine-tuning and RAG solve different problems. RAG changes what the model sees, injecting current or proprietary knowledge at answer time without touching a weight, so it can cite sources, honor per-user access, and stay fresh with an edit instead of a training run. Fine-tuning changes how the model behaves, baking a durable skill, tone, or output structure into the weights so it answers reliably with no retrieval stage in the path, at the cost of an upfront training bill and a knowledge snapshot that freezes at training time. The decision framework is five questions asked in order: is the gap knowledge or behavior, how fast does the data change, do answers need citations and scoped access, what labeled data exists, and where do the costs land. When both gaps are present, the mature pattern is the hybrid: fine-tune the behavior, retrieve the facts, so the system is behaviorally consistent and factually current at once. [^1][^2][^5]
 
 [^1]: Paolo Perrone, "RAG vs Fine-Tuning: When to use each in production," The AI Engineer. https://theaiengineer.substack.com/p/rag-vs-fine-tuning
 [^2]: "RAG vs Fine Tuning: Enterprise Decisions for AI Models and AI Systems," Databricks. https://www.databricks.com/blog/rag-vs-fine-tuning

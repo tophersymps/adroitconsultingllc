@@ -92,9 +92,11 @@ export const LEGACY_PLUGINS = [legacyRenameFootnoteHeading];
 export async function renderMdx(
   mdx: string,
   rehypePlugins: unknown[],
+  components?: Record<string, unknown>,
 ): Promise<string> {
   const { content } = await compileMDX({
     source: mdx,
+    ...(components ? { components: components as never } : {}),
     options: {
       mdxOptions: {
         remarkPlugins: [remarkGfm],

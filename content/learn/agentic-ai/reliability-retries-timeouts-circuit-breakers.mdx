@@ -10,15 +10,23 @@ readTime: "16 min read"
 tags: [LLMs, AI Agents, Reliability, Retries, Circuit Breakers, Timeouts]
 ---
 
-# Lesson 53: Reliability: Retries, Timeouts, and Circuit Breakers for LLM Calls
-
 Lesson 52 isolated one customer from another and capped their spend. This lesson makes the shared model calls underneath them dependable, because a multi-tenant agent is only as reliable as its least reliable dependency, and that dependency is almost always the third-party model API you do not control. [^4]
 
 A model call is a remote HTTP request to a service with its own outages, rate limits, and latency spikes. Treating it like a local function call, where the answer either arrives or the whole program fails, is the single most common reliability mistake in agent engineering. The failure is not whether the call can fail. It can, and it will, across enough traffic. The failure is what your code does at that exact moment: whether it correctly identifies the failure as transient or permanent, and whether the response to a transient failure makes the problem better or worse. This lesson builds the answer to both.
 
 The one idea to carry out: **separate transient failures from permanent ones, then apply the defense that matches each.** Transient failures, the blip that clears in seconds, get retries with backoff and jitter. Slow-but-alive failures get timeouts so they cost a bounded delay. Persistent failures, the provider that is actually down, get a circuit breaker that stops wasting time on it and fails fast to a fallback. Getting the classification wrong is where systems break: retry a permanent error and you waste budget and time on something that will never succeed; fail fast on a transient one and you drop requests that a two-second wait would have saved.
 
-## Failure is a taxonomy before it is an incident
+<TLDR>
+
+- Classify every HTTP error before reacting: retry transient statuses (429, 500, 502, 503, 504, and 529) and fail fast on permanent errors (400, 401, 403, 404).
+- Use exponential backoff with jitter, honor `Retry-After` headers, cap attempts, and assign retry ownership to one layer so SDK and app retries do not multiply.
+- Pair connect and read timeouts with a three-state circuit breaker and an independent fallback chain so a dead provider fails fast instead of exhausting workers.
+
+</TLDR>
+
+## Deep Dive
+
+### Failure is a taxonomy before it is an incident
 
 The foundation is knowing what kinds of failures exist, because each class gets a different response. The field conventionally splits HTTP status codes into two buckets. [^6] On the retryable side: **429** (rate limited, you are being throttled and the throttle will clear), **500** (internal server error, a transient server hiccup), **502** (bad gateway), **503** (service unavailable, temporary capacity or maintenance), and **504** (gateway timeout, the upstream took too long). On the permanent side: **400** (malformed request, your bug), **401** (invalid auth, your config), **403** (forbidden, your permissions), and **404** (not found, wrong endpoint or model). The retryable list is the server saying "try again shortly." The permanent list is the server saying "do not send me this again, it will never work."
 
@@ -28,7 +36,7 @@ Retrying a 401 is how teams burn budget and mask real configuration bugs behind 
 
 There is a provider-specific shape worth knowing because it trips up code written against other APIs. Anthropic's Claude API returns **529** as an `overloaded_error`: the platform is over capacity across the API globally, not a limit on your account. It is a retry signal, distinct from a 429 (your account is throttled) and from a hard 500. Code that only knows the common status codes either ignores 529 entirely or treats it as a permanent failure, and both are wrong. It belongs in the retryable set, and the official SDKs retry it along with connection errors, rate limits, and 5xx errors. [^3]
 
-## Retries that respect the server
+### Retries that respect the server
 
 Once you have decided a failure is transient, the question is how to retry. The naive answer, retry immediately, is the one that makes everything worse. When a provider returns a 429 or 503 because it is overloaded, the load is the cause, and a fleet of clients retrying instantly is a thundering herd that sustains the overload you are trying to escape. The discipline has two rules: **back off exponentially**, and **add jitter**. [^4]
 
@@ -40,7 +48,7 @@ The second rule is to honor what the server tells you. When a provider returns a
 
 You also need a cap: a finite number of attempts after which you stop, classify the failure as persistent for this request, and move on to the fallback chain. A retry loop that never gives up is infinite retry with a linear delay, which under a real provider outage turns your application into a denial-of-service amplifier against infrastructure that is already down. [^3]
 
-## Know what your SDK already does
+### Know what your SDK already does
 
 Before writing a retry loop by hand, know that the SDK you are already using probably has one. The OpenAI Python SDK, to use the common case, automatically retries certain errors twice by default with a short exponential backoff: 429 rate limits and 500 and above are all retried out of the box. [^1] The `max_retries` option on the client configures or disables this, either globally on the client or per request with `.with_options(max_retries=...)`. A request that times out is also retried twice by default. [^1]
 
@@ -48,7 +56,7 @@ The practical implication is that you should not stack an aggressive hand-rolled
 
 There is an exception hierarchy underneath this worth knowing, because your catch clauses should key off it. The OpenAI library raises `APIConnectionError` subclasses when it cannot reach the API, `APIStatusError` subclasses (including `RateLimitError` for 429) when it gets a non-2xx response, and `APITimeoutError` for requests that exceed the timeout. [^1] Catching the specific subclass, rather than a blanket exception, is how you distinguish a retryable connection blip from a bad request you should not retry.
 
-## Timeouts: a slow call is a bounded cost
+### Timeouts: a slow call is a bounded cost
 
 Retries handle failures that say no. Timeouts handle failures that never answer. An LLM that hangs is different from one that returns a 503: the request is still open, consuming a connection, a thread, and a queue slot, and if enough of them hang, the agent's own resources exhaust even though the provider never errored. [^4]
 
@@ -56,7 +64,7 @@ A timeout is the discipline of deciding, up front, how long a call may take befo
 
 Two timeouts do different jobs. The **connect timeout** bounds how long you will wait to establish the connection; if the provider's network edge is unreachable, it fails fast. The **read timeout** bounds how long you will wait between bytes of the response, which matters because a large generation can legitimately take a while but should not sit silent forever. [^7] The value should be tuned to the model and the task, not copied blindly: a short timeout on a long generation effort does not fail fast, it fails prematurely, killing requests that would have succeeded. The fix for a timeout you keep hitting is not always to raise it; sometimes it is to stream the response so the first token arrives quickly and tokens keep flowing, which is the subject of lesson 54. [^7]
 
-## The circuit breaker: when retrying is the wrong answer
+### The circuit breaker: when retrying is the wrong answer
 
 Retries and timeouts both assume the provider is at worst briefly sick. The failure mode they cannot handle is the provider that is genuinely down, because then the code retries, waits, retries again, and each attempt burns a full timeout before failing, and a fleet of agents doing that on a dead provider descends into queued timeouts and resource exhaustion while no one gets served. [^4] [^8]
 
@@ -70,7 +78,7 @@ The value is precise and worth stating in those terms: the difference between a 
 
 Note what a circuit breaker is not: it is not a replacement for retries. The two are complementary and sit at different layers. Retries fire when an individual request fails and recover from transient errors. A circuit breaker fires when the failure *rate* crosses a threshold and protects the system during a prolonged outage. One recovers, the other contains. [^0] [^8] A common shape is to run your retries with backoff inside a chosen provider, and let the circuit breaker decide whether that provider is healthy enough to keep trying at all. [^4]
 
-## Fallbacks: the plan when everything on a provider fails
+### Fallbacks: the plan when everything on a provider fails
 
 When retries are exhausted and the circuit is open on the primary, the request still has to succeed, and that is the fallback's job. A **fallback chain** is an ordered list of alternative targets to try: a second provider, or a cheaper or older model on the same provider. [^6] [^0]
 
@@ -80,7 +88,7 @@ A well-shaped stack layers all four. The request arrives. Retries with backoff a
 
 ![The layered reliability stack: retries with backoff and jitter recover transient blips, the circuit breaker trips on a sustained failure rate, the fallback chain answers instead of hanging, and observability records which pattern fired](</diagrams/reliability-retries-timeouts-circuit-breakers/4-layered-stack.png>)
 
-## Worked example: a reliability wrapper
+### Worked example: a reliability wrapper
 
 Let me put the classification, the retry, and the circuit breaker on concrete code. This is a small wrapper around a provider call, and it is deliberately simple so the layers stay visible.
 
@@ -162,21 +170,57 @@ def call_with_reliability(providers, call, max_attempts=3):
 
 What this pins down is the ordering. A retryable 529 or 503 is retried with backoff and jitter. When five failures trip the breaker open, the loop stops trying that provider immediately (`breaker.allow()` returns False) and the request fails through to the next provider in the list, which is the fail-fast behavior that separates a clean failover from a cascade. When the cooldown elapses, one probe goes through, and the breaker only closes after two straight successes. The `call` function in production would be your actual SDK call, and the transient classification comes from the exception subclasses the SDK raises for `APITimeoutError` and `RateLimitError`. [^1]
 
-## The Fortress angle: reliability is already configured here
+### The Fortress angle: reliability is already configured here
 
 This is not a lesson the Fortress reads and then files away. The reliability discipline is built into the runtime this series is written inside. The Hermes agent's runtime config carries an `api_max_retries` setting that governs how many times the framework retries provider calls, alongside explicit timeouts on its child processes, commands, and dialogs, so a slow or failing model call becomes a bounded, retried cost instead of a hanging turn. [^10]
 
 The same principle shows up one layer up in how the Fortress ships content. A lesson that fails the verification gate, an em-dash or an AI-slop phrase, is a permanent failure, so the gate does not retry it silently; it rejects the draft and the writer fixes the message. That is the classification at work: a deterministic correctness failure gets a different response than a transient infrastructure blip. Retries are for the blips, not for defects in the payload. When you adopt retries, timeouts, and circuit breakers for your model calls, you are applying to a network dependency the same reflex the mature platforms already apply to theirs: treat the transient failure as a scheduling problem and the permanent failure as a signal to change the request. [^4]
 
-## The pitfalls to avoid
+### The decision sequence in five steps
 
-The first pitfall is retrying the wrong things. Retry a 401 or a 400 and you burn budget and time on a request that will never succeed, and you hide the real bug behind delay. The classification is the gate: permanent errors fail fast and page a human; only transient ones are retried. [^6]
+<Steps>
 
-The second is retrying everything instantly with no backoff and no jitter. This is the thundering herd, and it sustains the overload it is trying to escape. Exponential backoff alone is not enough; the synchronized retries need jitter to spread out. [^4]
+<Step title="Classify each error before retrying">
 
-The third is stacking retries at every layer and calling it redundancy. SDK retries multiplied by application retries multiplied by gateway retries silently produce double-digit attempts per request and no one notices until the bill or the latency does. Decide which one layer owns retries and set the others low. [^1] [^5]
+Separate transient HTTP statuses (429, 500, 502, 503, 504, and Claude's 529 `overloaded_error`) and connection or timeout subclasses from permanent client errors (400, 401, 403, 404) so you never retry a defect.
 
-The fourth is a breaker with no exit strategy. A circuit breaker that trips and then keeps your traffic blocked while a fallback chain does not exist just converts an outage into a permanent error. The breaker buys you time and a clean failover path; you still have to build the fallback and the alert that tells a human the primary is down. [^8]
+</Step>
+
+<Step title="Assign retry ownership to one layer">
+
+Configure SDK `max_retries` deliberately (often low or zero if a service wrapper or gateway handles retries) so built-in SDK retries and application loops do not multiply into double-digit attempts.
+
+</Step>
+
+<Step title="Back off with jitter and honor Retry-After">
+
+Wait for the server's `Retry-After` duration when present, fall back to capped exponential backoff with random jitter to prevent synchronized spikes, and enforce a finite attempt limit.
+
+</Step>
+
+<Step title="Bound hanging requests with connect and read timeouts">
+
+Set a fast connect timeout for unreachable network edges and a task-appropriate read timeout between response bytes, switching to streaming when long generations would otherwise hit the read limit.
+
+</Step>
+
+<Step title="Trip a circuit breaker to an independent fallback">
+
+Track sustained failure rates with a closed, open, and half-open circuit breaker so prolonged outages fail fast into a fallback provider with an independent failure domain and quota pool.
+
+</Step>
+
+</Steps>
+
+**Reliability mechanisms and when each defense applies**
+
+| Mechanism | Failure mode handled | Key configuration rule |
+| --- | --- | --- |
+| Failure taxonomy | Transient vs. permanent HTTP errors | Retry 429, 5xx, and 529; fail fast on 400, 401, 403, and 404 |
+| Backoff, jitter, and Retry-After | Brief rate limits and server hiccups | Honor `Retry-After`, randomize waits, cap attempts, pick one layer |
+| Connect and read timeouts | Hanging connections and slow responses | Fast connect limit; read limit tuned to generation length or streaming |
+| Circuit breaker | Prolonged provider outage | Trip to open on threshold, fail fast through cooldown, probe in half-open |
+| Fallback chain | Primary provider exhausted or open | Use a separate provider or quota pool and validate fallback output |
 
 ## Try it
 
@@ -185,6 +229,28 @@ The fourth is a breaker with no exit strategy. A circuit breaker that trips and 
 2. Right-size your SDK retries. Find the `max_retries` setting on the client your agent uses. Set it deliberately, and if you manage retries at a higher layer, set it low or zero so the layers do not compound. Add a bounded wrapper that retries transient subclass exceptions with exponential backoff and jitter. [^1]
 
 3. Add a circuit breaker to one provider dependency. Configure a failure threshold, a cooldown, and a success threshold, and route your requests through a breaker before the retry loop. Force a provider failure and confirm the open circuit fails fast instead of waiting out a timeout, then confirm it recovers through a half-open probe. [^8]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Retrying permanent errors.** Retry a 401 or a 400 and you burn budget and time on a request that will never succeed, and you hide the real bug behind delay. The classification is the gate: permanent errors fail fast and page a human; only transient ones are retried. [^6]
+- **Retrying instantly without backoff or jitter.** Retrying everything immediately creates a thundering herd that sustains the overload it is trying to escape. Exponential backoff alone is not enough; synchronized retries need jitter to spread out. [^4]
+- **Stacking retries across layers.** SDK retries multiplied by application retries multiplied by gateway retries silently produce double-digit attempts per request and no one notices until the bill or the latency spikes. Decide which one layer owns retries and set the others low. [^1] [^5]
+- **Tripping a breaker with no fallback or alert.** A circuit breaker that trips and keeps traffic blocked without a fallback chain converts an outage into a permanent error. The breaker buys you time and a clean failover path; you still have to build the fallback and the alert that tells a human the primary is down. [^8]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Classify errors into retryable (429, 500, 502, 503, 504, 529) and permanent (400, 401, 403, 404) before retrying so deterministic bugs fail fast instead of burning budget.
+- Assign retry ownership to a single layer and use `Retry-After` headers, capped exponential backoff, and jitter to avoid multiplying attempts or creating thundering herds.
+- Pair connect and read timeouts with a three-state circuit breaker (closed, open, half-open) so prolonged provider outages reject fast instead of exhausting worker pools.
+- Route open circuits to an independent fallback provider or quota pool, validate fallback outputs with the same rigor, and log which reliability layer fired.
+
+</KeyTakeaways>
 
 ## What's next
 

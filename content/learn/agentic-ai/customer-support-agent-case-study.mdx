@@ -10,8 +10,6 @@ readTime: "17 min read"
 tags: [LLMs, AI Agents, Case Study]
 ---
 
-# Lesson 40: Case Study: Customer Support Agent Architecture
-
 Lesson 39 handed you the debugging order: read the trace for repetition, then check the tool results, then check the token curve. This lesson is what you build before you ever need that order. It is a case study of one system, a customer support agent, built from the ground up using the patterns you have collected across this path. Instead of learning one more pattern, you watch the tradeoffs of the patterns you already know get decided in a concrete setting.
 
 A case study deserves a definition up front. It is not a worked example, because a worked example demonstrates one technique inside one turn. A case study is an architecture. It shows how the pieces you already know, intent classification from the prompting lessons, retrieval from the RAG lessons, tool schemas from Lesson 17, escalation logic from the multi-agent lessons, observability from Lessons 38 and 39, combine into a single deployable system, and it makes the fights between them visible. This one follows the shape of support agents that are actually in production, with sources you can check.
@@ -20,7 +18,18 @@ Here is the setup. A software company with about eighty thousand customers, a pr
 
 The one idea to carry out: **a support agent is mostly a routing problem with a retrieval step in the middle and a hard limit on what it is allowed to do. Get the routing right, keep the answers grounded in your own content, and cap the blast radius of every action, and the model does the rest. Most production support agents fail at one of those three, not at the reasoning.**
 
-## Decide it is a workflow first, an agent only where it has to be
+<TLDR>
+
+- Build common support paths as deterministic workflows first, reserving open-ended agent loops only for unstructured long-tail requests.
+- Separate a low-cost multi-intent classifier from the generative answerer, and attach a defined escape condition to every route.
+- Ground answers strictly in approved content with query refinement before search and an accuracy validation gate before sending.
+- Default tools to read-only, isolate write credentials in a proxy vault, and measure resolution rate apart from hallucination rate.
+
+</TLDR>
+
+## Deep Dive
+
+### Decide it is a workflow first, an agent only where it has to be
 
 The framing comes from Anthropic's engineering guidance, and it is the single most useful distinction in agent design. A workflow is a system where LLMs and tools are orchestrated through predefined code paths. An agent is a system where the LLM dynamically directs its own processes and tool usage, maintaining control over how it accomplishes the task.[^1] The recommendation that follows is direct: find the simplest solution possible and only increase complexity when needed, and for many applications optimizing a single LLM call with retrieval and in-context examples is already enough.[^1]
 
@@ -34,7 +43,7 @@ Here is the consequence. The thing you build is not an agent in the free-running
 
 ![A customer message flows down through three stacked building blocks: routing at the front, retrieval in the middle, and the action boundary at the edge. The stack ends in two outcomes, resolved end to end or handed to a human with the full context attached.](</diagrams/customer-support-agent-case-study/2-three-blocks-stacked.png>)
 
-## The routing layer: classify before you act
+### The routing layer: classify before you act
 
 Before the agent can help, it has to know what the customer is trying to do. This is intent classification, and it has been running in customer service for years as a workflow concept long before LLMs. Microsoft's Customer Intent Agent, for example, discovers intents in a contact center and uses them to determine what a customer wants, feeding both self-service copilots and assisted service where it hands the representative the collected intent and context.[^2] Databricks frames the same idea as the entry point of the whole system: AI customer service interprets customer intent, generates personalized responses, and routes requests to a virtual assistant or a human agent.[^3]
 
@@ -54,7 +63,7 @@ The routing table is where this becomes concrete. Your production routing table 
 
 The escape column is the part people skip. Every row needs a defined way out, because the cost of a wrong confident answer is higher than the cost of a handoff. Build the handoff into every branch, not as an afterthought.
 
-## The retrieval step: ground every answer in your own content
+### The retrieval step: ground every answer in your own content
 
 The routing layer knows what the customer wants. The generative layer has to answer without inventing the answer. This is where retrieval-augmented generation earns its place, and the support domain is its most natural home because you have a bounded, owned corpus: the help center, the policy documents, past resolved tickets.
 
@@ -66,7 +75,7 @@ Two failure modes to design against here, both from the RAG lessons earlier in t
 
 ![Four stages run left to right through the Fin engine: refine the query, retrieve from approved content only, generate a grounded answer, then validate accuracy. A passing check returns the answer, and a failing check tells the customer it cannot answer and escalates to a human.](</diagrams/customer-support-agent-case-study/3-retrieval-pipeline-gates.png>)
 
-## The tool boundary: read freely, write under guard
+### The tool boundary: read freely, write under guard
 
 Retrieval gives the agent answers. Tools give it the ability to act. This is where a support agent turns from a chatbot into something with risk, and where most of the security budget belongs.
 
@@ -82,7 +91,7 @@ The tool boundary is also where retrieval and action meet. A good support agent 
 
 ![Two columns compare the tool boundary: read-only tools are the default and can be deployed broadly, while write tools are added one at a time behind their own policy check for amount threshold, rate limit, and fresh confirmation. Below, the containment band names the model, the environment, and the external content the agent can reach.](</diagrams/customer-support-agent-case-study/4-tool-boundary-read-write.png>)
 
-## Escalation: the handoff is part of the design, not a failure
+### Escalation: the handoff is part of the design, not a failure
 
 Every support agent eventually meets a case it should not resolve. The design question is whether the handoff is clean. Two things have to be true. The customer's problem and intent have to reach the human intact, and the agent has to know when to stop trying.
 
@@ -92,7 +101,7 @@ For a support handoff, you want the equivalent of a durable session: the resolve
 
 The escalation threshold deserves explicit numbers. It is not a vibe. You define, per intent, the conditions that force a handoff. Amount above a threshold. Identity unverifiable. Two failed troubleshooting attempts. Any sign of the customer asking the impossible or the unsafe. Write these as rules, test them in your eval suite from Lesson 21, and let them be a stable, auditable part of the routing table rather than something the model decides on its own.
 
-## The session and context: keep state outside the window
+### The session and context: keep state outside the window
 
 Long support conversations use up context fast, and the fix from the context lesson applies directly. The model's context window is not the durable record of the conversation. Anthropic's managed agent makes this precise: the session is not Claude's context window, and long-horizon tasks routinely exceed its length, so the standard answers are compaction, which saves a summary, and a memory or note-taking tool, which writes context to files so it survives across sessions.[^6]
 
@@ -100,7 +109,7 @@ For a support agent, the practical version is that you store the conversation an
 
 Context bloat also runs through the tool choices you expose in a support agent. If your agent loads the tools for billing, order lookup, password reset, and technical troubleshooting all at once, those definitions consume context before a single message arrives. Anthropic measured a five-server setup at 58 tools consuming roughly 55,000 tokens before the conversation even starts, and they have seen definitions reach 134,000 tokens before optimization.[^8] The fix is on-demand loading, keeping only the tools relevant to the current task, which one measured configuration cut from about 72,000 tokens to about 8,700, an 85 percent reduction that preserved 95 percent of the context window.[^8] A routing layer that loads only the tools for one intent is the same optimization, applied by design rather than by a search tool.
 
-## Worked example: the refund request that went end to end
+### Worked example: the refund request that went end to end
 
 Now the architecture does its job. This is a single interaction walked through the system, the numbered sequence you would actually observe in the traces.
 
@@ -124,25 +133,62 @@ The whole thing ran as a bounded workflow, never as a free-running agent, touche
 
 One comparison sharpens why the design choices matter. Klarna reported its AI assistant handled two-thirds of customer service chats in its first month, resolved errands in under two minutes, and drove a 25 percent drop in repeat inquiries.[^9] Those are the numbers a vendor wishes were the whole story, and they are worth reading with the skepticism the rest of this lesson teaches. Resolution to one customer can be an argument for cancellation to another, and a metric that counts chats "handled" inflates fast when the escalation path is hidden. Treat vendor-reported metrics as evidence to interrogate, not as a benchmark you copy, and judge your own agent by resolution rate and re-contact rate separately, not by the volume of messages it answers.
 
-## The data you need: resolution and hallucination, measured apart
+### The data you need: resolution and hallucination, measured apart
 
 Databricks puts the strategy in one line: successful deployment starts with a narrow pilot, clear CSAT and resolution-rate metrics, and human-in-the-loop governance before scaling across support tiers.[^3] Two metrics deserve special care because they pull against each other.
 
 Resolution rate is the share of conversations that end without a handoff to a human, and teams chase it upward. Hallucination rate is the share of answers that are confident and wrong, and teams chase it downward. The trap is that you can raise resolution by letting the agent answer more confidently, which raises hallucination, or you can lower hallucination by escalating more, which lowers resolution. Intercom advertises the Fin engine as balancing industry-high resolutions with industry-low hallucinations, and the mechanism is the validation phase plus the escalate-when-uncertain rule, not a cleverer model.[^4] Measure the two apart, plot them together, and treat moving the dial on one without checking the other as a regression. Naming this explicitly matters because support is where an inflated resolution metric hides the worst kind of failure, a confident wrong answer that a customer acts on.
 
-## Pitfalls that will cost you weeks
+### Why the architecture earns its keep at the edges
 
-A short list of the mistakes this architecture is specifically shaped to avoid.
+A customer support agent is not primarily a reasoning problem. It is a routing problem with a retrieval step in the middle and a hard limit on what it can do. Route first, and make routing a separate cheap classifier rather than a property of the chat.[^1] Ground every answer in content you own through retrieval that refines the query before it searches and validates the answer after it generates.[^4] Draw the tool boundary so the agent reads freely and writes only under guard, with credentials the model never sees.[^5] [^6] Make escalation a designed branch with durable session context, not a failure path. And measure resolution and hallucination apart, because an agent can buy one by trading the other.[^3]
 
-**A broad tool set loaded by default.** Every tool you expose costs context and raises the chance of the model choosing the wrong one, which happens more when tools have similar names.[^8] Route first, load the tools for that route, and keep the write tools behind their own policy layer.
+The architecture earns its keep at the edges. The easy cases do not need intelligence, they need correct routing. The hard cases need to reach a human with full context. Everything in between, the retrieval, the guardrails, the validation, exists to keep a fluent model from saying something confidently wrong in your company's voice. When that holds, you get the resolution numbers without the scandal that usually follows them.
 
-**Trusting the model to know its own limits.** It will answer beyond what it can verify unless a validation gate stops it. The refine-validate gates are not optional.[^4]
+### The support request lifecycle in five steps
 
-**A human approving every action.** The 93 percent approval rate shows supervision decays with volume.[^5] Enforce the boundary in the environment, not by asking a person to read every tool call.
+<Steps>
 
-**One intent per message.** Customers send compound requests. A classifier that returns one label loses half the request. Handle multi-intent routing or you will freshly generate the second half of every confused conversation.
+<Step title="Classify intent and route">
 
-**No defined escalation.** Every branch needs a handoff condition before it ships. The customer who cannot get a human will remember the bot that trapped them far longer than they remember the bot that resolved the easy thing.
+A dedicated, low-cost classifier detects one or more customer intents, screens out unsafe requests, and loads only the workflow and tools for that route.
+
+</Step>
+
+<Step title="Refine query and retrieve approved content">
+
+The retrieval pipeline disambiguates the customer's raw message and searches only whitelisted help articles, policy documents, and resolved tickets.
+
+</Step>
+
+<Step title="Enforce read and write tool boundaries">
+
+Read-only tools gather account and order state freely, while any mutation uses a separate write tool gated by policy thresholds, rate limits, and vaulted credentials.
+
+</Step>
+
+<Step title="Validate grounding before replying">
+
+An accuracy gate checks the draft response against the original query and retrieved sources, escalating to a human with full session context if checks fail.
+
+</Step>
+
+<Step title="Persist session state and separate metrics">
+
+The system appends the intent, retrieved sources, tool calls, and outcome to a durable session log and tracks resolution rate separately from hallucination rate.
+
+</Step>
+
+</Steps>
+
+**Support agent layer boundaries and design trade-offs**
+
+| Layer | Primary mechanism | Key architectural trade-off |
+| --- | --- | --- |
+| Routing | Separate multi-intent classifier and fallback | Adds a fast classification step, avoids sending easy queries to expensive models |
+| Retrieval | Query refinement plus post-generation accuracy gate | Adds validation latency, prevents fluent answers built on wrong or missing chunks |
+| Tool boundary | Read-only default with vaulted write proxies | Limits autonomous action scope, prevents approval fatigue and credential leaks |
+| Escalation and state | Explicit handoff rules and external session log | Increases handoff volume on edge cases, eliminates cold starts and trapped users |
 
 ## Try it
 
@@ -151,11 +197,28 @@ A short list of the mistakes this architecture is specifically shaped to avoid.
 3. **Audit one action tool's blast radius.** Take the most dangerous tool in your system, the one that writes or mutates. List everything it can touch, and mark the narrowest permission set the agent actually needs. Then move the credential so the model never sees it, mirroring the vault pattern.[^6]
 4. **Define your two metrics.** Write the exact definition of resolution rate and of hallucination, or grounded-answer failure, for your own system, and decide how you will measure each apart from the other. Plot them together before you claim any improvement.[^3]
 
-## Summary
+## Pitfalls to Avoid
 
-A customer support agent is not primarily a reasoning problem. It is a routing problem with a retrieval step in the middle and a hard limit on what it can do. Route first, and make routing a separate cheap classifier rather than a property of the chat.[^1] Ground every answer in content you own through retrieval that refines the query before it searches and validates the answer after it generates.[^4] Draw the tool boundary so the agent reads freely and writes only under guard, with credentials the model never sees.[^5] [^6] Make escalation a designed branch with durable session context, not a failure path. And measure resolution and hallucination apart, because an agent can buy one by trading the other.[^3]
+<Callout kind="warning">
 
-The architecture earns its keep at the edges. The easy cases do not need intelligence, they need correct routing. The hard cases need to reach a human with full context. Everything in between, the retrieval, the guardrails, the validation, exists to keep a fluent model from saying something confidently wrong in your company's voice. When that holds, you get the resolution numbers without the scandal that usually follows them.
+- **A broad tool set loaded by default.** Every tool you expose costs context and raises the chance of the model choosing the wrong one, which happens more when tools have similar names.[^8] Route first, load the tools for that route, and keep the write tools behind their own policy layer.
+- **Trusting the model to know its own limits.** It will answer beyond what it can verify unless a validation gate stops it. The refine-validate gates are not optional.[^4]
+- **A human approving every action.** The 93 percent approval rate shows supervision decays with volume.[^5] Enforce the boundary in the environment, not by asking a person to read every tool call.
+- **One intent per message.** Customers send compound requests. A classifier that returns one label loses half the request. Handle multi-intent routing or you will freshly generate the second half of every confused conversation.
+- **No defined escalation.** Every branch needs a handoff condition before it ships. The customer who cannot get a human will remember the bot that trapped them far longer than they remember the bot that resolved the easy thing.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat common customer support traffic as a deterministic workflow with multi-intent routing and per-route escape hatches, keeping open-ended agents for the unstructured long tail.
+- Gate every grounded answer with query refinement before search and an accuracy validation check after generation, drawing only from approved sources.
+- Enforce containment in the environment by defaulting tools to read-only, isolating write actions behind policy checks, and keeping credentials out of model context.
+- Persist session state outside the context window so a human handoff picks up mid-conversation, and measure resolution rate separately from hallucination rate.
+
+</KeyTakeaways>
 
 ## What's next
 

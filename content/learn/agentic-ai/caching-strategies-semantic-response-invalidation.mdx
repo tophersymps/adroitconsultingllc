@@ -10,13 +10,21 @@ readTime: "15 min read"
 tags: [LLMs, AI Agents, Caching, Semantic Caching, Response Caching, Invalidation, Vector Search]
 ---
 
-# Lesson 60: Caching Strategies: Semantic Caching, Response Caching, and Invalidation
-
 Lesson 27 gave you the cost argument for caching: do not pay twice for the same answer. Prompt caching knocked the input cost of a stable prefix down by an order of magnitude, and semantic caching meant the same question asked six different ways could hit a store instead of the model. That is the easy half of the story. The hard half is that every cache is a promise to serve an answer you stored earlier, and the moment that stored answer no longer matches what you would generate fresh, the cache stops saving money and starts causing harm.
 
 The one idea to carry out of this lesson: **a cache is only as good as its invalidation.** Speed wins vanish the instant a cache serves a stale or wrong answer, because a fast wrong answer is worse than a slow right one, and it is also harder to notice. Engineers joke that there are only two hard things in computer science, and cache invalidation is one of them, because it is the point where a system you control collides with data that changed somewhere you do not fully see. This lesson gives you the vocabulary to pick the right cache layer, the knob that governs how aggressively any of them matches, and the invalidation pattern that keeps a cache honest.
 
-## The three layers of LLM caching
+<TLDR>
+
+- Treat the three LLM cache layers as a risk ladder: apply provider prefix caching and exact-match response caching safely where identical text recurs, and opt into semantic caching per route.
+- Guard semantic caching against near-miss errors by excluding personalized, time-sensitive, stateful, and high-stakes routes, pairing similarity thresholds with entity checks and per-tenant namespaces.
+- Design invalidation upfront by encoding tenant, model, and system-prompt version into the namespace key alongside drift-matched TTLs.
+
+</TLDR>
+
+## Deep Dive
+
+### The three layers of LLM caching
 
 "Caching" is not one technique. It is three mechanisms that reuse different amounts of a request and carry different amounts of risk. Reaching further up each layer gets you a higher hit rate and a larger safety surface.
 
@@ -30,7 +38,7 @@ Order the three by reach and risk and you get a practical ladder: prefix caching
 
 ![The three layers of LLM caching form a ladder: prefix caching is free and safe, exact-match is safe but rarely fires, and semantic caching fires often and is the only layer that can confidently serve the wrong answer](</diagrams/caching-strategies-semantic-response-invalidation/1-three-layers-ladder.png>)
 
-## How semantic caching works: embed, match, serve
+### How semantic caching works: embed, match, serve
 
 The mechanism is three steps. Embed the incoming request into a vector. Search the vector store for the nearest prior request within the correct scope, never a global search. If the nearest neighbor's similarity is above the threshold, return its stored response; otherwise call the model and store the new request, response, and embedding for next time.
 
@@ -49,7 +57,7 @@ On a hit you have replaced a generation, which takes hundreds of milliseconds an
 
 ![Semantic caching runs three steps: embed the request, search the vector store within the correct scope, then check the similarity threshold to decide between serving the stored response on a hit or calling the model on a miss](</diagrams/caching-strategies-semantic-response-invalidation/2-embed-match-serve.png>)
 
-## The similarity threshold is a precision-and-recall knob
+### The similarity threshold is a precision-and-recall knob
 
 The threshold decides how close a new request must be to a cached one to count as a hit, and it is a straight precision-versus-recall tradeoff. Set it too low, accept loose matches, and the hit rate climbs but you serve answers to questions that were not quite asked. Set it too high, demand near-identical phrasing, and the cache is safe but collapses toward the exact-match layer with extra steps.
 
@@ -57,7 +65,7 @@ There is no universal correct value, because it depends on your embedding model,
 
 The way to set it for your own route is empirical, not ergonomic. Build a small labeled set of request pairs that should share an answer and pairs that should not, sweep the threshold, and pick the point where false hits fall to a rate you can tolerate given what a wrong answer costs. High-stakes routes touching money, health, or identity warrant a conservative threshold or no semantic caching at all. Low-stakes informational routes such as documentation Q&A can run looser. A single global threshold across every route is almost always wrong for at least one of them, so set the threshold per route. [^1]
 
-## When semantic caching serves the wrong answer
+### When semantic caching serves the wrong answer
 
 The core hazard is easy to state and easy to underestimate: embedding-close is not meaning-equal. Embeddings capture topical similarity, not logical equivalence. "What is the capital of France?" and "What is the capital of Germany?" sit extremely close in embedding space, same structure, same domain, one word different, yet they need different answers, and a threshold tuned for recall will treat them as the same question. [^1]
 
@@ -65,7 +73,7 @@ The honest consequence is that a semantic cache can serve one user's data to ano
 
 As a default, do not semantically cache personalized responses, whose correctness depends on who is asking. Do not cache time-sensitive answers such as balances, prices, or statuses, which are right at write time and wrong minutes later. Do not cache stateful conversational turns, where the right answer depends on prior turns a single request embedding does not capture. And do not cache high-stakes outputs in money, health, legal, or identity, where the cost of one false hit outweighs the savings from many hits. Those four classes are where the cache loses more than it wins. [^1]
 
-## Cache key design, scoping, and invalidation
+### Cache key design, scoping, and invalidation
 
 A semantic cache entry is not keyed by text alone. It is keyed by an embedding inside a namespace, and the namespace is where correctness is enforced. The namespace should encode everything that makes two textually similar requests genuinely different: the tenant or user for anything user-specific, the model, the system-prompt version, and the active tool set. Two identical questions under different system-prompt versions are different questions, because the instructions that shaped the answer have changed. [^1]
 
@@ -82,7 +90,7 @@ Invalidation has two triggers, and you should plan for both. Time, via a TTL cho
 
 ![Invalidation by version bump: the namespace encodes tenant, model, and system-prompt version, so bumping the version rolls the cache forward and stale answers from the old prompt are never matched again](</diagrams/caching-strategies-semantic-response-invalidation/3-version-bump-invalidation.png>)
 
-## The invalidation discipline, as a numbered pattern
+### The invalidation discipline, as a numbered pattern
 
 A safe caching rollout follows a sequence that front-loads the correctness work and treats invalidation as a first-class requirement rather than a cleanup task.
 
@@ -95,11 +103,11 @@ A safe caching rollout follows a sequence that front-loads the correctness work 
 
 The pattern's spine is that invalidation is designed in at step three and four, before a single entry is written, rather than bolted on after a wrong answer surfaces in production.
 
-## Where the cache lives: gateway versus application
+### Where the cache lives: gateway versus application
 
 A semantic cache can live in the application, but the gateway is the stronger default. The gateway already sits on every request, so the cache is shared across services instead of reimplemented in each, and it already holds the cost, latency, and hit-rate telemetry needed to tell whether the cache is paying off. The division of labor is the one that recurs across this series: the gateway owns the mechanics, the scoped store, and the observability, while the application owns the policy, which routes are safe to cache and at what threshold, because only the application knows that "where is my delivery?" is personalized and "what is your return window?" is not. [^1]
 
-## Worked example: three layers on a support assistant
+### Worked example: three layers on a support assistant
 
 Northwind Support runs three routes through one gateway, and each gets the layer it deserves. The account-history route is personalized, so it takes no semantic cache at all.
 
@@ -111,9 +119,89 @@ Route C, the staging environment, runs exact-match caching only. Test automation
 
 The bill drops because the high-volume FAQ is served from the store. The correctness holds because the personalized route is not cached, the cross-tenant collision is blocked by the namespace, and the prompt change is handled by the version bump rather than by hoping a TTL expires before anyone asks.
 
-## Summary
+### The safe caching rollout sequence in six steps
 
-Caching is a spectrum with a speed-versus-safety tradeoff at every step. Prefix caching is free and safe and only matches identical text. Exact-match response caching is safe and rarely fires. Semantic caching fires often and is the only layer that can confidently serve the wrong answer. The similarity threshold is a precision-and-recall knob you tune per route, and the invalidation discipline, TTLs plus version bumps encoded in the namespace, is what keeps a cache from outliving the truth it was written to. Classify routes, pick a layer, scope and version the keys, set the threshold empirically, and instrument the hits, and caching becomes a quiet cost and latency win instead of a trap that serves last week's answer with total confidence.
+<Steps>
+
+<Step title="Classify every route before caching">
+
+Label each route as non-cacheable (personalized, time-sensitive, stateful, or high-stakes) or cacheable by risk class before provisioning any store.
+
+</Step>
+
+<Step title="Assign the layer per route">
+
+Use provider prefix caching by default, exact-match response caching for deterministic test paths, and semantic caching only on safe, non-personalized routes.
+
+</Step>
+
+<Step title="Scope and version every namespace">
+
+Encode tenant or user identity, model name, system-prompt version, and active tool set into the namespace key so tenant isolation and prompt rollouts work automatically.
+
+</Step>
+
+<Step title="Sweep the similarity threshold empirically">
+
+Test labeled true-match and false-match pairs per route, starting near the 0.85 to 0.95 conversational band, and tighten or disable caching for higher-risk routes.
+
+</Step>
+
+<Step title="Set TTLs to match truth drift">
+
+Apply longer TTLs only to stable reference answers, use short TTLs where context drifts, and combine TTLs with version-bump invalidation.
+
+</Step>
+
+<Step title="Instrument hit and false-hit rates">
+
+Return cache status and similarity score on every response and monitor false hits alongside hit rate so rising hits never mask silent quality regressions.
+
+</Step>
+
+</Steps>
+
+**Three layers of LLM caching compared**
+
+| Layer | Match basis | Hit rate and safety | Best fit |
+| --- | --- | --- | --- |
+| Provider prefix caching | Byte-identical prompt prefix | Automatic and safe; cannot match reworded queries | Repeated system prompts and tool definitions across calls |
+| Exact-match response caching | Hash of full normalized request | Safe with low hit rate; identical inputs give identical outputs | Deterministic staging, test automation, and repeatable dev paths |
+| Semantic caching | Nearest vector within scoped namespace above threshold | High hit rate; only layer that can serve a wrong answer | Low-stakes, non-personalized, non-time-sensitive routes such as FAQs |
+
+## Try it
+
+Pick one agent gateway you run or plan to run, and write the cache policy before any entries exist.
+
+1. List the routes the gateway serves and mark each one against the never-cache list: personalized, time-sensitive, stateful conversational, or high-stakes. Anything in those four classes stays out of a semantic cache, and that decision is policy rather than tuning.
+2. Choose the layer for the routes that remain. Static system prompts and tool definitions take provider prefix caching, deterministic development and test paths take exact-match caching, and only low-stakes, non-personalized routes such as FAQs take semantic caching.
+3. Write the cache key explicitly: tenant or user namespace, model identifier, and system-prompt version. Leaving any of the three out is how a prompt change ends up serving last week's answer.
+4. Set the similarity threshold per route and justify it with replay. Drop a week of real queries through the cache offline, count false hits as well as hits, and move the threshold until the false-hit rate is acceptable for that route's stakes.
+5. Write the invalidation plan in two lines: the TTL that matches how fast the underlying truth drifts, and the version bump that clears a namespace when prompts or tools change. Then put both in the gateway config rather than in a wiki page.
+
+Step four is the one that produces the threshold you can defend, and step five is the one most teams skip.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Caching personalized, time-sensitive, stateful, or high-stakes routes.** Semantic hits across different users or changing account balances create privacy incidents and stale decisions; keep these four classes out of semantic caches entirely.
+- **Assuming embedding-close means meaning-equal.** Topically identical queries differing by one entity or country sit close in vector space; combine conservative per-route thresholds with entity and keyword guards and strict per-tenant namespaces.
+- **Omitting prompt and tool versions from the cache key.** Updating a system prompt without bumping the namespace version leaves stale responses serving old behavior until the TTL expires.
+- **Using one global threshold or tracking only hit rate.** A single global threshold miscalibrates low- and high-stakes routes, and watching hit rate without measuring false hits hides silent accuracy loss.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat the three LLM cache layers as a risk ladder: prefix and exact-match caching are safe by construction, while semantic caching trades higher hit rates for near-miss correctness risk.
+- Recognize that a cache is only as good as its invalidation, designing TTLs and versioned namespaces (tenant, model, system-prompt version) into the gateway before writing entries.
+- Tune the similarity threshold empirically per route as a precision-versus-recall knob, and layer entity guards and per-tenant isolation to prevent cross-user or near-miss failures.
+- Keep personalized, time-sensitive, stateful conversational, and high-stakes routes uncached, while centralizing cache mechanics and hit/false-hit instrumentation at the AI gateway.
+
+</KeyTakeaways>
 
 ## What's next
 

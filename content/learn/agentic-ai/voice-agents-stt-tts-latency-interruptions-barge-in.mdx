@@ -14,7 +14,17 @@ Every agent in this course so far has talked to its user through a text box. Tha
 
 This lesson is about giving an agent a voice. We will look at the three-piece pipeline that most production voice agents are built from, why latency is the difference between a usable voice loop and a frozen-feeling one, how the agent decides when the user has finished talking, and how barge-in lets a caller interrupt without the whole conversation derailing. The Salesforce AI Research team put the framing plainly: a voice agent is an LLM agent with voice I/O, where the hard part is the reasoning and tool use, and the voice is an input and output layer wrapped around it. [^1] Keep that framing in mind, because it explains why this lesson builds on everything before it rather than starting over.
 
-## The three-piece pipeline: STT, LLM, TTS
+<TLDR>
+
+- Production enterprise voice agents default to a cascaded streaming pipeline (streaming STT to LLM to streaming TTS) rather than raw speech-to-speech models, keeping reasoning and tool calling in text token space.
+- Voice runs on a roughly 200ms human turn-taking clock, so target under 1 second (roughly 800ms budget) measured as time-to-first-audio by overlapping streaming stages and co-locating compute in one region.
+- Use content-aware turn detection instead of fixed silence timers, and implement barge-in as a logged, AEC-backed policy that separates real corrections from backchannels, noise, and non-interruptible payment or legal segments.
+
+</TLDR>
+
+## Deep Dive
+
+### The three-piece pipeline: STT, LLM, TTS
 
 A voice agent is built from three components connected in a row. A speech-to-text model, STT, transcribes the user's audio into text. A large language model takes that text, applies the conversation history and system prompt, and generates a response. A text-to-speech model, TTS, turns that response back into audio the user hears. [^2] The three together form the STT to LLM to TTS pipeline, and nearly every production voice agent, from Vapi and Retell to systems built on Pipecat or LiveKit, runs some version of it. [^1]
 
@@ -24,7 +34,7 @@ The reason this pipeline dominates is not elegance. It is that the middle stage,
 
 There is an alternative worth knowing about. Realtime speech-to-speech models, like OpenAI's Realtime API and Gemini Live, skip the three-piece chain entirely. They accept raw audio in and return raw audio out, doing the understanding and generation inside a single multimodal model. [^2] This can get latency under 500 milliseconds and produces more natural prosody, because the model operates directly on the audio rather than through a text intermediate. [^2] The tradeoff is less control over the individual components and, depending on the provider, higher cost per token. [^2] The Salesforce team measured a representative open speech-to-speech model, Qwen2.5-Omni, and found it too slow for realtime interaction, with roughly 13 seconds of time-to-first-audio, which is why they built their tutorial on the cascaded streaming pipeline instead. [^1] So the practical default for an enterprise voice agent today is the three-piece pipeline, with speech-to-speech as a promising option to watch.
 
-## Speech-to-text: streaming is the whole point
+### Speech-to-text: streaming is the whole point
 
 The first component, STT, converts the user's audio into text the LLM can process. The choice of STT model affects transcription accuracy across accents, noise levels, and domain vocabulary, and it affects how quickly the agent can start responding. [^2] The single most important decision is whether the STT streams or runs in batch.
 
@@ -34,13 +44,13 @@ Latency in STT is not one number. Picovoice breaks it into components: network t
 
 Accuracy matters too, and the metric to know is word error rate, WER, the fraction of transcribed words that are wrong. WER degrades in real-world conditions, with accents, background noise, and domain vocabulary all taking a toll. [^2] The practical rule is to test your STT on the actual audio your users will produce, not on clean studio samples, because a model that scores well on a benchmark can still mangle a caller's account number over a car's hands-free system.
 
-## Text-to-speech: the first audio is what the user feels
+### Text-to-speech: the first audio is what the user feels
 
 The third component, TTS, converts the LLM's text output into audio. The variables here are voice quality, latency, and how quickly the model can begin streaming audio after receiving the first few tokens. [^2] The most important consideration for a voice agent is streaming synthesis: the ability to start generating audio from partial text rather than waiting for the full sentence. [^2] This keeps the pipeline moving and reduces the perceived wait time, because the agent can speak the first clause of its reply while the model is still generating the rest. [^2][^3]
 
 This is the mirror image of the STT lesson. On the way in, you stream partial transcripts so the LLM can start early. On the way out, you stream partial text so the TTS can start speaking early. The Soniox budget calls synthesis the biggest lever, because time-to-first-audio is governed by the first few words rather than the whole sentence. [^3] An agent that starts talking soonest feels fast, even if its full answer takes just as long to generate as a slower-starting rival. [^3]
 
-## The latency budget: where the milliseconds go
+### The latency budget: where the milliseconds go
 
 Voice runs on a clock that text never had. A text user will wait a few seconds for a response without complaint. A caller on the phone will not, because human conversation runs on a tight clock. Studies of turn-taking across ten languages put the typical gap between speakers near 200 milliseconds, and people read delays past about a second as hesitation or a dropped call. [^3] An agent does not have to match human speed; it has to stay in the zone where the delay reads as thinking rather than broken. [^3]
 
@@ -52,7 +62,7 @@ The budget only closes if the stages overlap. Run the pipeline sequentially, and
 
 The Salesforce team's measured result shows what this discipline buys. Their streaming pipeline, using Deepgram for STT, a vLLM-served LLM with function calling, and ElevenLabs for TTS, achieved a P50 time-to-first-audio of 947 milliseconds, with a best case of 729 milliseconds. [^1] That is a real, working enterprise voice agent responding in under a second, built from the same components you would pick today.
 
-## Turn detection: knowing when the user is done
+### Turn detection: knowing when the user is done
 
 Before the agent can respond, it has to know the user has finished speaking. That decision is turn detection, and it is one of the most underestimated parts of voice agent architecture. [^2] Get it wrong in one direction and the agent cuts the user off mid-sentence; get it wrong in the other and the agent waits through an awkward silence while the user has clearly finished.
 
@@ -62,7 +72,7 @@ Endpointing has a built-in tradeoff. A short silence timeout responds fast but c
 
 ![Three levels of turn detection: voice activity detection is fast and runs locally but cannot tell a natural pause from an end-of-turn, STT endpointing adds a confidence signal with partial transcription context, and model-based turn detection decides from the meaning of the transcript so far, handling cases like a pause after the word to; a short silence timeout responds fast but can cut off slow speakers, while a long one adds perceived delay](</diagrams/voice-agents-stt-tts-latency-interruptions-barge-in/3-turn-detection-levels.png>)
 
-## Interruptions and barge-in: the art of knowing when to shut up
+### Interruptions and barge-in: the art of knowing when to shut up
 
 Turn detection also enables the agent to stop speaking when the user interrupts. A well-architected voice agent detects the user speaking mid-response and immediately cancels the current TTS playback to listen instead. [^2] Without this, agents feel robotic and rigid. [^2]
 
@@ -78,7 +88,7 @@ The failure modes are instructive. A false barge-in, where the agent stops for n
 
 There is also a class of input that should not interrupt at all. Payment instructions, legal disclosures, emergency disclaimers, and consent prompts may need non-interruptible or DTMF-only segments, while general support conversations usually need speech interruption. [^7] The right design documents the policy per message type rather than applying one global rule across every turn. [^7]
 
-## Worked example: a support call that goes off script
+### Worked example: a support call that goes off script
 
 Put it together as one agent so the pieces stop being abstract. A company runs a voice agent that handles account support calls. A caller dials in, and the agent opens with a greeting and starts reading the account options. The caller, who has heard this menu before, interrupts mid-sentence: "No, I need to update my address."
 
@@ -88,7 +98,7 @@ Now the agent has to decide what to do with that input. This is the policy layer
 
 The whole exchange only works because every stage was built for it. The STT streams, so the transcript is ready fast. The turn detection distinguishes a real correction from a backchannel. The barge-in policy stops the audio at the right moment and logs the decision. And the latency budget keeps the whole loop under a second, so the caller never feels the agent is slow to react. [^2][^3] This is the perceive-reason-act loop from lesson 3, re-equipped for audio: the agent perceives speech, reasons over the transcript, acts by switching flows, and leaves enough logged evidence for a reviewer to replay the decision. [^7]
 
-## The pattern to take away
+### The pattern to take away
 
 Voice agents fail for predictable reasons, and a numbered pattern avoids most of them.
 
@@ -102,17 +112,79 @@ Voice agents fail for predictable reasons, and a numbered pattern avoids most of
 
 Get the voice layer right and the reasoning engine you built in the earlier lessons does the same job, just reachable by anyone with a phone. Get it wrong, and the agent will be technically capable but conversationally wooden, the kind of system callers are trying to get past rather than use. [^6]
 
+### Designing a live voice-agent loop in five steps
+
+<Steps>
+
+<Step title="Stream audio and partial text end to end">
+
+Pair streaming STT with streaming TTS so partial transcripts prime the LLM before the turn ends and TTS speaks the first clause while the model generates the rest.
+
+</Step>
+
+<Step title="Co-locate compute inside one region">
+
+Place STT, LLM inference, and TTS in the same region so multi-hop network round-trips do not consume your 800ms to 1-second time-to-first-audio budget.
+
+</Step>
+
+<Step title="Use content-aware turn detection">
+
+Layer STT endpointing or a model-based turn detector over raw VAD so natural mid-sentence pauses do not trigger premature replies or long fixed silence waits.
+
+</Step>
+
+<Step title="Apply acoustic echo cancellation before VAD">
+
+Strip outbound agent audio from the caller's inbound stream so continuous barge-in detection only reacts to real caller speech.
+
+</Step>
+
+<Step title="Enforce and log a per-turn barge-in policy">
+
+Classify mid-utterance input into correction, backchannel, noise, or escalation, keep payment, legal, and consent turns non-interruptible, and log every decision for QA replay.
+
+</Step>
+
+</Steps>
+
+**Comparing voice pipeline architectures and turn-detection choices**
+
+| Architecture or layer | How it handles audio and turns | Primary trade-off |
+| --- | --- | --- |
+| Streaming STT + LLM + TTS | Transcribes incrementally, reasons in tokens, speaks first clause early | Default enterprise control; requires overlapping stages and co-location |
+| Realtime speech-to-speech | Single multimodal model takes raw audio in and outputs raw audio | Sub-500ms latency and natural prosody vs. less control, higher token cost, or slow open models |
+| Local VAD with fixed silence timer | Detects speech energy locally and waits a fixed silence window | Fast and cheap, but cuts off mid-sentence pauses or adds dead air |
+| Model-based turn detection | Evaluates semantic completeness of partial transcript | Prevents premature cutoffs on pauses, adding classifier overhead |
+
 ## Try it
 
 Take the support call example and make it your own. Write down the three components you would pick for a voice agent that handles a real task you care about, say a clinic appointment line or an order status check, and name one latency risk in each. Now sketch the turn detection: would you rely on VAD, STT endpointing, or a model-based classifier, and what is the failure mode you are most worried about? Next, write a short barge-in policy for that agent: list three things a caller might say while the agent is speaking, and mark each one as interrupt, backchannel, or ignore. Finally, decide which segments of the call, if any, should be non-interruptible and why. Write two or three sentences each, then compare your latency budget and your barge-in policy against the pattern in this lesson. The goal is not to build the agent. It is to practice deciding how the voice layer should behave before you wire up a single model.
 
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Running pipeline stages sequentially or across distant regions.** Waiting for endpointing, STT finalization, full LLM tokens, and TTS synthesis in series overshoots the under-1-second budget, and cross-region network hops add unrecoverable wire latency. [^3]
+- **Relying on raw VAD or fixed silence timeouts.** Raw VAD triggers prematurely on mid-sentence hesitations while long silence timers add straight delay to every response, and testing STT only on clean studio audio hides real-world WER failures from accents, car noise, and account numbers. [^2] [^3] [^4]
+- **Treating barge-in as a global on/off toggle without AEC.** False barge-ins from noise, echoes, or "yeah" backchannels ruin calls quickly (two or three per call can lose the caller), while failing to mark payment, legal, and consent prompts as non-interruptible breaks compliance. [^5] [^6] [^7]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- An enterprise voice agent is an LLM agent wrapped in a streaming voice I/O layer (streaming STT to LLM to streaming TTS), which remains the practical default over current open speech-to-speech models for control and tool-calling reliability.
+- Target under 1 second (roughly 800ms budget) measured as time-to-first-audio by overlapping streaming stages and co-locating STT, LLM, and TTS compute in the same region.
+- Replace fixed silence timeouts with content-aware STT endpointing or model-based turn detection so natural mid-sentence pauses neither trigger cutoffs nor inflate dead air.
+- Implement barge-in as an AEC-protected, logged policy that separates true corrections from backchannels and noise while keeping payment, legal, and consent prompts non-interruptible (and remember false barge-ins are more damaging than missed ones).
+
+</KeyTakeaways>
+
 ## What's next
 
 This lesson gave your agents a voice: a way to hear speech, a way to speak back, a latency budget that keeps the loop feeling live, and a barge-in policy that lets callers interrupt without the conversation falling apart. The next lesson points the agent at a different kind of interface. Lesson 68 covers computer-use agents: browser automation, the safety and guardrails that keep an agent from doing damage while it clicks and types, and how to let an agent operate the same tools a human uses on a screen. If this lesson was about letting an agent talk, the next one is about letting it act on the web.
-
-## Summary
-
-A voice agent is an LLM agent with a voice I/O layer: streaming STT transcribes audio to text, the LLM reasons and calls tools, and streaming TTS speaks the reply. [^1][^2] The three-piece pipeline dominates because the LLM wants text and the voice components translate audio into that token space and back. [^1] Realtime speech-to-speech models can be faster and more natural, but measured open models are still too slow for realtime interaction, so the cascaded pipeline is the practical default. [^1][^2] Latency is the whole game: human turn-taking runs on a roughly 200 millisecond clock, and a voice agent should target under one second end to end, measured as time-to-first-audio. [^2][^3] The budget only closes when stages overlap, with partial transcripts priming the LLM and streaming TTS speaking the first clause while the model generates the rest. [^3] Turn detection, from VAD to STT endpointing to model-based classification, decides when the user is done, and content-aware endpointing beats a fixed silence timeout. [^2][^3] Barge-in lets a caller interrupt, but it is a policy, not a toggle: classify each input as a correction, backchannel, noise, or escalation, cancel playback only when the user's intent matters more than the current audio, and log the decision for QA. [^5][^7] A false barge-in is more damaging than a missed one, and some segments, like payment and legal disclosures, should be non-interruptible. [^6][^7]
 
 [^1]: "Building Enterprise Realtime Voice Agents from Scratch: A Technical Tutorial," Salesforce AI Research, arXiv. https://arxiv.org/abs/2603.05413
 [^2]: "Voice agent architecture: STT, LLM, and TTS pipelines explained," LiveKit. https://livekit.com/blog/voice-agent-architecture-stt-llm-tts-pipelines-explained

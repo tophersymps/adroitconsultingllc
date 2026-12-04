@@ -10,11 +10,20 @@ readTime: "10 min read"
 tags: [LLMs, AI Agents, RAG]
 ---
 
-# Lesson 11: Embeddings, Similarity, and When They Fail
-
 Lesson 10 gave you the RAG pattern end to end and ended by promising a deeper look at the retrieval stack: how embedding models differ and how to evaluate retrieval quality. This is that lesson, narrowed to the piece that determines retrieval quality most directly. The embedding model decides what "similar" means in your index, and if it maps meaning wrong, no vector database or reranker can fully fix the damage. So this lesson covers what an embedding is, how the mainstream models compare, the one similarity metric you will use most, and the specific situations where embeddings quietly fail.
 
-## What an embedding is
+<TLDR>
+
+- Embeddings represent text as dense float arrays so cosine similarity compares vector direction as a proxy for meaning.
+- Hosted APIs like OpenAI text-embedding-3 minimize operations and support Matryoshka dimension reduction, while open-weight models like BGE, E5, Qwen3, and all-MiniLM-L6-v2 keep sensitive data local.
+- Never mix vectors from two embedding models in the same index, and always re-embed the full index when switching models.
+- Pair embeddings with keyword matching via hybrid search and reranking because pure vector search misses rare terms, domain jargon, and short queries.
+
+</TLDR>
+
+## Deep Dive
+
+### What an embedding is
 
 An embedding is an array of numbers that represents a piece of text as a point in a high-dimensional space. Embedding models are trained so that text with similar meaning lands near each other in that space, and text with different meaning lands far apart. When you index a chunk, you embed it and store the vector. When a query arrives, you embed the query with the same model and find the stored vectors closest to it. The measure of "close" is usually cosine similarity. [^1]
 
@@ -24,7 +33,7 @@ That is the whole point and the whole risk. Embeddings buy you semantic matching
 
 ![An embedding turns two sentences into vectors that point nearly the same way, with cosine similarity scoring the angle between them, plus the worked example scores of 0.000 for word overlap against 0.328 for embedding cosine](</diagrams/embeddings-models-similarity-when-they-fail/1-embedding-mechanism.png>)
 
-## How the mainstream embedding models differ
+### How the mainstream embedding models differ
 
 The field splits into hosted APIs and open-weight models you can run yourself. Both matter for the Fortress pattern of local model serving, so it is worth knowing the tradeoff before you pick.
 
@@ -38,13 +47,13 @@ The tradeoff is the pattern you saw in the choosing-models lesson. A hosted API 
 
 ![Comparison of hosted and open-weight embedding models showing dimensions, per-token prices, and MIRACL and MTEB scores, plus Matryoshka dimension reduction from 3,072 dimensions down to 256](</diagrams/embeddings-models-similarity-when-they-fail/2-hosted-vs-open-weights.png>)
 
-## The metric: cosine similarity
+### The metric: cosine similarity
 
 To compare two embeddings you need a similarity score. The standard choice is cosine similarity, the cosine of the angle between the two vectors, ranging from -1 to 1 where 1 means they point the same way. [^6] Cosine ignores the length of the vectors and compares only their direction, which is the right thing to compare for meaning.
 
 OpenAI's embeddings are normalized to length 1, and OpenAI explicitly recommends cosine similarity as the distance function. [^6] This is why the match-the-metric guidance from lesson 10 matters: different models are trained with different objectives, and the metric that ranks well for one model can rank poorly for another. If you change embedding models, re-embed the whole index with the new model. Mixing vectors from two models in one index is comparing unrelated spaces.
 
-## When embeddings fail
+### When embeddings fail
 
 This is the part most tutorials skip, and it is the part that bites in production. An embedding model is a general-purpose statistical model, trained on the broad internet, not on your contracts, product codes, or domain jargon. That mismatch produces predictable failure modes.
 
@@ -60,7 +69,7 @@ The fix is rarely "get a better embedding model." It is usually hybrid search, w
 
 ![Four failure modes of pure vector search with a concrete example for each, feeding into the fix of an embedding model plus hybrid search, reranking, and a retrieval evaluation loop](</diagrams/embeddings-models-similarity-when-they-fail/3-four-failure-modes.png>)
 
-## Worked example: two sentences that share no words
+### Worked example: two sentences that share no words
 
 The cleanest way to see what an embedding buys you is to compare a meaning-based score against a word-overlap score on a pair of sentences that say the same thing using different words.
 
@@ -100,11 +109,78 @@ Run this and you will see the two numbers diverge. In my run on the sentence-tra
 
 The gap between 0.0 and 0.328 is the semantic understanding you are paying for: the model recognizes that both sentences describe the same approval-and-submit workflow even though they use no shared vocabulary. The score is not near 1.0, and that is normal. Absolute similarity values are hard to interpret across models, and a 0.3-level score between genuinely related sentences is common with small local models. What matters is the ranking, not the raw number: this pair should score meaningfully above a pair that talks about unrelated topics, and in this run it does. If the embedding score for this pair were at or near the word-overlap score, you would know your setup or your model choice was wrong.
 
+### Selecting and validating an embedding model in five steps
+
+<Steps>
+
+<Step title="Choose hosted API or local open weights">
+
+Decide between zero-ops hosted APIs and local open-weight serving based on whether sensitive enterprise text can leave your infrastructure.
+
+</Step>
+
+<Step title="Pick output dimensions for storage budget">
+
+Select native dimensions or Matryoshka dimension reduction to balance vector database size and cost against retrieval accuracy.
+
+</Step>
+
+<Step title="Standardize one model and distance metric">
+
+Pair the model with its matching similarity metric, such as cosine similarity on normalized vectors, and never mix two models inside one index.
+
+</Step>
+
+<Step title="Add hybrid search and reranking">
+
+Combine dense semantic vectors with keyword matching and a reranker so rare terms, product codes, and short queries still resolve accurately.
+
+</Step>
+
+<Step title="Verify ranking gap on domain queries">
+
+Test related pairs against unrelated pairs and domain jargon on your own retrieval evaluation set rather than trusting public leaderboard averages.
+
+</Step>
+
+</Steps>
+
+**Embedding model options and retrieval trade-offs**
+
+| Model family | Deployment and dimensions | Key architectural trade-off |
+| --- | --- | --- |
+| OpenAI text-embedding-3-small | Hosted API, 1,536 dimensions | Lowest hosted token cost and strong baseline, requires sending data to a third-party API |
+| OpenAI text-embedding-3-large | Hosted API, up to 3,072 dimensions | Highest hosted accuracy and Matryoshka reduction down to 256 dimensions, higher per-token price |
+| all-MiniLM-L6-v2 | Local open weights, 384 dimensions | Fast local serving with zero API cost, lower semantic ceiling than larger models |
+| BGE, E5, and Qwen3 families | Local or self-hosted open weights | Strong multilingual or multi-vector retrieval with data privacy, team owns GPU and serving ops |
+
 ## Try it
 
 1. **Reproduce the gap.** Run the worked example above. Confirm the embedding score is clearly higher than the word-overlap score, then swap in a pair that uses the same word in different senses, such as "server rendered the page" and "the chef served the table," and watch the embedding score drop. That drop is domain ambiguity in action.
 2. **Compare models on your own text.** Embed three sentences from your domain with two different models, one local and one hosted, and compute the cosine similarity between them for the same sentence. If the two models disagree about what is similar, that is evidence you should evaluate on your own retrieval set instead of trusting a leaderboard.
 3. **Test the failure modes.** Take five real queries against a RAG index you control. Pick ones that contain product codes or acronyms. Check whether the exact-term chunks surface, and note whether hybrid search would have caught them. This is the seed of the retrieval evaluation loop later lessons build on.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Mixing vectors from two models in one index.** Different embedding models produce incompatible vector spaces, so changing models requires re-embedding the entire index.
+- **Relying on pure vector search for exact identifiers.** General embedding models treat rare product codes, new brand names, and acronyms as noise unless keyword search backs them up.
+- **Assuming broad topical match equals specific answers.** A high similarity score can return general background documents about a regulation or topic instead of the narrow detail the query asked for.
+- **Treating raw cosine scores as universal thresholds.** Absolute similarity values vary across models and small local models routinely score related pairs around 0.3, so evaluate relative ranking rather than fixed cutoffs.
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Embeddings capture semantic meaning by mapping related text to vectors pointing in similar directions, scored cleanly with cosine similarity on normalized vectors.
+- Hosted OpenAI text-embedding-3 models offer Matryoshka dimension reduction and low operational overhead, while open-weight models like BGE, E5, Qwen3, and all-MiniLM-L6-v2 keep sensitive data in-house.
+- Pure vector search systematically struggles with out-of-vocabulary codes, domain jargon, narrow specificity, and short queries, making hybrid search and reranking essential.
+- Never mix embeddings from different models in one index, and judge models by ranking performance on your own domain evaluation set rather than raw score thresholds or public benchmarks.
+
+</KeyTakeaways>
 
 ## What's next
 

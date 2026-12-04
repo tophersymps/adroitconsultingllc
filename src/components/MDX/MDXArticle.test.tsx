@@ -118,9 +118,13 @@ describe("MDXArticle", () => {
       "utf-8",
     );
     const [, body] = parseMDXFrontmatter(raw);
+    const element = await articleOptions({ mdx: body });
+    const houseComponents = Object.fromEntries(
+      Object.entries(element.components).filter(([name]) => name !== "img"),
+    );
 
-    const legacy = await renderMdx(body, LEGACY_PLUGINS);
-    const now = await renderMdx(body, INLINE_PLUGINS);
+    const legacy = await renderMdx(body, LEGACY_PLUGINS, houseComponents);
+    const now = await renderMdx(body, INLINE_PLUGINS, houseComponents);
     expect(legacy).toContain("<p><img");
     expect(now).not.toContain("<p><img");
     expect(stripImageParagraphWrappers(now)).toBe(stripImageParagraphWrappers(legacy));

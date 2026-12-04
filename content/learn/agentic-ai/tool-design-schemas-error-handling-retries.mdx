@@ -10,13 +10,21 @@ readTime: "9 min read"
 tags: [LLMs, AI Agents]
 ---
 
-# Lesson 8: Designing Tools That Fail Well: Schemas, Error Handling, and Retries
-
 Lesson 7 showed you how the model *proposes* tool calls. This lesson is about the tools themselves: what separates a demo tool from a production tool is not the happy path; it's how the tool behaves when something goes wrong. Enterprise agents are connected to production systems, and a vague schema or a blind retry can cause wrong reports, duplicate orders, or operational disruption. [^1]
 
 The one idea to take from this lesson: **a tool schema is an operational contract between the model, your application layer, and the system being accessed**, and the error path is part of that contract, not an afterthought. [^1]
 
-## The anatomy of a production tool
+<TLDR>
+
+- Treat every tool as a five-part contract: namespaced name, clear description (including when *not* to use it), tight input schema with enums and `additionalProperties: false`, high-signal output schema, and actionable structured error schema.
+- Never return raw stack traces to the model; return structured errors with a `recoverable` flag, human-readable message, and `retry_hint` while logging full technical details for developers.
+- Classify failures before retrying: retry only transient errors using exponential backoff with full jitter and a per-turn retry budget, re-plan schema violations instead of retrying verbatim, and protect every state-mutating write with turn-derived idempotency keys (or Saga compensations).
+
+</TLDR>
+
+## Deep Dive
+
+### The anatomy of a production tool
 
 Most platforms follow the same core pattern: the model receives a list of available tools, each with a machine-readable schema; when it needs external data or an action, it returns a structured tool call instead of text; your application executes the call and sends the result back. [^1]
 
@@ -30,7 +38,7 @@ A high-quality schema has five parts:
 
 ![The tool contract as three parties and five schema parts: the model returns a structured tool call, the application layer validates it against the schema and executes it on the backend system, and a failure travels back as a structured error rather than a raw stack trace](</diagrams/tool-design-schemas-error-handling-retries/1-tool-contract-anatomy.png>)
 
-## Designing inputs that remove ambiguity
+### Designing inputs that remove ambiguity
 
 Vague inputs cause the model to omit required fields, invent unsupported parameters, or pass values in the wrong format. A strong input schema uses specific field names, narrow data types, enums for controlled values, stated units and formats, required/optional markers, and validation constraints. [^1]
 
@@ -65,13 +73,13 @@ Two details carry most of the weight. **Enums** constrain the model to values yo
 
 A second, subtler rule from OpenAI's docs: **offload arguments from the model to code when you already know them.** If your application already holds an `order_id` from a prior step, don't make the model fill it in; define `submit_refund()` with no parameters and pass the ID in code. Every argument you remove is a hallucination you prevent. [^2]
 
-## Designing outputs the model can reason about
+### Designing outputs the model can reason about
 
 The output schema is under-designed more often than the input schema, and it directly affects agent reasoning. A poor output dumps raw backend data; a strong output answers four questions: Did the tool succeed? What important data came back? What should the model do next? Does the user need to provide anything else? [^1]
 
 Practical rules: include a `status` field, stable identifiers (IDs, not display names), only the fields needed for the next step, and a summary when result sets are large: a "returned 10 of 24 records" summary plus a one-line synthesis beats 24 raw rows. [^1] This aligns with Anthropic's guidance to return high-signal output with semantic, stable identifiers so the model can reason about the next action. [^3]
 
-## Error schemas: make failure actionable
+### Error schemas: make failure actionable
 
 The cardinal rule: **never return a raw stack trace to the model.** Vague or overly technical error messages are unhelpful; the model needs to know what happened, whether it can recover, and how. A structured error should include an error type, a human-readable message, a recoverability flag, a retry hint, and an optional escalation path. [^4] [^1]
 
@@ -91,7 +99,7 @@ The `recoverable` flag is the load-bearing piece: **each error should tell the m
 
 The common error types you should classify: validation errors (missing/malformed/unsupported fields), permission errors, not-found errors, conflict errors, rate-limit errors, timeouts, and policy errors (business, legal, or security violations). Two more practices from the same playbook: **validate inputs proactively** before any external call so malformed input becomes a clean error instead of an obscure downstream failure, and **translate HTTP codes**: a 401 from an API should surface to the model as "access to [service] was denied; the API key may be invalid or expired," not as a bare status number. [^4] While the model gets friendly structured errors, log the full technical detail (stack traces, timestamps, input context) for developers; the LLM-facing message and the developer log are two different artifacts. [^4]
 
-## Retries: agent retries are not HTTP-client retries
+### Retries: agent retries are not HTTP-client retries
 
 This is where naive engineering gets expensive. The retry patterns that work for an HTTP client (exponential backoff, retry on 5xx, give up after three attempts) **do not translate directly to agent tool calls**, for three reasons. [^5]
 
@@ -99,7 +107,7 @@ This is where naive engineering gets expensive. The retry patterns that work for
 2. **The agent loop adds a higher retry layer.** When a tool fails, the agent can re-plan and choose a different tool. Re-planning on every failure burns tokens; never re-planning gets stuck. The right pattern depends on the tool and the failure mode. [^5]
 3. **Retries cost real money.** A turn that retries twelve times on a misconfigured tool can spend $5 on a request that should have cost $0.40. Anthropic's production guidance is blunt: "The autonomous nature of agents means higher costs, and the potential for compounding errors." [^5] [^6]
 
-### Classify: transient vs permanent
+#### Classify: transient vs permanent
 
 Before deciding to retry, classify the failure. The decision should be mechanical, not per-tool guesswork:
 
@@ -115,39 +123,102 @@ A schema violation is permanent on the literal call but transient at the agent l
 
 ![A classification table for tool call failures: 2xx is success, 400 through 422 are permanent, 404 is usually permanent, 408 through 504 and connection errors are transient, and a tool call schema violation or hallucinated tool name is permanent on the call. Only the transient branch reaches the retry machinery, which backs off with full jitter, charges a turn-level budget, and stops at zero](</diagrams/tool-design-schemas-error-handling-retries/2-classify-before-retry.png>)
 
-### Backoff with jitter, and a budget
+#### Backoff with jitter, and a budget
 
 Once you've decided to retry, use **exponential backoff with full jitter**, capped. Exponential growth spreads retries across time so a fleet doesn't synchronize and hammer a recovering service; jitter randomizes the delay; a cap prevents unbounded waits. [^5] The canonical reference for full jitter is AWS's "Exponential Backoff And Jitter" post. [^7]
 
 Then add a **retry budget per turn**: a turn-level counter, decremented on transient failures only, that hard-stops the agent at zero and produces a graceful response instead of a runaway loop. Practical starting points: 6 retries for a typical task agent, 3 for a high-cost agent, 10 for a low-stakes assistant; tune from your own observability. [^5]
 
-### Idempotency keys for write tools
+#### Idempotency keys for write tools
 
 The first pattern to add to any tool that mutates state is an **idempotency key**, the pattern Stripe's API made canonical. The agent derives a stable key (e.g., a hash of turn ID + tool name), passes it on every call, and the server returns the same response for the same key within a window (24 hours is Stripe's default). A retry against the same key returns the first result; the duplicate write never happens. Two rules: derive the key from the turn, not a fresh UUID per call (a fresh UUID defeats the purpose), and apply the same key shape to *every* state-mutating tool; a mixed system is the failure mode hiding in plain sight. If an upstream API has no idempotency support, treat it as a permanent flaw: request the feature or wrap it in your own idempotency proxy. [^5] [^8]
 
 ![Two retry timelines side by side: without an idempotency key a timed-out CreateOrder call is retried and creates a second order for one customer, while a key derived from the turn ID and tool name makes the retry return the first result instead of executing the write again](</diagrams/tool-design-schemas-error-handling-retries/3-idempotency-key-flow.png>)
 
-### When writes partially succeed: compensating transactions
+#### When writes partially succeed: compensating transactions
 
 The hardest pattern: `CreateOrder` succeeds, `ChargeCard` fails permanently. Retrying the sequence creates a second order; failing the turn leaves an orphan. The answer is the **compensating transaction (Saga) pattern**: each step has a paired undo step (`cancel_order`, `refund_charge`), run in reverse order on failure. Compensations are themselves idempotent so they can be safely retried. If you cannot ship compensations (no cancel endpoint on a third-party API), the agent should not be doing multi-step writes; move the sequence to a server-side workflow and expose it as a single tool. [^5] [^9]
 
 Finally, choose *when* to retry silently vs surface to the user: silent retry is correct for fast read tools on transient errors with budget intact; surface progress for long-running calls; ask the user on ambiguous failures; hard-stop with a graceful message on permanent failures after retries are exhausted, and never silently retry a write without an idempotency key. [^5]
 
-## Worked example: the Fortress publish pipeline
+### Worked example: the Fortress publish pipeline
 
 This isn't abstract at Adroit. The Fortress runs Hermes agents whose tools (`web_search`, `write_file`, `patch`, `terminal`) are defined by JSON schemas in a built-in registry, organized into toolsets you enable per platform. [^10] Publishing this very lesson is a real multi-tool sequence: `git pull --rebase origin main`, `git add`, `git commit`, `git push`. The reason this pipeline retries safely is that **git's ref updates are naturally idempotent**: a push that times out and is retried converges to the same commit. That's the property to look for: if a retry can't change the outcome, retrying is free.
 
 Contrast it with the Fortress's kanban gate from Lesson 7, where a local Qwen model began emitting empty `{}` objects for tool-call arguments: a schema violation. Per the classification table, that's a *permanent* failure on the literal call: the right response was not to retry the same request, but to add a validation gate and re-plan, which is exactly the layer that now catches it. [^11] The generalization: **classify before you retry, and make writes idempotent before you allow retries at all.**
 
-## The pitfall to avoid
+### Hardening a production tool contract in five steps
 
-Treating every failure the same way: "just add retries." Blind retries on non-idempotent writes create duplicate orders; retrying schema violations burns tokens on a call that will fail identically; constant backoff with no jitter synchronizes your whole fleet against a recovering service. [^5] And on the schema side, the mirror-image pitfall is returning raw backend errors to the model; an error the model cannot act on is a failure with no recovery path. [^4]
+<Steps>
+
+<Step title="Namespace and scope the tool">
+
+Use an action-based, system-namespaced tool name and write a description stating what the tool does, when to call it, when not to call it, and what it returns.
+
+</Step>
+
+<Step title="Lock down the input schema">
+
+Specify narrow types, enums, explicit units and formats, `additionalProperties: false`, and offload arguments already known by application code so the model cannot hallucinate them.
+
+</Step>
+
+<Step title="Design high-signal outputs and errors">
+
+Return `status`, stable IDs, and summarized payloads on success, and return structured errors with `recoverable` and `retry_hint` while keeping raw stack traces in developer logs.
+
+</Step>
+
+<Step title="Classify failures and budget retries">
+
+Retry only transient errors with capped exponential backoff and full jitter under a per-turn retry budget; re-plan schema violations with the error appended to context instead of retrying verbatim.
+
+</Step>
+
+<Step title="Protect writes with idempotency and sagas">
+
+Attach a turn-derived idempotency key to every state-mutating tool and pair multi-step writes with idempotent compensating actions, or wrap them in a single server-side workflow tool.
+
+</Step>
+
+</Steps>
+
+**The five parts of a production tool contract**
+
+| Contract part | What it defines | Hardening rule |
+| --- | --- | --- |
+| Tool name | System, action, and target | Namespace across CRM, ERP, helpdesk, and analytics tools |
+| Description | Purpose and boundary conditions | Explicitly state what the tool does not return to block misuse |
+| Input schema | Required fields, types, and formats | Use enums, `additionalProperties: false`, and code-injected known IDs |
+| Output schema | Status and minimal next-step fields | Return stable IDs and summaries instead of dumping raw backend rows |
+| Error schema | Actionable failure payload | Include `recoverable` and `retry_hint`; translate HTTP codes cleanly |
 
 ## Try it
 
 1. **Design one tool end-to-end.** Pick a read operation you already have (e.g., a customer lookup) and write the full five-part schema: namespaced name, 3–4 sentence description with "when not to use", narrow input schema with enums and `additionalProperties: false`, high-signal output with `status`, and a structured error schema with `recoverable` + `retry_hint`. [^1]
 2. **Build the classification table into your dispatch layer.** Return structured errors from your tools, then have the dispatcher classify each failure as transient/permanent and route it: backoff+retry (transient), re-plan with error in context (schema violation), or escalate (permanent). Log every classification. [^5]
 3. **Add an idempotency key to one write tool** (or wrap a third-party API that lacks one) and verify with a simulated timeout that the second call returns the first call's result instead of executing twice. [^8]
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Treating every failure with blind retries.** Blind retries on non-idempotent writes create duplicate orders, retrying schema violations verbatim burns tokens on calls that will fail identically, and constant backoff without jitter synchronizes your fleet against a recovering service. [^5]
+- **Returning raw backend stack traces to the model.** An unparsed technical error gives the model no recovery path; translate failures into structured, actionable payloads while keeping stack traces and timestamps in developer logs. [^4]
+- **Leaving any state-mutating tool without an idempotency key.** Because most network timeouts lose the response after the server already executed the action, a mixed system where some write tools lack turn-derived idempotency keys hides duplicate-write bugs in plain sight. [^5] [^8]
+
+</Callout>
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- A production tool schema is a five-part operational contract (name, description, input, output, and error) designed for failure recovery as much as the happy path.
+- Offloading known IDs from the model to code, enforcing `additionalProperties: false`, and using enums eliminate entire classes of argument hallucinations before execution.
+- Failure handling must mechanically separate transient errors (capped full-jitter backoff within a per-turn retry budget) from permanent errors and schema violations (re-plan or escalate).
+- Every state-mutating tool requires a turn-derived idempotency key, and multi-step writes require idempotent Saga compensations or a server-side workflow wrapper.
+
+</KeyTakeaways>
 
 ## What's next
 
