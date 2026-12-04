@@ -176,19 +176,17 @@ export function stripMDXFrontmatter(raw: string): string {
 }
 
 /**
- * Remove the leading h1 document title from a lesson MDX body.
+ * Remove a leading h1 document title from a lesson MDX body.
  *
- * Lesson MDX files carry `# Lesson N: Title` as the document title, but the
- * lesson page already renders that title in its hero. Keeping the h1 in the
- * article body duplicates it visually. The narration generator also reads it
- * as a redundant section cue (skipped there too). This strips the FIRST h1
- * heading line so the hero stays the single source of the title; h2+ section
- * headings are untouched.
+ * Some lesson MDX files carry `# Lesson N: Title` as the first line, but the
+ * lesson page already renders that title in its hero. Restrict the check to
+ * the first non-empty line so `# comment` lines inside fenced code blocks
+ * (Python, Bash, YAML) are never stripped when a lesson has no leading h1.
  */
 export function stripLessonTitleH1(body: string): string {
   const lines = body.split("\n");
-  const idx = lines.findIndex((l) => /^\s*#\s+\S/.test(l));
-  if (idx === -1) return body;
+  const idx = lines.findIndex((l) => l.trim().length > 0);
+  if (idx === -1 || !/^\s*#\s+\S/.test(lines[idx])) return body;
   lines.splice(idx, 1);
   return lines.join("\n");
 }
