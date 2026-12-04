@@ -92,6 +92,14 @@ export interface SubscribedRecipient {
   unsubscribe_token: string;
 }
 
+export interface DigestRecipient {
+  user_id: string;
+  email: string;
+  name: string | null;
+  unsubscribe_token: string;
+  unsent_slugs: string[];
+}
+
 export interface PostEmailDeliveryWrite {
   post_slug: string;
   user_id: string;
@@ -334,6 +342,86 @@ export async function recordPostEmailDelivery(
        VALUES ($1, $2::uuid, $3)
        ON CONFLICT (post_slug, user_id) DO NOTHING`,
       [row.post_slug, row.user_id, row.resend_id ?? null],
+    );
+    return { error: null };
+  } catch (err) {
+    return { error: err as Error };
+  }
+}
+
+/** List verified active subscribers with at least one unsent post in `postSlugs`. */
+export async function listDigestRecipientsForPosts(
+  postSlugs: string[],
+): Promise<{ data: DigestRecipient[]; error: Error | null }> {
+  if (postSlugs.length === 0) {
+    return { data: [], error: null };
+  }
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `SELECT
+         s.user_id,
+         u.email,
+         u.name,
+         s.unsubscribe_token,
+         COALESCE(
+           ARRAY(
+             SELECT p.slug
+             FROM unnest($1::text[]) WITH ORDINALITY AS p(slug, ord)
+             WHERE NOT EXISTS (
+               SELECT 1
+               FROM public.email_post_deliveries d
+               WHERE d.post_slug = p.slug
+                 AND d.user_id = s.user_id
+             )
+             ORDER BY p.ord
+           ),
+           '{}'::text[]
+         ) AS unsent_slugs
+       FROM public.email_subscriptions s
+       JOIN public."user" u ON u.id = s.user_id
+       WHERE s.email_new_posts = true
+         AND u.email IS NOT NULL
+         AND u.emailverified = true
+         AND u.deleted_at IS NULL
+         AND u.frozen_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM unnest($1::text[]) AS p(slug)
+           WHERE NOT EXISTS (
+             SELECT 1
+             FROM public.email_post_deliveries d
+             WHERE d.post_slug = p.slug
+               AND d.user_id = s.user_id
+           )
+         )
+       ORDER BY s.created_at ASC`,
+      [postSlugs],
+    )) as DigestRecipient[];
+    return { data: rows, error: null };
+  } catch (err) {
+    return { data: [], error: err as Error };
+  }
+}
+
+/** Batch-record sent digest post deliveries idempotently. */
+export async function recordPostEmailDeliveries(
+  rows: PostEmailDeliveryWrite[],
+): Promise<WriteResult> {
+  if (rows.length === 0) {
+    return { error: null };
+  }
+  try {
+    const sql = sqlClient();
+    const slugs = rows.map((row) => row.post_slug);
+    const userIds = rows.map((row) => row.user_id);
+    const resendIds = rows.map((row) => row.resend_id ?? null);
+    await sql.query(
+      `INSERT INTO public.email_post_deliveries (post_slug, user_id, resend_id)
+       SELECT slug, uid, rid
+       FROM unnest($1::text[], $2::uuid[], $3::text[]) AS t(slug, uid, rid)
+       ON CONFLICT (post_slug, user_id) DO NOTHING`,
+      [slugs, userIds, resendIds],
     );
     return { error: null };
   } catch (err) {

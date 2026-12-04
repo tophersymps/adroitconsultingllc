@@ -10,7 +10,9 @@ vi.mock("@neondatabase/serverless", () => ({
 
 import {
   getEmailSubscription,
+  listDigestRecipientsForPosts,
   listSubscribedRecipientsForPost,
+  recordPostEmailDeliveries,
   recordPostEmailDelivery,
   setEmailSubscription,
   unsubscribeByToken,
@@ -122,6 +124,60 @@ describe("email subscription helpers in db/service", () => {
       post_slug: "sample-post",
       user_id: USER_ID,
     });
+    expect(fail).toEqual({ error: boom });
+  });
+
+  it("lists digest recipients with unsent slugs preserving order and skips empty slug lists", async () => {
+    const empty = await listDigestRecipientsForPosts([]);
+    expect(empty).toEqual({ data: [], error: null });
+    expect(queryMock).not.toHaveBeenCalled();
+
+    const digestRows = [
+      {
+        user_id: USER_ID,
+        email: "reader@example.com",
+        name: "Reader",
+        unsubscribe_token: TOKEN,
+        unsent_slugs: ["post-2", "post-1"],
+      },
+    ];
+    queryMock.mockResolvedValueOnce(digestRows);
+
+    const res = await listDigestRecipientsForPosts(["post-2", "post-1"]);
+    expect(res).toEqual({ data: digestRows, error: null });
+    const [sqlText, params] = queryMock.mock.calls[0] as [string, unknown[]];
+    expect(sqlText).toContain("WITH ORDINALITY");
+    expect(sqlText).toContain("u.emailverified = true");
+    expect(sqlText).toContain("u.deleted_at IS NULL");
+    expect(sqlText).toContain("u.frozen_at IS NULL");
+    expect(params).toEqual([["post-2", "post-1"]]);
+  });
+
+  it("batch-records digest deliveries with unnest and handles empty or error cases", async () => {
+    const empty = await recordPostEmailDeliveries([]);
+    expect(empty).toEqual({ error: null });
+    expect(queryMock).not.toHaveBeenCalled();
+
+    queryMock.mockResolvedValueOnce([]);
+    const ok = await recordPostEmailDeliveries([
+      { post_slug: "post-1", user_id: USER_ID, resend_id: "re_1" },
+      { post_slug: "post-2", user_id: USER_ID, resend_id: "re_1" },
+    ]);
+    expect(ok).toEqual({ error: null });
+    expect(queryMock).toHaveBeenCalledWith(
+      expect.stringContaining("ON CONFLICT (post_slug, user_id) DO NOTHING"),
+      [
+        ["post-1", "post-2"],
+        [USER_ID, USER_ID],
+        ["re_1", "re_1"],
+      ],
+    );
+
+    const boom = new Error("batch insert failed");
+    queryMock.mockRejectedValueOnce(boom);
+    const fail = await recordPostEmailDeliveries([
+      { post_slug: "post-1", user_id: USER_ID },
+    ]);
     expect(fail).toEqual({ error: boom });
   });
 });
