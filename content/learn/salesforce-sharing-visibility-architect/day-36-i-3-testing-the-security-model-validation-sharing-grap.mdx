@@ -16,7 +16,19 @@ Start from a hard truth about how sharing fails. Sharing bugs rarely announce th
 
 The architect's job under i-3 is to move trust from description to demonstration. You do not trust the admin's summary, and you do not test only as the system admin, because the system admin is precisely the persona that sees everything and therefore proves nothing about a sharing model. You build a test matrix that crosses every user access class with every record class, assert an expected access value for each cell, and drive those assertions as the representative user of each class through `System.runAs(user)` in Apex tests or through a login-as flow in the UI. Then you inspect the sharing graph, exercise recalculation, and run the audit. This lesson walks that whole proving loop.
 
-## Define the terms
+<TLDR>
+
+- Build a user-access-class by record-class test matrix and assert both allow and deny cells using `System.runAs(user)` in Apex and login-as checks in the UI
+- Inspect each record's Sharing detail and share table `RowCause` values to confirm access comes only from intended mechanisms
+- Exercise recalculation paths (criteria changes, ownership transfers, and role hierarchy edits) before and after to catch stale or missing share rows
+- Run a pre-rollout audit with Sharing Summary, Health Check, Event Monitoring, `WITH SECURITY_ENFORCED`, and `Security.stripInaccessible`
+
+</TLDR>
+
+
+## Deep Dive
+
+### Define the terms
 
 **Test matrix.** The two-dimensional table that is the backbone of sharing validation. The rows are user access classes (every distinct type of user your model defines: owner, reporting manager, group member, external guest, a user with a broad permission). The columns are record classes (every distinct kind of record your model treats differently: an owned record, a record shared by rule, a record in a team, a record with OWD locked down). Each cell holds the expected access (none, read, or write) for that user and record pair. You write the matrix before you run a single test, because the matrix is your spec for what correct means, and a test only proves something against an expected value.[^2]
 
@@ -34,7 +46,7 @@ The architect's job under i-3 is to move trust from description to demonstration
 
 **Access audit.** The read-only confirmation, run near rollout, that the org's effective access matches what the design intends. It uses the Sharing Summary and sharing reports to see which records and objects carry broad access, Health Check to review configured permissions against Salesforce baseline best practices, and Event Monitoring to review the actual permission-related events the org records. The audit confirms that only the intended broad permissions (View All, Modify All, Edit All Files) are held and documents the security model so a reviewer can reason about it without digging through every config screen.[^7][^8]
 
-## Why it matters for the exam and for real builds
+### Why it matters for the exam and for real builds
 
 Requirement i-3 sits in the Implications of Security Model Choice domain, and the exam guide's stated topic is testing the sharing model by enumerating the test matrix, validating the share graph per record, exercising recalculation, and running an audit. That phrasing matters: the exam does not ask you to configure a sharing rule, it asks you to determine how to test the model and prove the intended behavior holds.[^1] The scoring centers on the reliability of your test method, and the two wrong ideas the questions are built around are trusting the admin's summary and testing only as the system admin. Both are tempting because both are easy. Both are useless for proving a model that differentiates users, because both only ever see an org where everything looks accessible.
 
@@ -42,7 +54,7 @@ The realistic version is sharper than the exam. I have watched a team discover, 
 
 So the exam wants a proving discipline, not a config listing. Faced with a set of conditions, the architect enumerates the access classes and record classes, writes the expected-access matrix, runs `runAs` and login-as checks for every cell, reads each record's sharing detail to validate the composition and source of its grants, exercises the recalculation paths, and audits broad permissions and programmatic enforcement before rollout. Mapped to the quiz objectives in the lesson, that loop answers the three questions the material centers on: the test matrix is the reliable way to verify, the sharing detail is how you validate composition, and recalculation must be tested because it is neither cosmetic nor always correct.[^1][^2]
 
-## Enumerate user classes and record classes, then write the matrix
+### Enumerate user classes and record classes, then write the matrix
 
 The proving loop starts before any code. You cannot assert that a grant is wrong until you have written down what correct means, so the first step is to enumerate every access class and every record class and lay them out as a matrix.
 
@@ -56,7 +68,7 @@ The proving loop starts before any code. You cannot assert that a grant is wrong
 
 **Test both the allow and the deny side of every cell.** This is where the matrix earns its name. A cell that expects none still gets checked, as a negative assertion that the record is absent from a query and that DML is denied. Half the sharing bugs live on the deny side, and a model tested only for what users can see is a model half-tested.
 
-## Write runAs-based Apex tests, or login-as checks, and assert per cell
+### Write runAs-based Apex tests, or login-as checks, and assert per cell
 
 With the matrix filled, drive each cell with an assertion. The workhorse is a batch of Apex test methods that wrap each user class in `System.runAs(user)` and assert the exact query results and DML outcomes the matrix predicts.
 
@@ -101,7 +113,7 @@ For the UI-facing behaviors the code cannot show, complement `runAs` with login-
 
 ![The two complementary ways to drive a matrix cell: System.runAs in Apex proves the data layer with code-verifiable assertions, and login-as verifies what the user actually sees in the UI](</diagrams/day-36-i-3-testing-the-security-model-validation-sharing-grap/2-runas-vs-loginas.png>)
 
-## Inspect the Sharing detail to validate the share-graph composition
+### Inspect the Sharing detail to validate the share-graph composition
 
 Asserting which records a user can see proves access but not why. Requirement i-3 also asks you to prove that the access is composed of the grants you intended, with no unexpected source. That is the share graph, and you read it on a record's Sharing detail.[^2][^6]
 
@@ -113,7 +125,7 @@ The discipline is to know the expected composition before you open the screen. F
 
 Pair the per-record detail with a programmatic view of the share tables for anything that exists at scale. Querying `AccountShare`, `OpportunityShare`, or the custom-object share table with `RowCause` in the filter lets you assert, in code, that no record has a share row whose cause you did not intend. That is the scalable version of reading one record's detail, and it is what makes share-graph validation repeatable across a whole population rather than one representative at a time.
 
-## Exercise recalculation paths and confirm stale grants are removed
+### Exercise recalculation paths and confirm stale grants are removed
 
 A sharing model is not a static file; it is a process that changes as records change. Requirement i-3 demands that you test the recalculation paths so a criteria change, an ownership transfer, or a rule edit does not leave the share table behind.[^2]
 
@@ -131,7 +143,7 @@ The reason recalculation must be a first-class test (not a side note) is that it
 
 ![The three recalculation paths to exercise: a criteria-value change, an ownership transfer, and a role or hierarchy edit, each asserted before and after so no stale or missing grant survives](</diagrams/day-36-i-3-testing-the-security-model-validation-sharing-grap/4-recalculation-paths.png>)
 
-## Run the access audit: sharing reports, Health Check, Event Monitoring, and programmatic paths
+### Run the access audit: sharing reports, Health Check, Event Monitoring, and programmatic paths
 
 The last leg of the proving loop is the audit: confirm, org-wide, that only the intended broad permissions exist, and that field-level and programmatic enforcement hold in every run-as context.
 
@@ -145,7 +157,7 @@ The last leg of the proving loop is the audit: confirm, org-wide, that only the 
 
 **Document the security model for reviewers.** Finally, write down the model so a reviewer can reason about it: the OWD for every object, the role hierarchy, every sharing rule and why it exists, every team and group, every manual and Apex share pattern, and the matrix you built to test it. Documentation is the deliverable that lets a reviewer or a successor audit the model without re-deriving it, and it forces you to state the intent that the matrix then verifies.
 
-## Worked scenario: proving a locked-down account model with a rule and a team
+### Worked scenario: proving a locked-down account model with a rule and a team
 
 This scenario is the union of quiz questions one and two, and it is the shape the exam favors. Consider an account model locked down at Private OWD, with a criteria-based sharing rule that grants a regional sales team read access to accounts whose territory matches the rule, and an account team that grants a support rep edit access to a handful of accounts.
 
@@ -161,13 +173,64 @@ Finally audit: run the data sharing summary and confirm no other object is broad
 
 The reasoning that answers the three quiz questions falls out of this loop. The most reliable way to verify the model before rollout is to log in as representative users of each access class and assert their view and edit per record through a test matrix, because the matrix verifies both granted and denied access, where admin-only testing and trusted summaries miss per-class bugs. The architect validates composition by opening the record's Sharing detail and reading the share-graph rows and their sources, because that is where the RowCause reveals which mechanism grants access and catches an unexpected grant. Recalculation must be part of security testing because criteria changes, ownership transfers, and rule edits can leave stale or missing grants that only recalculation testing surfaces, because recalculation is neither cosmetic nor always correct.
 
-## Exam traps to avoid
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Build the access-class by record-class test matrix">
+
+List every user access class and record class, then fill every cell with its expected access (`none`, `read`, or `write`) before testing.
+
+</Step>
+
+<Step title="Assert every cell with System.runAs and login-as">
+
+Drive query and DML assertions per cell using `System.runAs(user)` in Apex tests and confirm UI surfaces, reports, and list views via login-as.
+
+</Step>
+
+<Step title="Validate share-graph composition and RowCause">
+
+Open each representative record's Sharing detail and query share tables by `RowCause` to confirm only intended sharing mechanisms produced grants.
+
+</Step>
+
+<Step title="Exercise recalculation paths before and after">
+
+Change rule criteria values, transfer ownership, and edit role hierarchy memberships, then assert stale grants disappear and new grants appear.
+
+</Step>
+
+<Step title="Run the org-wide and programmatic access audit">
+
+Review Sharing Summary, Health Check, and Event Monitoring, verify `WITH SECURITY_ENFORCED` and `stripInaccessible`, and document the security model.
+
+</Step>
+
+</Steps>
+
+
+**Security model validation layers**
+
+| Validation layer | Tool or artifact | What it proves | Gap it catches |
+| --- | --- | --- | --- |
+| Access matrix | `System.runAs(user)` + login-as | Effective view and edit per user/record pair | Missing grants and broken deny paths |
+| Share graph | Record Sharing detail + `RowCause` queries | Which sharing mechanisms produced each row | Orphaned manual, team, or Apex shares |
+| Recalculation paths | Criteria, owner, and role change tests | Share table updates when conditions change | Stale grants left behind after transfers |
+| Org & code audit | Sharing Summary, Health Check, Event Monitoring, `stripInaccessible` | Broad permissions and FLS/CRUD enforcement | `View All` drift and hidden-field API leaks |
+
+
+## Exam Traps
+
+<Callout kind="warning">
 
 **Trap: testing only the happy path as owner and admin.** The owner can see and edit the record, and the admin can see everything, so neither persona ever exercises a deny path. Sharing bugs almost always live in the classes whose access is granted or withheld by a specific mechanism, so the matrix must cover every user class, and the denial cells must be asserted as hard as the allow cells. A model trusted because the owner and admin tests pass is a model that has never been tested.[^2]
 
 **Trap: skipping the Sharing detail and its share graph.** The matrix tells you a user can or cannot see a record, but it does not tell you why. A record can be visible for the wrong reason, through a manual share you forgot, a rule you did not expect, or a team membership you thought you removed. The Sharing detail reveals the grant sources and their RowCauses, and skipping it lets an unexpected grant from a forgotten rule or team pass unnoticed. Composition is a first-class check, not a bonus.[^6]
 
 **Trap: failing to test recalculation.** The static config can be perfect while the live share table is wrong, because criteria changes, ownership transfers, and role edits alter the conditions shares depend on. Without testing recalculation, stale grants (or missing grants) go unnoticed after a data or role change, and the org ships a model whose share table no longer matches the config. Recalculation must be exercised and validated on every path that changes the conditions rules depend on.[^2]
+
+</Callout>
 
 ## The proving loop, in one screen
 
@@ -183,16 +246,28 @@ Then, in the Developer Console, write the `runAs` test methods for a write cell 
 
 Finally, find a field hidden by FLS and, as a restricted user, confirm it is stripped from an API read and from a `WITH SECURITY_ENFORCED` Apex query, and confirm `stripInaccessible` removes the field from DML results. Run the data sharing summary and Health Check and record the broad permissions and score. Then re-read the i-3 objective and ask whether your proof covers every access class, every record class, the composition of each share graph, the recalculation paths, and the programmatic enforcement. Each run moves the model from described to demonstrated.
 
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Test every user access class against every record class in a matrix using `System.runAs(user)` and login-as, asserting both allow and deny cells rather than testing as an admin
+- Inspect each record's Sharing detail and `RowCause` sources to prove access comes only from intended mechanisms with no orphaned manual or team shares
+- Exercise recalculation paths for criteria edits, ownership transfers, and role changes so stale or missing share rows surface before rollout
+- Close with an audit using Sharing Summary, Health Check, Event Monitoring, `WITH SECURITY_ENFORCED`, and `Security.stripInaccessible`
+
+</KeyTakeaways>
+
+
 ## What's next
 
 This is lesson 36 of 36, the last lesson in this first pass of the Platform Sharing and Visibility Architect course. You have now built a complete sharing and visibility model across all four domains, from object, field, and UI-level security, through OWD, role hierarchy, rules, groups, teams, relationships, programmatic sharing, and external users, into the scalability, license, and testing decisions that make a model run in a real org. Because the requirement that closes the course is the one that proves the whole design, testing, the next pass restarts the course at lesson 1 to deepen every decision you have seen once. The scheduled next lesson is lesson 1, Object Permissions: CRUD, System vs Object, Profiles vs Permission Sets, where the course returns to the foundation: what object-level permission actually grants and how the system permission model shapes every sharing choice above it. Bring the proving discipline from this lesson, and you will test the foundation as rigorously as you have tested the whole.
 
-[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. <https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/>
-[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.managing_the_sharing_model.htm&type=5&language=en_US>
-[^3]: Salesforce, "Using the runAs Method," Apex Developer Guide. <https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_testing_tools_runas.htm>
-[^4]: Salesforce, "Enforcing Object and Field Security," Apex Developer Guide. <https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_classes_with_sharing.htm>
-[^5]: Salesforce, "Log in As Another User," Salesforce Help. <https://help.salesforce.com/s/articleView?id=sf.logging_in_as_another_user.htm&type=5&language=en_US>
-[^6]: Salesforce, "Implicit Sharing," Salesforce Help. <https://help.salesforce.com/s/articleView?id=platform.sharing_across_objects.htm&type=5&language=en_US>
-[^7]: Salesforce, "Health Check," Salesforce Help. <https://help.salesforce.com/s/articleView?id=sf.security_health_check.htm&type=5&language=en_US>
-[^8]: Salesforce, "Event Monitoring," Salesforce Help. <https://help.salesforce.com/s/articleView?id=xcloud.real_time_event_monitoring_overview.htm&type=5&language=en_US>
-[^9]: Salesforce, "Secure SOQL: WITH SECURITY_ENFORCED," Salesforce Documentation. <https://developer.salesforce.com/tv/secure-coding-soql-with-security-enforced-implementation-strategies>
+[^1]: Salesforce, "Salesforce Certified Platform Sharing and Visibility Architect Exam Guide," Trailhead. [trailhead.salesforce.com](https://trailhead.salesforce.com/help/salesforce-certification-exam-guides/platform-sharing-and-visibility/)
+[^2]: Salesforce, "Sharing and Record Access Features," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.managing_the_sharing_model.htm&type=5&language=en_US)
+[^3]: Salesforce, "Using the runAs Method," Apex Developer Guide. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_testing_tools_runas.htm)
+[^4]: Salesforce, "Enforcing Object and Field Security," Apex Developer Guide. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_classes_with_sharing.htm)
+[^5]: Salesforce, "Log in As Another User," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=sf.logging_in_as_another_user.htm&type=5&language=en_US)
+[^6]: Salesforce, "Implicit Sharing," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.sharing_across_objects.htm&type=5&language=en_US)
+[^7]: Salesforce, "Health Check," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=sf.security_health_check.htm&type=5&language=en_US)
+[^8]: Salesforce, "Event Monitoring," Salesforce Help. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.real_time_event_monitoring_overview.htm&type=5&language=en_US)
+[^9]: Salesforce, "Secure SOQL: WITH SECURITY_ENFORCED," Salesforce Documentation. [developer.salesforce.com](https://developer.salesforce.com/tv/secure-coding-soql-with-security-enforced-implementation-strategies)
