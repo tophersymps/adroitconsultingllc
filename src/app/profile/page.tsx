@@ -10,7 +10,7 @@ import type { Metadata } from "next";
 
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
-import StubBadge from "@/components/StubBadge";
+import ChangePasswordSection from "@/components/Profile/ChangePasswordSection";
 import ProfileForm from "@/components/Profile/ProfileForm";
 import CertificateSection from "@/components/Profile/CertificateSection";
 import LockedSkyTeaser from "@/components/Constellations/LockedSkyTeaser";
@@ -126,13 +126,7 @@ export default async function ProfilePage() {
               </div>
             </div>
             <hr className="mb-5 border-t border-[var(--border-subtle)]" />
-            <div className="flex items-center justify-between gap-4 mb-6">
-              <span className="text-[14px] font-semibold text-[var(--ink-body)]">Password</span>
-              <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--ink-faint)]">
-                Change password
-                <StubBadge />
-              </span>
-            </div>
+            <ChangePasswordSection />
 
             {/* Editable name/username (WS-5) */}
             <div className="border-t border-[var(--border-subtle)] pt-5">
