@@ -198,10 +198,10 @@ function buildSnowBins(
   const baseScale = intensity === "subtle" ? 0.42 : 1;
   for (let i = 0; i < count; i++) {
     const wave =
-      2.2 +
-      Math.sin(i * 0.19) * 0.8 +
-      Math.cos(i * 0.43 + 1.1) * 0.45;
-    bins[i] = Math.max(0.6, wave * baseScale);
+      10.5 +
+      Math.sin(i * 0.14) * 3.1 +
+      Math.cos(i * 0.31 + 1.1) * 1.6;
+    bins[i] = Math.max(3, wave * baseScale);
   }
   return bins;
 }
@@ -231,9 +231,11 @@ function depositSnow(
     Math.min(bins.length - 1, Math.round((x / width) * (bins.length - 1))),
   );
   const weights = [
-    [-1, 0.25],
-    [0, 0.5],
-    [1, 0.25],
+    [-2, 0.1],
+    [-1, 0.22],
+    [0, 0.36],
+    [1, 0.22],
+    [2, 0.1],
   ] as const;
   for (const [offset, weight] of weights) {
     const target = idx + offset;
@@ -246,7 +248,7 @@ function depositSnow(
 function smoothSnowBins(bins: Float32Array): void {
   if (bins.length < 3) return;
   for (let i = 1; i < bins.length - 1; i++) {
-    bins[i] = bins[i - 1] * 0.12 + bins[i] * 0.76 + bins[i + 1] * 0.12;
+    bins[i] = bins[i - 1] * 0.08 + bins[i] * 0.84 + bins[i + 1] * 0.08;
   }
 }
 
@@ -364,6 +366,32 @@ function drawPetalOrLeaf(
   ctx.restore();
 }
 
+function traceDriftPath(
+  ctx: CanvasRenderingContext2D,
+  bins: Float32Array,
+  width: number,
+  height: number,
+  sampleHeight: (binValue: number, index: number) => number,
+): void {
+  const step = width / (bins.length - 1);
+  ctx.beginPath();
+  ctx.moveTo(0, height);
+  ctx.lineTo(0, height - sampleHeight(bins[0], 0));
+
+  for (let i = 0; i < bins.length - 1; i++) {
+    const x0 = i * step;
+    const y0 = height - sampleHeight(bins[i], i);
+    const x1 = (i + 1) * step;
+    const y1 = height - sampleHeight(bins[i + 1], i + 1);
+    ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+  }
+
+  const lastIdx = bins.length - 1;
+  ctx.lineTo(width, height - sampleHeight(bins[lastIdx], lastIdx));
+  ctx.lineTo(width, height);
+  ctx.closePath();
+}
+
 function drawSnowdrift(
   ctx: CanvasRenderingContext2D,
   bins: Float32Array,
@@ -374,7 +402,6 @@ function drawSnowdrift(
 ): void {
   if (bins.length < 2) return;
 
-  const step = width / (bins.length - 1);
   let peak = 0;
   for (let i = 0; i < bins.length; i++) {
     if (bins[i] > peak) peak = bins[i];
@@ -382,37 +409,45 @@ function drawSnowdrift(
   if (peak < 0.4) return;
 
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(0, height);
-  ctx.lineTo(0, height - bins[0]);
 
-  for (let i = 0; i < bins.length - 1; i++) {
-    const x0 = i * step;
-    const y0 = height - bins[i];
-    const x1 = (i + 1) * step;
-    const y1 = height - bins[i + 1];
-    ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+  // Subtle back ridge for layered depth
+  traceDriftPath(
+    ctx,
+    bins,
+    width,
+    height,
+    (v, idx) => v * 0.72 + 2.5 + Math.sin(idx * 0.21 + 2.2) * 2.2,
+  );
+  ctx.fillStyle = resolvedDark
+    ? `rgba(203, 224, 248, ${0.26 * opacityScale})`
+    : `rgba(176, 204, 232, ${0.42 * opacityScale})`;
+  ctx.fill();
+
+  // Main frosty foreground drift with crisp crest highlight
+  traceDriftPath(ctx, bins, width, height, (v) => v);
+  if (!resolvedDark) {
+    ctx.shadowColor = `rgba(71, 108, 152, ${0.24 * opacityScale})`;
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = -1;
   }
 
-  ctx.lineTo(width, height - bins[bins.length - 1]);
-  ctx.lineTo(width, height);
-  ctx.closePath();
-
-  const grad = ctx.createLinearGradient(0, height - peak - 2, 0, height);
+  const grad = ctx.createLinearGradient(0, height - peak - 3, 0, height);
   if (resolvedDark) {
-    grad.addColorStop(0, `rgba(226, 238, 252, ${0.42 * opacityScale})`);
-    grad.addColorStop(1, `rgba(241, 245, 249, ${0.22 * opacityScale})`);
+    grad.addColorStop(0, `rgba(244, 249, 255, ${0.78 * opacityScale})`);
+    grad.addColorStop(1, `rgba(203, 224, 248, ${0.56 * opacityScale})`);
   } else {
-    grad.addColorStop(0, `rgba(148, 179, 214, ${0.34 * opacityScale})`);
-    grad.addColorStop(1, `rgba(203, 220, 238, ${0.22 * opacityScale})`);
+    grad.addColorStop(0, `rgba(236, 245, 254, ${0.92 * opacityScale})`);
+    grad.addColorStop(1, `rgba(196, 218, 242, ${0.78 * opacityScale})`);
   }
   ctx.fillStyle = grad;
   ctx.fill();
 
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   ctx.strokeStyle = resolvedDark
-    ? `rgba(255, 255, 255, ${0.45 * opacityScale})`
-    : `rgba(108, 146, 190, ${0.32 * opacityScale})`;
-  ctx.lineWidth = 1;
+    ? `rgba(255, 255, 255, ${0.88 * opacityScale})`
+    : `rgba(116, 152, 196, ${0.58 * opacityScale})`;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.restore();
 }
@@ -461,7 +496,7 @@ export default function SeasonalEffects() {
     const palette =
       PARTICLE_PALETTES[activeSeason][resolvedDark ? "dark" : "light"];
     const opacityScale = intensity === "subtle" ? 0.55 : 1;
-    const maxDrift = intensity === "subtle" ? 10 : 24;
+    const maxDrift = intensity === "subtle" ? 14 : 38;
     const maxSettled = intensity === "subtle" ? 18 : 48;
 
     let width = window.innerWidth;
@@ -633,17 +668,33 @@ export default function SeasonalEffects() {
             }
           }
         }
-      } else if (pointer.active && pointer.y > height - maxDrift - 46 && pointerSpeed > 30) {
-        // Cursor sweep along the bottom softly carves snow and kicks a flake up
+      } else if (pointer.active && pointer.y > height - maxDrift - 46 && pointerSpeed > 28) {
+        // Cursor sweep along the bottom carves snow and kicks up light spray wisps
         const centerIdx = Math.round(
           (pointer.x / Math.max(1, width)) * (snowBins.length - 1),
         );
-        for (let offset = -3; offset <= 3; offset++) {
+        for (let offset = -4; offset <= 4; offset++) {
           const idx = centerIdx + offset;
           if (idx >= 0 && idx < snowBins.length) {
-            const falloff = 1 - Math.abs(offset) / 4;
-            snowBins[idx] = Math.max(0.5, snowBins[idx] - 0.75 * falloff * dt * 8);
+            const falloff = 1 - Math.abs(offset) / 5;
+            snowBins[idx] = Math.max(1, snowBins[idx] - 2.4 * falloff * dt * 10);
           }
+        }
+
+        const sprayCount = Math.min(2, targetCount + 12 - particles.length);
+        for (let s = 0; s < sprayCount; s++) {
+          const wisp = createParticle(
+            "winter",
+            width,
+            height,
+            palette.length,
+            false,
+          );
+          wisp.x = pointer.x + (Math.random() - 0.5) * 32;
+          wisp.y = height - getDriftAt(snowBins, wisp.x, width) - 3;
+          wisp.vx = pointer.vx * 0.35 + (Math.random() - 0.5) * 55;
+          wisp.vy = -55 - Math.random() * 55;
+          particles.push(wisp);
         }
       }
 
@@ -703,7 +754,7 @@ export default function SeasonalEffects() {
               snowBins,
               p.x,
               width,
-              p.crystal ? 0.65 : 0.35,
+              p.crystal ? 2.2 : 1.4,
               maxDrift,
             );
           } else if (particles.length <= targetCount) {
@@ -778,7 +829,7 @@ export default function SeasonalEffects() {
 
       // Draw bottom accumulation
       if (activeSeason === "winter") {
-        smoothCounter = (smoothCounter + 1) % 6;
+        smoothCounter = (smoothCounter + 1) % 24;
         if (smoothCounter === 0) smoothSnowBins(snowBins);
         drawSnowdrift(ctx, snowBins, width, height, resolvedDark, opacityScale);
       } else {
