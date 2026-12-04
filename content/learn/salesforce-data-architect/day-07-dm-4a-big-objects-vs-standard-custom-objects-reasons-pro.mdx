@@ -14,6 +14,15 @@ Lesson 6 finished the metadata management loop. This lesson starts a different c
 
 Requirement dm-4a asks you to compare and contrast the reasons for implementing Big Objects versus standard or custom objects in a production instance, and to explain the unique pros and cons of Big Objects in a data model, including Async SOQL, partitioning, and indexing. [^1] The exam tests this at a decision level: given a scenario with a data volume and a set of access patterns, which store is appropriate and why. To answer those questions you need the mechanics, because the mechanics are what make the decision either work or fail.
 
+<TLDR>
+
+- Choose Big Objects (`__b`) for billion-row, append-only history (audit logs, clickstreams, IoT) that must stay on-platform without interactive editing.
+- Design the single composite primary key index up front and always filter on index fields as a contiguous prefix with no gaps.
+- Accept that Big Objects drop triggers, flows, validation rules, sharing rules, standard UI, roll-ups, and Report Builder access.
+- Use Async SOQL in the background to run aggregations or non-key queries and write summaries into a reportable standard or custom object.
+
+</TLDR>
+
 ## Deep Dive
 
 ### What a Big Object actually is
@@ -70,6 +79,8 @@ Because the process is asynchronous, results are not immediate. You design the f
 
 Async SOQL also supports more powerful query patterns than the synchronous key-based path, including non-key filters and aggregations. [^8] That makes it the tool for the "occasional aggregate extract" requirement that compliance scenarios describe. You run an aggregate query in the background, write the summarized results to a standard or custom object, and then report on that object normally. [^1][^12]
 
+![The Async SOQL read path: synchronous SOQL against a Big Object returns only key-based index-prefix filters and a limited record count, so a non-key or aggregate read goes through Async SOQL, which runs as a background job and writes to a target, either a standard or custom object or a file, and results are not immediate, so the flow polls or waits for the job and then reads the populated target](</diagrams/day-07-dm-4a-big-objects-vs-standard-custom-objects-reasons-pro/3-async-soql-read-path.png>)
+
 ### Pros and cons, and what fits
 
 Pulling the whole picture together, the pros of a Big Object are scale, retention, cost, and platform integration. You can store billions of records on the platform, keep history on-platform for compliance, do it without the storage pressure of a standard object, and ingest the data through the same Bulk API and streaming paths the platform already provides. [^7][^8][^10]
@@ -80,13 +91,59 @@ The fit test follows from that list. Use a Big Object for event and clickstream 
 
 One architectural pattern worth naming is the roll-up loop. You keep the raw history in a Big Object where it scales, and you run an Async SOQL aggregate on a schedule that writes summarized numbers onto a standard or custom object. That object is what the business reports on. The Big Object carries the volume; the standard object carries the dashboard. This is the classic architecture for the "retain everything, report on the summary" requirement. [^1][^12]
 
-![When a Big Object fits versus when it does not: fit cases include audit trails, clickstream and IoT history, and keep-everything archives with periodic aggregate roll-ups, while do-not-fit cases include data that users edit and report on interactively or data that needs relationships and sharing](</diagrams/day-07-dm-4a-big-objects-vs-standard-custom-objects-reasons-pro/3-when-big-object-fits.png>)
+![When a Big Object fits versus when it does not: fit cases include audit trails, clickstream and IoT history, and keep-everything archives with periodic aggregate roll-ups, while do-not-fit cases include data that users edit and report on interactively or data that needs relationships and sharing](</diagrams/day-07-dm-4a-big-objects-vs-standard-custom-objects-reasons-pro/4-when-big-object-fits.png>)
 
 ### A note on limits and versions
 
 The exact numbers around Big Objects change between releases, and the exam respects that reality. The number of Big Objects per org, the maximum fields per index, record-count thresholds, and the availability of specific Async SOQL features all shift. [^1][^9] The guidance in this lesson is to know the architecture and the rules, and to verify any specific figure against current Salesforce documentation rather than assuming a number from memory. [^1]
 
 What does not change between releases is the conceptual contract. Big Objects trade the interactive feature set for scale and retention, the index is the single determinant of query performance, and Async SOQL is the read path for anything beyond a key-based lookup. Anchor your answers to those invariants and the exact numbers become details you confirm rather than facts you rely on.
+
+**Standard and custom objects versus Big Objects**
+
+| Dimension | Standard / custom object | Big Object (`__b`) |
+| --- | --- | --- |
+| Primary workload | Interactive, transactional CRUD and reporting | Billions of append-only historical or event rows |
+| Indexing and queries | Multiple indexes, skinny tables, arbitrary SOQL | One permanent composite index; prefix-only synchronous SOQL |
+| Analytical reads | Standard SOQL, Report Builder, dashboards | Async SOQL background jobs writing to target objects or files |
+| Automation and integrity | Triggers, flows, validation rules, roll-up summaries | None supported; only object and field permissions |
+| Security and UI | Full sharing rules, page layouts, tabs, list views | No sharing rules, no standard UI, no detail pages |
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Confirm the workload fits Big Objects">
+
+Verify the dataset is high-volume, append-only history that does not require interactive edits, triggers, validation rules, sharing rules, or direct Report Builder access.
+
+</Step>
+
+<Step title="Design the composite primary key first">
+
+List every synchronous query filter, order index fields from most selective to least selective as a prefix, and verify the key before deployment because the index cannot be edited later.
+
+</Step>
+
+<Step title="Define fields and deploy metadata">
+
+Create the custom Big Object (`__b`) in Setup or via Metadata API XML, adding only object and field permissions and optional lookups to standard or custom objects.
+
+</Step>
+
+<Step title="Ingest records at scale">
+
+Load rows using Bulk API, streaming ingestion, or Apex batch jobs, taking advantage of idempotent writes for identical records.
+
+</Step>
+
+<Step title="Extract aggregates with Async SOQL">
+
+Schedule Async SOQL background queries to aggregate or filter non-key fields and write summary rows to a standard or custom object for dashboards and reports.
+
+</Step>
+
+</Steps>
 
 ## Configuration Walkthrough
 
@@ -100,11 +157,15 @@ Run through these five steps in a sandbox to define a Big Object, get data into 
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: expecting Big Objects to support the sObject feature set.** The most common wrong answer treats a Big Object as a bigger custom object. It does not support triggers, validation rules, roll-ups, relationships in the normal sense, or standard reports. [^3][^9] When a scenario needs those features, the correct store is a standard or custom object, and a Big Object is the distractor.
 
 **Trap two: designing queries on non-index or non-prefix fields.** A Big Object is efficient only when a query filters on index fields as a prefix. Filtering on a non-index field, or on index fields with a gap in the middle, is inefficient or unsupported. [^5][^6] The index dictates what you can query, and you chose it up front, so a query that cannot be expressed against the index means the index was designed wrong. This is the trap the exam tip points at: performance is entirely about the index, and queries must use index fields as a prefix.
 
 **Trap three: treating a Big Object as an interactive transactional store.** A Big Object is append and scale oriented, and reads are asynchronous for anything beyond a key-based lookup. [^7][^8] A scenario that describes users editing records or a UI that renders records synchronously is describing an sObject use case, not a Big Object use case.
+
+</Callout>
 
 ## Try It
 
@@ -114,7 +175,18 @@ First, write the queries you need. An extract by date range, an aggregate of eve
 
 Then walk the boundaries the quiz tests. Explain why a standard custom object hits limits at this volume, why External Objects via Salesforce Connect virtualize rather than store and therefore do not satisfy an on-platform retention requirement, and why a skinny table is a query-optimization aid rather than a massive storage solution. [^7] Each of those distinctions is what separates a correct store choice from a plausible one.
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Big Objects (`__b`) store billions of append-only records on-platform while dropping triggers, flows, validation rules, sharing rules, roll-ups, and standard UI.
+- A Big Object has one permanent composite primary key index chosen before deployment, and synchronous SOQL must filter on index fields as a prefix without gaps.
+- Async SOQL runs background aggregations or non-key queries and writes results to a target object or file rather than returning instant interactive results.
+- The canonical reporting pattern keeps raw volume in a Big Object and schedules Async SOQL to land summarized numbers on a reportable standard or custom object.
+
+</KeyTakeaways>
+
+## What's next
 
 You can now explain what a Big Object is, why you would choose one over a standard or custom object, the composite primary key and index rules that govern query performance, the features Big Objects intentionally do not have, and how Async SOQL extracts and aggregates the results. Lesson 8 moves from the mechanics to the decision: Big Object scenarios, specifically when to use a Big Object and when not to, applying these rules to concrete cases. [^1]
 

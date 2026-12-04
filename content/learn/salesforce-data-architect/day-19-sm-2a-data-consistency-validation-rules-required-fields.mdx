@@ -16,7 +16,18 @@ Consistency is a different job from access, and it is the one an architect most 
 
 The deep principle underneath sm-2a is that consistency is enforced in layers, and each layer has a different blast radius. Some layers fire on only one entry path. Some fire on every path. An architect who knows which layer catches which write can guarantee consistency; an architect who trusts a single soft layer gets surprised by the Data Loader. This lesson gives you the layer map, then shows you, layer by layer, what each one guards, where it fails, and how to cover every entry path with the right combination.
 
-## Consistency is a stack, and each layer has a blast radius
+<TLDR>
+
+- Enforce mandatory fields at the field level or via validation rules so API and Data Loader writes cannot bypass page-layout rules.
+- Use restricted picklists and validation rules for value governance across all paths, keeping dependent picklists for UI guidance and lookup filters or master-detail for referential integrity.
+- Combine a unique External ID for deterministic exact-key upserts with an API-enabled Duplicate Rule for fuzzy match protection.
+- Remember that Unique allows multiple blank values unless paired with field-level Required or a validation rule.
+
+</TLDR>
+
+## Deep Dive
+
+### Consistency is a stack, and each layer has a blast radius
 
 Think of the mechanisms this requirement names as a stack, from the weakest to the strongest, where strong means it applies to every write path at once. The candidate list is: field-level required, page-layout required, validation rules, dependent picklists, unique constraints, lookup filters, and duplicate rules, plus external IDs used as hard keys.
 
@@ -26,7 +37,7 @@ The strongest approach is to build the model's consistency out of the layers tha
 
 ![The consistency layer stack splits UI-only layers, which shape the screen and bypass programmatic paths, from data layers that fire on every write path: field-level required, validation rules, unique constraints, lookup filters, and API-enabled duplicate rules](</diagrams/day-19-sm-2a-data-consistency-validation-rules-required-fields/1-consistency-layer-stack.png>)
 
-## Field-level required versus layout required is the single biggest trap
+### Field-level required versus layout required is the single biggest trap
 
 The most common consistency gap in real Salesforce orgs, and the one the quiz hits hardest, is the difference between marking a field Required on the page layout and marking it Required at the field level. They sound alike. They are not the same layer, and they do not have the same reach.[^1]
 
@@ -40,7 +51,7 @@ There is a nuance worth keeping straight: field-level required is unconditional.
 
 ![Field-level required versus layout required: the layout is a UI-only constraint bypassed by the API and Data Loader, while field-level required rejects a blank value on every entry path](</diagrams/day-19-sm-2a-data-consistency-validation-rules-required-fields/2-field-vs-layout-required.png>)
 
-## Validation rules enforce conditional logic on every path
+### Validation rules enforce conditional logic on every path
 
 Field-level required is binary: the field is either always needed or never enforced automatically. Real business rules are rarely binary. "Amount must be greater than zero when the Opportunity reaches Closed Won." "A Contact must carry an email when the account is in a billing relationship." These are conditional statements, and the declarative tool for them is the validation rule.
 
@@ -61,7 +72,7 @@ There is a trade-off the exam wants you to see. Validation rules fire before and
 
 ![A validation rule is a formula-driven guard that runs before the record saves: when the condition is true it blocks the save and returns an error, and it fires on every entry path](</diagrams/day-19-sm-2a-data-consistency-validation-rules-required-fields/3-validation-rule-logic.png>)
 
-## Dependent picklists constrain valid combinations, not relationships
+### Dependent picklists constrain valid combinations, not relationships
 
 Picklists control the set of values a field can hold, and a dependent picklist goes one step further: it makes the allowed values on one field depend on the value of a controlling field. The canonical pair is Country controlling State. Choose "United States" and the dependent State picklist offers only US states; choose "Canada" and it offers Canadian provinces. The mechanism enforces valid value combinations through the controlling-field dependency, and it is the declarative way to stop nonsense pairs such as a US state attached to a Canadian country.[^1][^3]
 
@@ -71,7 +82,7 @@ That is where the restricted setting matters. A plain picklist accepts any value
 
 And here is the trap that maps straight to the exam: do not confuse a dependent picklist, which constrains values, with a mechanism that preserves referential integrity, which constrains relationships. A dependent picklist says nothing about which parent a lookup points to. It governs the values of a single field. If the quiz asks which two mechanisms preserve referential integrity on a lookup, the dependent picklist is a distractor: it constrains values, not relationships.[^1]
 
-## Unique constraints and external IDs give the model hard keys
+### Unique constraints and external IDs give the model hard keys
 
 Uniqueness is the layer that stops duplicate values on a specific field, and it is delivered two ways. You can set the Unique flag on a field, which prevents two records from holding the same value in that field. Or you can designate a field as an external ID and, further, make it unique, which both identifies records by an external key and prevents key collisions. A unique external ID is the strongest integration key in the model: it gives you a deterministic value by which an integration can identify a record, and it guarantees no two records share it.[^4]
 
@@ -87,7 +98,7 @@ The combination that gives the strongest identity protection, and this is the ex
 
 ![A unique external ID is the deterministic hard key for exact matches, while a duplicate rule is the probabilistic fuzzy net for near matches; together they cover both classes of duplicate](</diagrams/day-19-sm-2a-data-consistency-validation-rules-required-fields/4-unique-external-id-plus-duplicate-rule.png>)
 
-## Lookup filters preserve referential integrity declaratively
+### Lookup filters preserve referential integrity declaratively
 
 A lookup field says this record points at a parent record of a certain type. It does not, by itself, say which parents are acceptable. A lookup filter narrows the set of eligible parent records that the lookup can point to. Configure a lookup on Account that can only reference active Accounts, and the UI only offers active Accounts as the parent, blocking the architect's nightmare of a record tied to an ineligible, inactive, or otherwise wrong parent.
 
@@ -97,7 +108,7 @@ Keep the relationship between the layers clear. A dependent picklist constrains 
 
 The reach of a lookup filter mirrors the other layers. It applies strongly to the UI, where it shapes the parent picker, and it applies to data operations depending on the configuration. Because a filter is a declarative restriction, it is the layer you configure to stop a bulk load from attaching records to a parent that the business rules consider ineligible.
 
-## Duplicate rules catch fuzzy matches and can be configured for the API
+### Duplicate rules catch fuzzy matches and can be configured for the API
 
 External IDs and unique fields handle the deterministic duplicates: two records carrying the same key. A whole class of duplicates carries no shared key. "Acme Consulting Inc." and "Acme Consulting Inc" differ by punctuation. "John Smith" at the same street on two Contact records never had an external ID at all. These are fuzzy matches, and the tool for them is the duplicate rule.
 
@@ -107,7 +118,7 @@ The consistency-bearing detail here, and the reason sm-2a names it, is that dupl
 
 This is also where deterministic and probabilistic protection combine cleanly, which we touched on above and the quiz tests directly. A unique external ID is the hard key, exact and deterministic. A duplicate rule with a matching rule and a Block or Alert action is the fuzzy net, probabilistic and value based. For the strongest identity protection, configure both: the unique external ID resolves the system-of-record key exactly, and the duplicate rule catches the near-identical records that no key ever matches. Where an integration upserts keyed on an external system's ID, that unique external ID plus a duplicate rule is the combination that gives deterministic and fuzzy protection at once.[^1][^4][^6]
 
-## A worked customer scenario
+### A worked customer scenario
 
 Put the whole layer map together on a scenario, the way sm-2a will ask.
 
@@ -127,6 +138,60 @@ The scenario is a direct map of the requirement: validation and required fields 
 
 ![The worked customer scenario maps four inherited data problems to four distinct consistency layers: field-level required, duplicate rules, unique external IDs, and lookup filters](</diagrams/day-19-sm-2a-data-consistency-validation-rules-required-fields/5-worked-customer-scenario.png>)
 
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Set unconditional must-haves at field level">
+
+Mark always-present fields Required in Object Manager so UI, API, Flow, Apex, and Data Loader all reject blank values.
+
+</Step>
+
+<Step title="Configure restricted and dependent picklists">
+
+Set controlling and dependent picklists for UI guidance, and enable restricted picklists so API writes reject unlisted values.
+
+</Step>
+
+<Step title="Add validation rules for conditional checks">
+
+Write formula validation rules for stage-dependent or multi-field requirements so invalid records fail cleanly on every save path.
+
+</Step>
+
+<Step title="Enable Unique flags and External IDs">
+
+Create unique External ID fields as deterministic integration keys, pairing them with Required or validation rules if blanks are disallowed.
+
+</Step>
+
+<Step title="Protect relationships with lookup filters">
+
+Add lookup filters to restrict eligible parent records, and pair with required lookups or master-detail where parent existence is mandatory.
+
+</Step>
+
+<Step title="Activate API-enabled Duplicate Rules">
+
+Pair a fuzzy Matching Rule with a Block or Alert Duplicate Rule configured to evaluate API calls as well as UI edits.
+
+</Step>
+
+</Steps>
+
+**Data consistency mechanisms compared**
+
+| Mechanism | Write Paths Covered | What It Protects and Key Caveat |
+| --- | --- | --- |
+| Page-Layout Required | UI only | Bypassed completely by API, Flow, Apex, and Data Loader |
+| Field-Level Required | All paths (UI, API, Flow, Apex) | Unconditional presence check; too blunt for conditional rules |
+| Validation Rule | All save paths | Enforces conditional formulas; keep cross-object checks focused |
+| Restricted Picklist | All paths (unlike UI dependent lists) | Rejects unlisted API values; does not enforce parent relationships |
+| Unique External ID | All paths | Deterministic key; permits multiple blanks unless paired with Required |
+| Lookup Filter and Master-Detail | UI and configured data paths | Preserves referential integrity by restricting or requiring parents |
+| Duplicate Rule (API-Enabled) | UI and API | Catches fuzzy duplicates with Alert or Block before save |
+
 ## Configuration walkthrough
 
 When you are handed a real org and asked to make the data persist consistently, run this sequence. The order moves from the strongest, most-path-independent layer first.
@@ -140,7 +205,9 @@ When you are handed a real org and asked to make the data persist consistently, 
 
 Notice what the sequence optimizes for. The layers that apply to every entry path, field-level required, validation rules, uniqueness, lookup filters, and API-enabled duplicate rules, do the real enforcement. The layout-required and dependent-picklist layers are set for the human convenience on top, but they are never the thing you rely on for a guarantee. Build enforcement out of the path-independent layers and the loader cannot be the door the garbage walks through.
 
-## Exam traps to dodge
+## Exam Traps
+
+<Callout kind="warning">
 
 Requirement sm-2a punishes three specific misreadings.
 
@@ -152,7 +219,9 @@ Requirement sm-2a punishes three specific misreadings.
 
 The unifying thread, and the exam tip sm-2a wants burned in, is this: the layers that cover every entry path are field-level required, validation rules, unique external IDs, and duplicate rules configured for the API. Page layouts and dependent picklists make the interface pleasant; they do not make the data consistent. Reach for the path-independent layers whenever the scenario demands a guarantee rather than a hint.[^1]
 
-## Try it
+</Callout>
+
+## Try It
 
 Reproduce the failure, then the fix, in a sandbox.
 
@@ -161,6 +230,17 @@ Create a Contact with a field marked required on the layout but not at the field
 Build a dependent picklist with Country controlling State, then validate its behavior from the API. Craft an insert that pairs an invalid country-state combination and observe whether the restricted picklist and a validation rule reject it while the plain picklist alone does not.[^1][^3]
 
 Add a text field as a unique external ID and run an upsert keyed on it twice with the same ID, confirming it resolves to one record and refuses a second with the same key. Then try inserting duplicates of a blank value to confirm blank does not collide, and add a validation rule to close that gap. Finally, set up a matching rule and a duplicate rule with an API Block action and insert a near-duplicate Account from Data Loader to watch the fuzzy net fire.[^4][^6]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Rely on path-independent persistence controls (field-level Required, validation rules, restricted picklists, unique External IDs, lookup filters, and API-enabled Duplicate Rules) rather than UI-only layouts.
+- Choose field-level Required for unconditional rules and validation rules for conditional business checks, keeping validation logic focused on save-time fields.
+- Preserve lookup referential integrity with lookup filters and required lookups or master-detail relationships, never confusing dependent picklists with relationship guards.
+- Combine a unique External ID for exact upsert keys with an API-enabled Duplicate Rule for fuzzy duplicates, and add Required or a validation rule when blank values must also be blocked.
+
+</KeyTakeaways>
 
 ## What's next
 

@@ -2,6 +2,31 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "state-of-the-stack-december-2026",
+    "title": "November Moved the Guardrails Outside the Agent",
+    "excerpt": "Salesforce put a number on the agent meter, AWS shipped rules a model cannot rewrite, and after nine days of new frontier models, one lab stopped the clock.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 04, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "12 min read",
+    "featured": false,
+    "tags": [
+      "AI Agents",
+      "Salesforce",
+      "DevOps",
+      "Next.js",
+      "Design Systems",
+      "Project Management",
+      "AI Infrastructure"
+    ],
+    "bannerImage": "/banners/state-of-the-stack-december-2026.webp",
+    "ogImage": "/banners/state-of-the-stack-december-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "salesforce-write-api-failure-modes-2026",
     "title": "Bulk, Composite, or REST: Choose by Failure Mode",
     "excerpt": "Every Salesforce write API fails at a different granularity. Pick the one whose failure you can reconcile, then build the recovery before the load runs.",

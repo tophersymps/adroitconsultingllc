@@ -14,7 +14,18 @@ Every workflow in this course will eventually die. Not because you built it badl
 
 The instinct when a workflow dies is to fix it fast and move on. That instinct is wrong, or at least incomplete. A dead workflow is not just a problem to solve. It is a source of information. It tells you where your assumptions were wrong, where your checks were missing, and where the next workflow you build will fail the same way. The skill this lesson teaches is how to read that information: how to run a post-mortem on a dead workflow, how to separate the symptom you noticed from the root cause that killed it, and how to turn the failure into fixes that keep the same mistake from taking down the next one.
 
-## Define the terms
+<TLDR>
+
+- Resist re-running a broken workflow before investigating: a lucky re-run hides the cause until the next failure
+- Run a four-step blameless post-mortem: build the timeline, assess the impact, trace the root cause with five whys, and assign action items
+- Separate the proximate cause you cannot control (such as a source format change) from the root cause you can fix (such as a missing empty-input check)
+- Focus on system gaps rather than self-blame, and carry every root-cause lesson forward to future workflows
+
+</TLDR>
+
+## Deep Dive
+
+### Define the terms
 
 A post-mortem is a structured review of a failure, written after the fact. The name comes from medicine, where it means an examination after death to find out what killed the patient. In your workflow it means the same thing: a careful look at a dead workflow to find out what killed it. Google's Site Reliability Engineering team, which runs some of the largest systems on the internet, defines a post-mortem as a written record of an incident, its impact, the actions taken to mitigate or resolve it, the root cause or causes, and the follow-up actions to prevent it from recurring. [^1] The point is not to describe the failure. It is to understand it well enough to stop it from happening again.
 
@@ -30,7 +41,7 @@ The five whys is the technique you use to reach the root cause. It comes from th
 
 An action item is a specific fix that comes out of the post-mortem, with an owner and a deadline. A post-mortem that ends with a list of action items but no one assigned to do them is a report, not a fix. Google's SRE team is explicit that the follow-up actions are the point: the post-mortem is only as good as the preventive actions it produces. [^1] [^2]
 
-## The worked example: Marcus's weekly client report dies
+### The worked example: Marcus's weekly client report dies
 
 Marcus runs a weekly client status report for his consulting team. Every Friday at 5pm, a workflow pulls the week's project updates from a shared tracker, summarizes them, and emails a one-page report to the client. It has run for six months without a problem, and Marcus has stopped thinking about it. It is the kind of workflow that runs so reliably that it becomes invisible, which is exactly the kind that hurts most when it dies.
 
@@ -44,17 +55,17 @@ Marcus runs the post-mortem in four steps, and they are the four steps this less
 
 ![The four-step blameless post-mortem: build the timeline, assess the impact, find the root cause with five whys, and write action items with owners and deadlines. Each step produces the input the next step needs.](</diagrams/failure-post-mortem-when-a-workflow-died-what-you-do-next/3-four-step-post-mortem.png>)
 
-### Step one: build the timeline
+#### Step one: build the timeline
 
 The first thing Marcus does is reconstruct what happened, in order, with times. The workflow ran at 5pm on Friday. It pulled the project updates. It generated a summary. It attempted to send the email. Somewhere in that chain, it stopped producing output. Marcus checks the workflow's run log and finds the moment it went wrong: the step that reads the shared tracker returned an empty result, and the workflow, which had no check for an empty result, treated that as a normal run and continued to the end. The timeline tells him the failure was not in the email step. It was in the data step, and it happened before the summary was ever generated.
 
 The timeline matters because it separates the symptom from the cause. The symptom was "no report arrived." The timeline shows the report was never generated, because the data step came back empty. That is a different problem with a different fix. Without the timeline, Marcus would have spent his time on the email step, which was never the problem.
 
-### Step two: assess the impact
+#### Step two: assess the impact
 
 The second step is to be honest about what the failure cost. Marcus's report was a day late, and the client had to ask where it was. That is a small impact, but it is not zero. It cost the client a follow-up email, it cost Marcus a Monday-morning scramble, and it cost the team a little trust in a report they had come to rely on. Impact assessment is not about catastrophizing. It is about deciding how much effort the fix deserves. A workflow that dies and costs nothing might get a light fix. A workflow that dies and costs a client relationship gets a thorough one. Marcus's report sits in the middle, and the honest assessment tells him it deserves a real fix, not a patch.
 
-### Step three: find the root cause with five whys
+#### Step three: find the root cause with five whys
 
 Now Marcus asks why, five times, and this is where the post-mortem earns its keep.
 
@@ -72,17 +83,17 @@ The fifth why lands on something Marcus can fix: the workflow has no guard again
 
 ![Five whys on Marcus's dead report: ask why five times from the missing report down to the root cause, that the workflow had no guard against empty input because it was tested only when data was present.](</diagrams/failure-post-mortem-when-a-workflow-died-what-you-do-next/4-five-whys-chain.png>)
 
-### Step four: write action items, not just conclusions
+#### Step four: write action items, not just conclusions
 
 The last step is to turn the root cause into fixes with owners and deadlines. Marcus writes two action items. The first is immediate: add a check to the workflow that fails loudly if the data step returns an empty result, so the next time the data source changes, the workflow stops and tells him, instead of silently producing nothing. [^5] The second is preventive: add the data source's format to his runbook, so that when it changes again, he has a record of what it used to look like and what to check. [^6] Both have a deadline, and both have an owner, which is Marcus. A post-mortem with no action items is a story. A post-mortem with action items is a fix.
 
-## Why the post-mortem is blameless, even when it is just you
+### Why the post-mortem is blameless, even when it is just you
 
 The blameless principle matters most when there is no one else in the room, because the person you are tempted to blame is yourself. When Marcus's workflow died, the easy conclusion was "I should have built it better." That conclusion is true and useless. It does not tell him what to do next. The blameless conclusion, "the workflow had no check for empty input," tells him exactly what to do next. [^1] [^2]
 
 This is the deeper reason the course has spent so long on versioning, testing, and documentation. Those habits are not about being perfect. They are about making failures diagnosable. A workflow with a saved baseline, a changelog, and a runbook is a workflow whose post-mortem is fast, because you can see what changed and what the workflow was supposed to do. [^6] [^7] A workflow with none of those is a workflow whose post-mortem is guesswork, because you have no record of what it did when it worked. The post-mortem is the last layer of the reliability habit, and it depends on all the layers before it.
 
-## How to run a post-mortem on your own dead workflow
+### How to run a post-mortem on your own dead workflow
 
 You do not need a team or a formal process to run a post-mortem. You need the four steps and a willingness to be honest. Here is the pattern, sized for one person and one workflow.
 
@@ -96,6 +107,51 @@ Fourth, write action items with owners and deadlines. For a solo workflow, the o
 
 There is one more step that separates a good post-mortem from a great one, and it is the step that makes the failure worth something: ask what the next workflow you build should learn from this one. Marcus's missing check is not just a fix for his report. It is a lesson for every workflow he builds from now on: every workflow needs a guard against empty or bad input, and every workflow needs to fail loudly when it cannot do its job. [^5] The post-mortem is not just about the workflow that died. It is about the workflows that have not been built yet.
 
+### The workflow in five steps
+
+<Steps>
+
+<Step title="Pause before re-running">
+
+Capture the run log and symptoms first so a lucky retry does not hide what went wrong.
+
+</Step>
+
+<Step title="Build the timeline">
+
+Reconstruct events in chronological order with timestamps to isolate the exact step that failed.
+
+</Step>
+
+<Step title="Assess the impact honestly">
+
+Measure what the failure cost in time, missed deadlines, and trust to size the fix proportionally.
+
+</Step>
+
+<Step title="Trace the root cause with five whys">
+
+Keep asking why past the immediate external trigger until you reach an internal condition you can actually fix.
+
+</Step>
+
+<Step title="Write owned action items and carryover rules">
+
+Assign a concrete fix and deadline to yourself, and record what every future workflow should guard against.
+
+</Step>
+
+</Steps>
+
+**Proximate cause vs. root cause in a post-mortem**
+
+| Dimension | Proximate cause | Root cause |
+| --- | --- | --- |
+| What it is | Immediate trigger right before failure | Underlying missing check or system condition |
+| Worked example | Shared tracker changed its export format | Workflow lacked a check for empty read results |
+| Control | Often outside your direct control | Directly inside your workflow or runbook to fix |
+| Fix result | Gets this broken run working again | Prevents the entire class of silent failures next time |
+
 ## Try it
 
 Give yourself forty-five minutes and run a post-mortem on a workflow that has failed you, or on the workflow you smoke-tested in Lesson 23 if it has ever misbehaved. [^8] You need the workflow's run log if it has one, and your own memory of what happened.
@@ -107,6 +163,28 @@ Below is a try-it prompt that runs the post-mortem with you rather than doing it
 > You are helping me run a blameless post-mortem on a workflow that failed. I will paste the workflow's purpose, what it was supposed to do, what I observed when it failed, and any run log or error I have. Be critical. First, help me build a timeline of what happened in order. Second, help me assess the impact honestly, including what it cost in time and trust. Third, run a five-whys analysis starting from the symptom, and do not let me stop at a proximate cause like "the tool broke" or "the vendor changed something": keep asking why until we reach a cause I can actually fix. Fourth, turn the root cause into at least one specific action item with an owner and a deadline. Finally, ask me what the next workflow I build should learn from this failure, and push me to name one concrete change I will make.
 
 Run that once and you will have done what this lesson is really teaching: you will have turned a dead workflow from a problem into a lesson. The workflow that died is gone. The lesson it leaves behind is the part that lasts, and it is the part that makes the next workflow you build more likely to survive.
+
+## Pitfalls to Avoid
+
+<Callout kind="warning">
+
+- **Re-running before investigating:** Hitting retry immediately hides the evidence if the run happens to pass, guaranteeing the same hidden flaw hits again later.
+- **Stopping five whys at a proximate trigger:** Ending at "the vendor changed the format" or "the tool broke" leaves you powerless instead of reaching the missing check you own.
+- **Blaming yourself instead of the system:** Writing "I was careless" produces guilt without a fix; naming "no empty-output check" points straight to the repair.
+- **Ending with conclusions instead of dated action items:** A post-mortem without a named owner and specific deadline is just a story about the outage.
+
+</Callout>
+
+## Key Takeaways
+
+<KeyTakeaways>
+
+- A dead workflow is diagnostic data: investigate the timeline before re-running so you do not lose the evidence
+- Separate the symptom and proximate trigger from the underlying root cause you actually have power to fix
+- Blameless post-mortems replace "I was careless" with concrete system flaws like missing empty-output checks
+- Every post-mortem ends with owned, dated action items and a design rule carried into the next workflow
+
+</KeyTakeaways>
 
 ## What's next
 

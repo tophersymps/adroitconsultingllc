@@ -1,0 +1,196 @@
+---
+title: "November Moved the Guardrails Outside the Agent"
+slug: state-of-the-stack-december-2026
+excerpt: "Salesforce put a number on the agent meter, AWS shipped rules a model cannot rewrite, and after nine days of new frontier models, one lab stopped the clock."
+category: "AI & Consulting"
+categoryColor: ai
+categoryGradient: "from-amber to-amber-dark"
+date: "December 04, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "12 min read"
+tags: [AI Agents, Salesforce, DevOps, Next.js, Design Systems, Project Management, AI Infrastructure]
+longForm: true
+bannerImage: "/banners/state-of-the-stack-december-2026.webp"
+ogImage: "/banners/state-of-the-stack-december-2026-og.jpg"
+---
+
+On December 2, Salesforce's Flex Credits rate card changed a row that had read TBA since August. The Headless Platform Interaction row, the planned meter for an outside agent calling Salesforce, is gone. In its place sit four lines for third-party agents: a standard action costs 2 credits, an advanced action 20 [^1].
+
+Nothing bills yet. An asterisk on the same card says those multipliers stay unmetered until 30 days after written notice. But a rate card with a number is a budget line, and a budget line changes how a project gets scoped.
+
+That edit is November in miniature. Six layers of the stack shipped something that took a judgment out of the model, or out of the operator's head, and handed it to a service that can check it.
+
+<TLDR>
+
+- Salesforce can now bill an agent per action or per resolution, and "resolved" has deterministic criteria.
+- AWS shipped rules an agent cannot edit, an identity per agent, and a budget that stops a request before it reaches a model.
+- After nine days of new frontier models, Anthropic paused frontier releases and pushed pretraining to January.
+
+</TLDR>
+
+![Six layers, six control surfaces: resolution billing, the model ladder, AWS Greenlight and Bedrock Gateway, Go routes, Figma guidelines, and a tighter PMP gate.](</diagrams/state-of-the-stack-december-2026/1-month-in-six-layers.png>)
+
+## The rate card stopped saying TBA
+
+Salesforce made resolution billing opt-in for Agentforce Service agents, rolling out in Winter '27 orgs from the week of November 9 [^2].
+
+The mechanics invert the usual logic. On the action meter, every action the agent takes consumes Flex Credits. On the resolution meter, a finished conversation costs 400 credits, which is $2.00 at list price, no matter how many actions or tokens it took.
+
+The published test for a resolution is deterministic, not a language model's opinion of quality [^3]. A session counts when it runs at least two turns between the customer and the agent, and the final feedback is not explicitly negative. It also has to end without escalation, or end with positive feedback.
+
+Actions and Data 360 queries inside a resolved session are included rather than billed again. Unresolved sessions are not billed at all.
+
+Run the arithmetic on a support flow that takes 30 standard actions. Action billing comes to 600 credits, or $3.00. Resolution billing comes to $2.00, if the customer answers one feedback prompt and does not escalate.
+
+The gap widens as the agent gets more capable, because the action meter charges for the searching and the resolution meter charges for the answer.
+
+That makes the billing mode an architecture decision rather than a settings toggle. Resolution billing suits a flow with a clear outcome and a customer who will answer one question at the end.
+
+Action billing suits routing, research and hand-off work, where the step count is unknown and no single outcome is the finish line. The switch lives in the agent script, so a pricing decision can be reviewed in a pull request.
+
+One management consequence follows. A resolution is the first billing unit in this stack that exists only if the agent finished the job.
+
+That turns the definition of finished into a line item, so a team that never wrote an acceptance criterion for its agent now needs one, because the invoice will use it.
+
+![Two billing modes for one agent: pay per action, or pay two dollars per resolved session that clears three published conditions.](</diagrams/state-of-the-stack-december-2026/2-two-billing-modes.png>)
+
+## Move the rules outside the model
+
+AWS spent re:Invent making a related argument in a different medium.
+
+Greenlight, announced December 1 in preview, takes policies written in ordinary language, turns them into deterministic rules, and enforces them outside the agent, checking every action before it runs [^4].
+
+The placement is the design. A prompt is a request, and nobody can prove that a probabilistic system followed one. A rule the agent can read is a rule the agent can be argued out of.
+
+Greenlight leans on automated reasoning, the technique AWS already runs against IAM Access Analyzer and S3 Block Public Access. It finds gaps and conflicts inside the rule set itself, including access combinations that would permit an action nobody intended.
+
+Approved rules deploy to AgentCore Gateway and Strands, and the service is available as a Kiro power and a plugin for Claude Code and Codex [^4].
+
+Two supporting pieces make the boundary usable [^5]. IAM for agents gives each agent an identity of its own, built on existing roles, so the audit trail names the agent instead of the person whose credentials it borrowed.
+
+Bedrock Gateway puts a dollar budget on a user, group or IAM role and stops a request before it reaches a model. Every change to a limit lands in CloudTrail, and each response reports the budget remaining.
+
+Smart routing, in the same gated preview, sends each request to the best-fit model in a family. AWS puts the saving at up to 50 percent lower cost at comparable quality in early results [^6].
+
+The fourth piece changes accuracy rather than safety. AWS Context went generally available on December 1 with free graph creation for supported data services [^7].
+
+It maps how a company's data connects, inherits IAM permissions so an agent sees only what its user may see, and traces each answer back to its source.
+
+BBVA tested it on default risk in loan processing. The bank reported accuracy rising from 54 percent to 89 percent in early testing, and 97 percent after corrections.
+
+That is a business rules layer, which is roughly what a prompt was pretending to be.
+
+![Where the control sits: identity, enforced rules, a dollar budget, then the model, then the audit trail. Only the model step is probabilistic.](</diagrams/state-of-the-stack-december-2026/3-check-outside-the-agent.png>)
+
+## Nine days of models, then a pause
+
+Model releases arrived in a cluster. Anthropic shipped Claude Fable 5.2 on November 9 at $8 per million input tokens and $40 output, roughly 30 percent faster than 5.1 [^8].
+
+Google made Gemini 4 Carbon generally available on November 10, shipped Hydrogen on the 12th, and added Neon on the 18th at $3 and $15, reporting 32 percent lower cost per task than Carbon [^9].
+
+OpenAI shipped GPT-6.2 Astra and Sol on the 17th: $8 and $40 for the frontier tier, $2 and $10 for the everyday one. Astra sits 20 percent below GPT-6 Astra on input and output, and 60 percent below it on cached input [^10].
+
+The spread inside a single vendor is the number to carry into a budget conversation. Anthropic's current line runs from Haiku 5.5, priced from $0.10 and $0.50, through Sonnet 5.5 at $2 and $10 and Opus 5.5 at $4 and $20, up to Fable 5.2 at $8 and $40 [^11].
+
+That is an 80-fold difference in output price inside one vendor's present generation. Routing each call to the tier that can finish it became the largest lever in an AI budget, which is why the platform vendors shipped routers of their own in the same month [^6].
+
+Then the direction reversed. On November 30, Dario Amodei wrote that Anthropic had delayed pretraining of its next frontier model by at least six weeks, from November to January [^12].
+
+The stated reasons were weight security and alignment quality. The company also paused general frontier releases until its misuse classifiers improve, and said it would extend the delay if it was not satisfied in January.
+
+No incident prompted the decision. A company chose a calendar.
+
+Both facts belong in one plan. A price ladder means the model is swappable. A pause means the swap has a schedule, and the top of the ladder may not refresh when a roadmap assumed it would.
+
+Treat each model as a component with a version, a price and a release cadence. Keep a tested fallback for every tier you depend on, and re-run the router when a vendor reprices. The cache side of that switch is in our [note on KV cache aware routing](/field-notes/kv-cache-aware-routing-prefix-reuse-2026).
+
+![Nine days of launches and their list prices, from Claude Fable 5.2 to Gemini 4 Neon. One vendor line spans eighty times.](</diagrams/state-of-the-stack-december-2026/4-model-ladder.png>)
+
+## The framework got a second runtime
+
+Next.js 16.5, released December 2, moved work out of the JavaScript runtime. The release adds experimental Go route handlers: a `route.go` file beside your TypeScript routes, compiled into a binary.
+
+In Vercel's benchmark of a production workload across 200 requests, cumulative active CPU fell from 23.412 seconds to 4.546, an 81 percent cut [^14]. Turbopack's cold compile is about 4.2 times faster than 16.4.6 and uses 38 percent less peak memory [^13].
+
+Two quieter changes matter as much to a delivery schedule. Functions marked `use cache: remote` can reuse their cache entries across deployments when their code and dependencies have not changed.
+
+An unrelated deploy no longer resets every remote cache. And `next upgrade --ci` sets up a GitHub Actions workflow in which a coding agent performs the upgrade and opens the pull request.
+
+The framework now ships its own maintenance path for the agents writing against it [^13].
+
+The numbers behind that choice sit in the same release. Vercel reports agent-driven deployments rising from 3 percent of its traffic at the start of 2026 to 60 percent in November.
+
+It reached its first billion deployments in ten years, and the next 1.5 billion in ten months [^14]. Build tools are being tuned for a machine that checks out fresh, builds and discards the container.
+
+Figma moved the same boundary one layer up. Its agent arrived in FigJam and Slides on November 23 [^15].
+
+Guidelines can now attach to a published library, so the agent receives that library's rules automatically whenever someone prompts with it [^16]. Guidelines are how taste becomes a file a machine reads.
+
+The meter arrived in the same layer: code layers were free on paid plans through November 4, and after that every code layer task draws AI credits [^16].
+
+Delivery closed a gate of its own on December 1. Live instructor-led training now counts toward the PMP 35-hour requirement only when a PMI Authorized Training Partner, a China REP or an accredited academic program delivers it.
+
+On-demand training is unchanged, and hours earned before December 1 still count [^17].
+
+![Same app, two runtimes: the Node route burned 23.412 seconds of CPU across 200 requests, the compiled Go route 4.546, 81 percent less.](</diagrams/state-of-the-stack-december-2026/5-where-the-route-runs.png>)
+
+## Write down what done means before you build
+
+Read the month as one instruction. Every control surface that shipped needs a sentence that exists before the work starts.
+
+A resolution needs a definition of resolved that a customer will answer. A Greenlight rule needs a policy a machine can prove. A budget needs a number and an owner.
+
+A design rule needs a line in a file attached to the library. A route needs a language chosen for its cost.
+
+The teams that get value from November will not be the ones that adopt the most new services. They will be the ones that already had those definitions written down, so a platform could enforce them on day one.
+
+Three things to do this month:
+
+1. Inventory the meters. List every agent, every model tier it calls and every platform that bills for it, then put a monthly figure and an owner beside each one. The 2 and 20 credit agent actions are unmetered today, which is exactly when the inventory costs the least.
+2. Put a deterministic check in front of your highest-risk action. Pick the action that moves money, data or access, write the rule in plain language, and enforce it outside the model rather than in the prompt.
+3. Pin and date every model you run. Record the version, the price, the fallback tier and the date you last confirmed all three, then re-check the fallback when a vendor pauses or reprices.
+
+What we are watching into January: whether Salesforce gives the 30-day notice that starts agent action metering, whether Anthropic's pretraining begins on schedule, and whether the December Next.js releases treat Go routes as an experiment or the start of a default.
+
+<KeyTakeaways>
+
+- The control moved out of the prompt. AWS enforces rules, budgets and identity outside the agent, and Salesforce now bills the outcome of a session rather than the steps inside it.
+- Price and calendar both became planning inputs. One vendor line spans an 80-fold spread on output, and the frontier paused on purpose for the first time this year.
+- The work in December is definitional. Write the resolution, the rule, the budget and the fallback down, because a platform can only enforce what is legible to it.
+
+</KeyTakeaways>
+
+[^1]: Salesforce, "Flex Credits Rate Card," updated December 2, 2026. The Salesforce Platform agent action multipliers (2 and 20 credits for third-party agents) and the footnote that they stay unmetered until 30 days after written notice. The November 30 edition of the same card still listed Headless Platform Interaction as TBA. [salesforce.com](https://www.salesforce.com/en-us/wp-content/uploads/sites/4/assets/pdf/Flex-Credits-Rate-Card-12.2.26.pdf) and [salesforce.com](https://www.salesforce.com/en-us/wp-content/uploads/sites/4/assets/pdf/agentforce/Flex-Credits-Rate-Card-11.30.26.pdf)
+
+[^2]: Salesforce Help, "Pay Per Resolution for Your Agentforce Service Agent," Winter '27 release notes, available on a rolling basis from the week of November 9, 2026. Opt-in resolution billing, the equal credit cost per resolution, and the billing mode set from Agentforce Builder or the agent script. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_agentforce_asa_resolutions.htm&release=264&type=5)
+
+[^3]: Salesforce Help, "Agentforce Self-Service Billing Models." The three published conditions for a billable resolution, and the note that actions and Data 360 queries inside a resolved session are included rather than billed separately. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=experience.agentforce_self_service_billing_models.htm&type=5)
+
+[^4]: AWS, "AWS Greenlight (Preview)," December 1, 2026. Rules enforced outside the agent with deterministic checks before every action, automated reasoning over gaps and conflicts, the Kiro power and Claude Code and Codex plugins, and the seven preview Regions. [aws.amazon.com](https://aws.amazon.com/about-aws/whats-new/2026/12/aws-greenlight-preview/)
+
+[^5]: AWS News Blog, "AWS builds for more ambitious agents," December 1, 2026. IAM for agents and the identity it gives each agent, alongside Greenlight. [aws.amazon.com](https://aws.amazon.com/blogs/aws/aws-builds-for-more-ambitious-agents/)
+
+[^6]: Amazon, "New cost controls and smart routing in Amazon Bedrock," December 1, 2026. Dollar budgets per user, group or IAM role, requests stopped before they reach a model, CloudTrail records of every change, budget remaining in each response, and smart routing at up to 50 percent lower cost in early results. [aboutamazon.com](https://www.aboutamazon.com/news/aws/amazon-bedrock-gateway-smart-routing-reduced-ai-costs)
+
+[^7]: Amazon, "AWS Context now generally available with free graph creation," December 1, 2026. Context graph creation and storage at no extra charge for supported services, IAM inheritance, per-answer traceability, and the BBVA accuracy figures of 54 percent, 89 percent and 97 percent. [aboutamazon.com](https://www.aboutamazon.com/news/aws/aws-context-launches-free-context-graph-creation)
+
+[^8]: Anthropic, "Claude Fable 5.2 and Mythos 5.2," November 9, 2026. Pricing at $8 and $40 per million tokens and generation up to 30 percent faster than Fable 5.1. [anthropic.com](https://www.anthropic.com/claude-fable-and-mythos-5-2)
+
+[^9]: Google, "Introducing Gemini 4 Neon," November 18, 2026: $3 per million input tokens, $0.15 cached, $15 output, and a one million token context window. "Introducing Gemini 4 Hydrogen," November 12, 2026. [blog.google](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/) and [blog.google](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/)
+
+[^10]: OpenAI, "Introducing GPT-6.2 Astra and Sol," November 17, 2026, and the API pricing page. Astra at $8 and $40 with a 20 percent discount on input and output against GPT-6 Astra and a 60 percent discount on cached input, Sol at $2 and $10. [openai.com](https://openai.com/index/introducing-gpt-6-2-astra-sol/) and [developers.openai.com](https://developers.openai.com/api/docs/pricing)
+
+[^11]: Anthropic, "Claude Fable 5.2" model overview. The current tier list and pricing: Haiku 5.5 from $0.10 and $0.50, Sonnet 5.5 at $2 and $10, Opus 5.5 at $4 and $20, Fable 5.2 at $8 and $40. [platform.claude.com](https://platform.claude.com/docs/en/models/fable-5-2/overview)
+
+[^12]: Dario Amodei, "We Must Pace the Frontier, Part 2," November 30, 2026. Pretraining delayed at least six weeks from November to January for weight security and alignment, the pause on general frontier releases, and the condition that the delay extends if the results are not good enough in January. [darioamodei.com](https://darioamodei.com/post/we-must-pace-the-frontier-part-2)
+
+[^13]: Next.js, "Next.js 16.5," December 2, 2026. Cold compile about 4.2 times faster and 38 percent less peak memory against 16.4.6, cross-deployment caching for `use cache: remote`, the bundle report at build time, and `next upgrade --ci`. [nextjs.org](https://nextjs.org/blog/next-16-5)
+
+[^14]: Next.js, "Native Languages in Next.js," December 2026. Go route handlers, cumulative active CPU of 23.412 seconds against 4.546 over 200 requests, the single shared Go executable built at deploy, and Vercel's figures of 3 percent to 60 percent agent-driven deployments and 1.5 billion deployments in ten months. [nextjs.org](https://nextjs.org/blog/native-languages-in-nextjs)
+
+[^15]: Figma, "The Figma agent is now available in FigJam and Slides," November 23, 2026. [figma.com](https://www.figma.com/blog/introducing-figma-agent-in-figjam-and-slides/)
+
+[^16]: Figma Help, "What's new from Config India 2026." Guidelines attached to published libraries, code sources in closed beta, centralized design systems in preview, and code layers free on paid plans only through November 4, 2026, after which code layer tasks draw AI credits. [help.figma.com](https://help.figma.com/hc/en-us/articles/43663368947863-What-s-new-from-Config-India-2026)
+
+[^17]: Project Management Institute, "Project Management Professional (PMP) certification." From December 1, 2026, live instructor-led training counts toward the 35-hour requirement only when delivered by a PMI Authorized Training Partner, a China Registered Education Provider, or an eligible accredited academic program. [pmi.org](https://www.pmi.org/certifications/project-management-pmp)
