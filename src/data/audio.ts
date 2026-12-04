@@ -186,6 +186,7 @@ export const articleAudio: ArticleAudio[] = [
   { slug: "sse-vs-websockets-2026", voice: "af_heart", storagePath: "blog/sse-vs-websockets-2026/af_heart.mp3", timingsStoragePath: "blog/sse-vs-websockets-2026/af_heart.timing.json" },
   { slug: "stakeholder-management-delivery-bottleneck-2026", voice: "af_heart", storagePath: "blog/stakeholder-management-delivery-bottleneck-2026/af_heart.mp3", timingsStoragePath: "blog/stakeholder-management-delivery-bottleneck-2026/af_heart.timing.json" },
   { slug: "state-of-the-stack-august-2026", voice: "af_heart", storagePath: "blog/state-of-the-stack-august-2026/af_heart.mp3", timingsStoragePath: "blog/state-of-the-stack-august-2026/af_heart.timing.json" },
+  { slug: "state-of-the-stack-december-2026", voice: "af_heart", storagePath: "blog/state-of-the-stack-december-2026/af_heart.mp3", timingsStoragePath: "blog/state-of-the-stack-december-2026/af_heart.timing.json" },
   { slug: "state-of-the-stack-november-2026", voice: "af_heart", storagePath: "blog/state-of-the-stack-november-2026/af_heart.mp3", timingsStoragePath: "blog/state-of-the-stack-november-2026/af_heart.timing.json" },
   { slug: "state-of-the-stack-september-2026", voice: "af_heart", storagePath: "blog/state-of-the-stack-september-2026/af_heart.mp3", timingsStoragePath: "blog/state-of-the-stack-september-2026/af_heart.timing.json" },
   { slug: "stop-reason-output-budget-2026", voice: "af_heart", storagePath: "blog/stop-reason-output-budget-2026/af_heart.mp3", timingsStoragePath: "blog/stop-reason-output-budget-2026/af_heart.timing.json" },
