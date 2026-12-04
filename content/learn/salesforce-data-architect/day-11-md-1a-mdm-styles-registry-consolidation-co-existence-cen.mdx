@@ -18,6 +18,15 @@ The single idea that ties the whole lesson together is that the four styles form
 
 ![The four MDM styles form a centralization spectrum from registry to consolidation to co-existence to centralized, with the hub taking increasing authority from the source systems](</diagrams/day-11-md-1a-mdm-styles-registry-consolidation-co-existence-cen/1-centralization-spectrum.png>)
 
+<TLDR>
+
+- Order the four MDM styles from least to most invasive to source systems: registry, consolidation, co-existence, centralized.
+- Choose registry to map cross-system IDs without storing full attributes, and consolidation for a read-mostly analytics golden record that never writes back to sources.
+- Choose co-existence for bidirectional synchronization while source systems keep operating, backed by attribute-level survivorship and conflict rules.
+- Choose centralized only when source systems can be re-engineered to stop authoring master data and consume directly from the hub.
+
+</TLDR>
+
 ## Deep Dive
 
 ### Registry style: the cross-reference and the global id, nothing more
@@ -86,9 +95,56 @@ External IDs are how Salesforce participates in cross-system identity resolution
 
 The style choice maps cleanly onto whether Salesforce is the hub or a participant. When Salesforce is the hub, it plays centralized or co-existence, authoring or syncing the master it serves to other systems. When Salesforce is a participant, it plays registry or consolidation, contributing its record as one of several feeds to a hub elsewhere. [^1][^3] The honest test for whether Salesforce is truly the system of record is operational: when a customer calls to change a billing address, is it updated in Salesforce first with sync to SAP, or in SAP first with sync to Salesforce? The system updated first is the authoritative one. [^3]
 
+![Salesforce in an MDM design: as a participant it plays registry or consolidation and contributes its record to a hub elsewhere; as the hub it plays centralized or co-existence and serves the master to other systems. Matching and duplicate rules, external ID upsert, and a canonical Account and Contact model are how it takes part, and the operational test is which system is updated first when a billing address changes](</diagrams/day-11-md-1a-mdm-styles-registry-consolidation-co-existence-cen/4-salesforce-hub-or-participant.png>)
+
 ### Hierarchy management across every style
 
 Hierarchy management is part of the MDM consideration set in every style, not a separate feature you add later. You must model parent-child relationships consistently, deciding whether a given entity has a single parent hierarchy or multiple hierarchies, and keep them in sync when the source systems disagree. [^1] The Account hierarchy on Salesforce, the parent-child Account relationships across subsidiaries and parent companies, is a high-value starting point, and you make it durable with a clean external ID strategy that maps to the ERP party model. [^3] When each source carries a different view of how companies relate, the MDM layer, whatever its style, is what reconciles those trees into one that every downstream system can rely on. [^1][^3]
+
+**MDM implementation styles along the centralization spectrum**
+
+| MDM style | What the hub stores | Data flow direction | Impact on source systems | Best fit |
+| --- | --- | --- | --- | --- |
+| Registry | Cross-reference IDs and global identifier only | Sources keep owning attributes; hub links views | Minimal; sources stay unchanged | Regulated or multi-system identity mapping |
+| Consolidation | Cleansed, golden master record in hub | One-way pull from sources into hub | Low; sources keep operating without hub write-back | BI, analytics, and reporting golden views |
+| Co-existence | Golden master attributes alongside source copies | Bidirectional sync between hub and sources | Moderate; sources accept hub updates and conflict rules | Most enterprises synchronizing active CRM and ERP |
+| Centralized | Authoritative master record authored in hub | Hub authors; sources read or request changes | High; requires re-engineering source creation workflows | Greenfield or tightly governed single-truth domains |
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Assess latency, source changeability, and governance maturity">
+
+Determine whether sources can accept writes from a hub, how fresh operational reads must be, and whether stewards can govern conflict resolution.
+
+</Step>
+
+<Step title="Select the target style on the spectrum">
+
+Match analytics-only read-back constraints to consolidation, identity-only linking to registry, bidirectional active systems to co-existence, and full hub authorship to centralized.
+
+</Step>
+
+<Step title="Anchor cross-system identity with External IDs">
+
+Establish global identifiers and Salesforce External ID fields so records across CRM, ERP, and billing reconcile deterministically via upsert and cross-reference keys.
+
+</Step>
+
+<Step title="Define survivorship, ownership, and hierarchy rules">
+
+Set attribute-level system-of-record ownership, merge survivorship rules, and consistent parent-child account hierarchy reconciliation before enabling sync.
+
+</Step>
+
+<Step title="Align Salesforce as hub or participant">
+
+Configure duplicate and matching rules for point-of-entry hygiene, and integrate dedicated MDM tooling where probabilistic cross-system matching is needed.
+
+</Step>
+
+</Steps>
 
 ## Configuration walkthrough
 
@@ -100,7 +156,9 @@ Work the choice as an architect would, in five steps.
 4. For co-existence, enable bidirectional sync and define which side wins on each attribute, and model survivorship so merges keep the right value. [^1][^4] Publish the hub's mastered values back to the sources and make the hub accept their edits in return, with conflict rules in place before you switch it on. [^5]
 5. For centralized, make the hub, whether Salesforce or an external MDM tool, the author of master records and configure the source systems to consume them through integration. [^1][^3] This is the step that demands application change, so confirm the sources can be modified to read, not author, master data. [^1]
 
-## Exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 Three traps account for most of the missed questions in this requirement, and the design of the exam is built around them.
 
@@ -110,9 +168,11 @@ Second, do not assume registry style copies attributes. Registry stores the cros
 
 Third, do not recommend centralized when the source systems cannot be changed to consume hub-authored data. [^1] Centralized requires application change, and if the ERP cannot be re-engineered to read from the hub, centralized is not viable; co-existence or consolidation is. [^1][^5]
 
-![Three exam traps in requirement md-1a: not calling consolidation centralized, not assuming registry copies attributes, and not recommending centralized when the source systems cannot be changed](</diagrams/day-11-md-1a-mdm-styles-registry-consolidation-co-existence-cen/4-exam-traps.png>)
+</Callout>
 
-## Try it
+![Three exam traps in requirement md-1a: not calling consolidation centralized, not assuming registry copies attributes, and not recommending centralized when the source systems cannot be changed](</diagrams/day-11-md-1a-mdm-styles-registry-consolidation-co-existence-cen/5-exam-traps.png>)
+
+## Try It
 
 Work these on paper before you reach for Setup.
 
@@ -122,7 +182,18 @@ Second, test the co-existence definition. State, in your own words, the two true
 
 Third, arrange and defend the spectrum. Put the four styles in order from least to most invasive to the source systems: registry, consolidation, co-existence, centralized. [^1] For each boundary, name the new capability the next style adds to justify the jump in invasiveness, identity only to a reporting hub, then to bidirectional write-back, then to hub authorship. [^1][^2]
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- The four MDM styles form a centralization spectrum from least to most invasive: registry, consolidation, co-existence, and centralized.
+- Registry stores only cross-reference IDs without full attributes, whereas consolidation builds a read-mostly analytics golden record without pushing changes back to sources.
+- Co-existence enables bidirectional sync while sources keep operating and requires attribute-level ownership and conflict rules; centralized requires source systems to consume hub-authored data.
+- Salesforce participates via External IDs, canonical Account and Contact structures, duplicate/matching rules, and hierarchy reconciliation regardless of whether it acts as hub or participant.
+
+</KeyTakeaways>
+
+## What's next
 
 You can now take an MDM scenario and place it on the centralization spectrum: registry for identity mapping without attribute storage, consolidation for a read-mostly analytics hub, co-existence for bidirectional flow that keeps sources running, and centralized for full hub authorship and the most application change. [^1][^2] You can also justify the choice against latency, source-write acceptance, governance maturity, source data quality, and integration cost, and you can map any style onto whether Salesforce plays the hub or a participant. [^1][^3]
 

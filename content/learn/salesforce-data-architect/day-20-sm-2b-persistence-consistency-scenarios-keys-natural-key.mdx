@@ -16,7 +16,18 @@ This is the persistence layer, and it sits above the validation controls. You ca
 
 The exam frames this requirement as: given a customer scenario, recommend techniques that persist data consistently, including the design of keys (surrogate vs natural), idempotent write patterns, and upsert as the core integration persistence pattern.[^1] Every question in this domain is a scenario where something went wrong with identity and the architect who picked the right key and the right write pattern wins. This lesson gives you the decision framework.
 
-## Surrogate keys versus natural keys: the identity question
+<TLDR>
+
+- Never use the Salesforce record Id as a cross-system identity because it is org-specific, regenerated on sandbox copies, and opaque to external systems.
+- Key integrations on immutable, unique External IDs rather than mutable natural values like email, using a composite `Source_Key__c` when multiple systems feed one object.
+- Use upsert on a unique External ID as the canonical idempotent write so partial-failure retries update existing rows rather than inserting duplicates.
+- Load parent records before children (or resolve parents via their External IDs in child lookups) and run scheduled reconciliation reports by source key and last-sync timestamp.
+
+</TLDR>
+
+## Deep Dive
+
+### Surrogate keys versus natural keys: the identity question
 
 Every record in every system needs an identity, something that says "this is the same record as before." Architects split identity into two families, and conflating them is how integrations go wrong.
 
@@ -30,7 +41,7 @@ The reason this distinction is load-bearing: a surrogate key guarantees uniquene
 
 The cleanest way to hold that intersection in your head is the exam's own vocabulary. The Salesforce record Id is the surrogate key. It is stable and unique, but it is not meaningful to external systems and it differs across orgs. A record for the same customer in a sandbox and in production gets a different Id, and a different Id in another Salesforce org entirely. So the one thing you cannot use to identify a record across systems is the thing Salesforce gives you by default. Any cross-system persistence must lean on a natural key that both systems understand.[^2]
 
-## Why the Salesforce Id is not cross-org identity
+### Why the Salesforce Id is not cross-org identity
 
 The single most dangerous assumption in integration design is treating the Salesforce record Id as a stable identity across systems. It is not, and the exam says so directly. Here is the failure chain, stated plainly.
 
@@ -42,7 +53,7 @@ This is exactly why external ID fields exist. An external ID is a custom field, 
 
 A quick note on type and reach: external ID fields are indexed, so selective filters on them run fast, and you are capped at a default of 25 external ID fields per object, requestable higher through a limit increase. They can be placed on custom text, number, or email fields. That index is what makes upsert lookups efficient even on large tables.[^3]
 
-## Idempotency: the property that makes re-runs safe
+### Idempotency: the property that makes re-runs safe
 
 With identity sorted, the next concept is the write pattern, and the word to know is idempotency. An operation is idempotent when repeating it produces the same end state as doing it once. Run the same upsert twice and you still have one record, updated twice, not two records. Run an insert twice and you have duplicates. That single property is the difference between a load you can trust to retry and a load that corrupts itself on the first accidental re-run.
 
@@ -52,7 +63,7 @@ Idempotency is a design decision you make at write time, not a property of the d
 
 ![Insert versus upsert on a re-run: when the same batch arrives again after a partial failure, an insert with no stable key creates a second record for the same identity, while an upsert keyed on the external ID matches and updates the existing record so the load converges instead of doubling](</diagrams/day-20-sm-2b-persistence-consistency-scenarios-keys-natural-key/2-insert-vs-upsert.png>)
 
-## Upsert: create-if-absent, update-if-present
+### Upsert: create-if-absent, update-if-present
 
 Upsert is the operation that combines insert and update into one call. For each incoming record, the platform looks up an existing record by a matching key. If it finds one, it updates that record. If it finds none, it inserts a new one. The matching key is either the Salesforce record Id or an external ID field you designate. When an external ID is the key, you can hand the platform the source system's identifier and let it decide, per row, whether this is a new record or a known one.[^2][^4]
 
@@ -60,7 +71,7 @@ The mechanics in Data Loader: your CSV carries a column of external ID values, y
 
 Upsert inherited a real design constraint: if the external ID you key on is not unique in the org, the load fails for those rows. The platform cannot decide which of two records with the same key to update, so it errors instead of guessing. This is the coupling between the two ideas: idempotent upsert only behaves predictably when the key it matches against is guaranteed unique. Marking the external ID unique closes that gap and makes the pattern safe.[^3][^4]
 
-## The mutable-key trap: when a natural key changes
+### The mutable-key trap: when a natural key changes
 
 Here is the subtle failure that trips even experienced architects, and it is the exam trap delivered several ways. Idempotency assumes the key is stable. If the natural key you chose as the external ID can change, your idempotent upsert silently becomes a duplicate factory.
 
@@ -72,7 +83,7 @@ The rule that prevents this: keys should be immutable where possible, and when y
 
 This is where the split between a stable natural key and a mutable one becomes an architect's call. Email is a natural key, but a bad external ID because it changes. A source-system record Id (the ERP's internal identifier) is also a natural key, from Salesforce's point of view, but it is the stable-choice. Choose the immutable one.
 
-## Composite keys for multi-source consistency
+### Composite keys for multi-source consistency
 
 Once more than one system feeds the same object, a single natural key often no longer uniquely identifies a record, because two source systems may use overlapping or conflicting identifiers. The answer is a composite key: a combination of fields that together uniquely identify a record across all the integrated systems.
 
@@ -84,7 +95,7 @@ Why composite keys matter for the exam: the moment a scenario says "data comes f
 
 ![Composite source key preserves identity across multiple systems: an EHR, an ERP, and a lab each map a source-code plus source-record-id value into a single unique Patient_Source_Key__c external ID, so the same source id from two systems yields two distinct records, each owned by its own source](</diagrams/day-20-sm-2b-persistence-consistency-scenarios-keys-natural-key/4-composite-source-key.png>)
 
-## Referential ordering: parents before children
+### Referential ordering: parents before children
 
 Keys and idempotent writes solve record identity. A second class of consistency failure comes from relationships: you persist an Account and its Contacts, and the Contacts need to point at the Account, but the Account does not exist yet when the Contacts land. This is the referential-ordering problem, and it is the third exam trap.
 
@@ -94,7 +105,9 @@ There are two ways to resolve the parent. The direct way is two sequential loads
 
 The failure to avoid: loading children before their parents exist, which produces relationship-resolution errors or, worse, child records attached to no parent. Ordering is not a chore; it is part of consistency. A graph is only persisted consistently when you persist its roots first.
 
-## Persisting consistency requires a re-runnable, reconcilable design
+![Parent-first referential ordering: loading a Contact before its Account exists fails to resolve the lookup and leaves a child attached to no parent, while upserting the Account on its external ID first lets the Contact resolve on load, whether the parent is matched by a captured Salesforce Id or directly by the external key in the child lookup](</diagrams/day-20-sm-2b-persistence-consistency-scenarios-keys-natural-key/5-parent-first-ordering.png>)
+
+### Persisting consistency requires a re-runnable, reconcilable design
 
 Keys and ordering make the load correct. What makes it durable is designing the load so it can be re-run, reconciled, and audited after the fact. This is the layer the exam rewards when it asks you to recommend a complete persistence design rather than a single mechanism.
 
@@ -102,7 +115,7 @@ The load-bearing habit is to record the source key on the record itself. When ev
 
 Include reconciliation as the final step, not an afterthought. Run a periodic report against every integrated record keyed by source and last-sync, and compare it to what each source says it sent. The report surfaces two silent failures that upsert alone cannot catch: writes that never arrived, and writes that landed with the wrong values. Idempotency keeps re-runs safe, but reconciliation is what tells you whether a run actually happened at all.[^1]
 
-## Worked customer scenario
+### Worked customer scenario
 
 Put all five ideas together with a concrete case. A healthcare CRM integrates with three source systems: an EHR that owns patients, an ERP that owns billing accounts, and a lab system that owns test orders. Each system identifies a patient differently, and the org is seeing duplicate patients every time a nightly sync re-runs after a partial failure.
 
@@ -112,7 +125,53 @@ The fix is a composite key, a unique flag, an upsert design, and correct orderin
 
 That single constellation, a stable immutable composite key, unique, upserted, ordered, and reconciled, is the persistence design the exam wants you to be able to propose from a scenario in one breath.
 
-## Configuration walkthrough, numbered
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Create unique External ID fields on target objects">
+
+Add an indexed custom External ID field marked Unique so deterministic matching prevents ambiguous or colliding keys.
+
+</Step>
+
+<Step title="Use a composite key for multi-source feeds">
+
+Populate a single field such as `Source_Key__c` with source system code plus source record ID so overlapping source numbers stay distinct.
+
+</Step>
+
+<Step title="Switch all retryable loads to upsert">
+
+Configure Data Loader and API integrations to upsert against the unique External ID so re-runs update existing rows instead of inserting duplicates.
+
+</Step>
+
+<Step title="Order loads parent-first">
+
+Upsert parent records before children, resolving child lookups either with captured parent Salesforce Ids or directly via the parent's External ID.
+
+</Step>
+
+<Step title="Schedule periodic reconciliation">
+
+Run scheduled reports grouped by source key and last-sync timestamp to catch dropped writes, orphaned records, or stalled feeds.
+
+</Step>
+
+</Steps>
+
+**Persistence keys and write patterns compared**
+
+| Construct | Identity or Write Role | Architectural Rule and Watchout |
+| --- | --- | --- |
+| Salesforce Record Id (Surrogate) | Org-local unique row key | Never use across orgs or external systems; changes on sandbox copy |
+| Mutable Natural Key (Email) | Real-world business value | Unsafe as upsert key because value edits trigger duplicate inserts |
+| Immutable Source Key (External ID) | Cross-system deterministic key | Mark Unique so upserts stay unambiguous and indexed |
+| Composite Key (`Source_Key__c`) | Multi-source disambiguation | Combines source code and source ID when multiple systems feed one object |
+| Upsert plus Parent-First Ordering | Idempotent graph persistence | Makes retries safe and ensures parents exist before child lookups resolve |
+
+## Configuration Walkthrough: numbered steps
 
 Here is the field-and-load setup in the order you would build it.
 
@@ -126,7 +185,9 @@ Here is the field-and-load setup in the order you would build it.
 
 5. Add reconciliation. Build a report (or scheduled query) over the integrated records, grouped by source key and last-sync timestamp. Use it to detect drift: writes that were skipped, records whose source key got orphaned, or source systems that stopped syncing. Make reconciliation part of the run schedule, not a manual afterthought.[^1]
 
-## The three exam traps, avoided
+## Exam Traps
+
+<Callout kind="warning">
 
 The exam will present you with the failure modes and ask you to pick the prevention. All three are covered above, but restate them so you recognize them instantly.
 
@@ -136,11 +197,24 @@ Trap two, insert instead of upsert. Inserting with no stable key makes the load 
 
 Trap three, ignoring load ordering. Inserting children before their parents exist causes relationship-resolution failures, or child records that cannot attach to their parent. Prevention: parent-first, with the parent resolved by its external ID in the child lookup where possible.
 
-## Try it for yourself
+</Callout>
+
+## Try It
 
 In a sandbox or scratch org, add a custom text field to Account, mark it as an external ID and unique. Create two test Accounts, then run an upsert from Data Loader keyed on that field with a CSV that repeats the same external key twice. Confirm the second run updates, not duplicates, the existing records, and that a second run of both rows converges to the same two Accounts.
 
 Then reproduce trap one. Change the external key of one Account and re-upsert. The changed key inserts a new Account instead of updating the old one, which is exactly why a mutable key is dangerous. Finally, model a parent-child mismatch: attempt to load Contacts before their Account exists and observe the relationship error, then correct the order and confirm the load succeeds. Each experiment teaches the concept better than reading about it.[^2][^3]
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Treat the Salesforce record Id as an org-local surrogate only, and anchor cross-system identity on stable, immutable External IDs.
+- Prevent key drift and multi-source collisions by choosing immutable source identifiers or a composite `Source_Key__c` marked Unique.
+- Make every retryable integration write an idempotent upsert keyed on a unique External ID so partial-failure retries converge without duplicating records.
+- Enforce parent-first load ordering (resolving parents via External IDs when possible) and run periodic source-key reconciliation reports to catch silent sync drift.
+
+</KeyTakeaways>
 
 ## What's next
 

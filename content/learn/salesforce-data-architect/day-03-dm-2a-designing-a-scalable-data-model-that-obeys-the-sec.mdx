@@ -14,6 +14,15 @@ A data model and a security model are not two things. On Salesforce they are one
 
 Day one gave you the relationship decision: master-detail or lookup. Day three reveals what that decision really bought. Master-detail hands the child's ownership and sharing to the parent. Lookup lets the child keep its own owner. The moment you pick one, you have also picked who can see the child, whether configurable sharing rules will be needed, and how much sharing recalculation the org will pay for. [^2][^3] This lesson makes that connection explicit, then teaches the scalable shape: private by default, opened by a small number of rules, with shallow roles and a model that lets field-level security apply cleanly.
 
+<TLDR>
+
+- Set Organization-Wide Defaults as private as the business allows, then open access upward and outward with a small number of rules.
+- Use master-detail when a child must mirror parent visibility with zero sharing rules, and lookup when a child needs independent ownership or visibility.
+- Remember the role hierarchy grants upward visibility only, never lateral peer access or cross-branch visibility.
+- Keep role hierarchies shallow, minimize criteria-based rules and team entries, and isolate Experience Cloud external access with sharing sets.
+
+</TLDR>
+
 ## Deep Dive
 
 ### The sharing stack starts with OWD and opens upward
@@ -48,6 +57,9 @@ What it does not do is what trip candidates up. It does not grant lateral visibi
 
 The quiz in this lesson tests exactly this. A sales org wants a private baseline but needs a manager to see records owned by people below them across two business units. The mechanism is the role hierarchy, which grants upward visibility to managers. Public read/write OWD would destroy the private baseline. A "share with peers" rule addresses the wrong target. And territory management is an alternative for a different class of scenario, not the only mechanism for manager visibility. [^5][^6]
 
+![Role hierarchy directions: access flows upward from a rep's records to the manager above them in the branches that roll up to their role, peers under the same manager cannot see each other's records, and branches outside a user's own hierarchy path stay closed, so lateral access needs a sharing rule, an account team, or territory management, and a queue-owned record loses hierarchy access entirely](</diagrams/day-03-dm-2a-designing-a-scalable-data-model-that-obeys-the-sec/4-role-hierarchy-directions.png>)
+
+
 ### Sharing cost grows with hierarchy depth and rule count
 
 Scalable sharing is not just correct access. It is cheap access, because every access decision has a maintenance cost that scales with the shape. The platform recalculates sharing in response to changes, and the amount of work in a recalculation depends on how deep the hierarchy is and how many rules, teams, and ownership changes there are. [^4]
@@ -68,13 +80,59 @@ Several more controls belong in a scalable model. Field-level security (FLS) con
 
 Implicit sharing is the final piece, and it is important because it silently overrides OWD in specific directions. Parent-to-child and child-to-parent sharing, read-only, grant implicit access in certain object pairs, such as Case and Contact, regardless of OWD. Portal implicit sharing similarly grants external users access to records related to their shared records. [^2] Knowing where implicit sharing already grants access is essential to predicting what users actually see, because it operates underneath the baseline you set and can surprise you when a child object seems more open than its OWD suggests. [^2]
 
-## Worked Example
+### Worked Example
 
 A service organization must share case records. Managers need to see every case owned by agents below them, across two support teams. Agents must not see each other's cases. The designer picks a private OWD as the baseline, a shallow role hierarchy with the two support teams under one manager role, and no per-case rules, because upward visibility handles the manager requirement natively. [^4][^6]
 
 Then the same org adds partner organizations. Partner users must see only the accounts they own through a lookup on their Experience Cloud user record, at high volume. The designer adds external OWD separately from internal, and a sharing set bound to the lookup relationship so each partner sees its related records without a rule per partner. [^7][^8]
 
 The model obeys the sharing model because the sharing model was designed first: baseline chosen, hierarchy shaped to access, internal rules minimal, external access isolated. No defensive rules, no public default, no unbounded recalculation.
+
+**Sharing mechanisms and their scaling behavior**
+
+| Mechanism | Access direction | Relationship dependency | Primary scaling constraint |
+| --- | --- | --- | --- |
+| Organization-Wide Defaults (OWD) | Baseline floor per object | Controlled by Parent requires master-detail | Wide-open baselines prevent selective restriction |
+| Role hierarchy | Upward only to managers in branch | Requires user Owner (not queues) | Deep hierarchies increase recalculation hops |
+| Sharing rules (owner / criteria) | Lateral or cross-branch opening | Requires child Owner (not MD detail) | High rule counts slow ownership and data changes |
+| Account and opportunity teams | Record-level cross-branch collaboration | Tied to specific parent records | Each team member adds a shared-access row |
+| Experience Cloud sharing sets | External portal user to related records | Lookup on portal User to target record | Designed for high-volume partner access without per-partner rules |
+
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Lock down the OWD baseline">
+
+Set internal Organization-Wide Defaults as private as the business allows for every object before adding exceptions.
+
+</Step>
+
+<Step title="Align relationships to ownership needs">
+
+Choose master-detail where children inherit parent visibility, and choose lookup where children need independent owners, queues, or sharing rules.
+
+</Step>
+
+<Step title="Shape a shallow role hierarchy">
+
+Model manager visibility with a shallow role tree tuned to record access rather than mirroring every layer of the corporate org chart.
+
+</Step>
+
+<Step title="Add minimal opening rules and permission bundles">
+
+Introduce only necessary sharing rules for lateral access, and package field-level security cleanly using permission sets and permission set groups.
+
+</Step>
+
+<Step title="Configure separate external defaults and sharing sets">
+
+Set external OWD independently for Experience Cloud users and bind a sharing set to the portal user lookup for scalable partner visibility.
+
+</Step>
+
+</Steps>
 
 ## Configuration Walkthrough
 
@@ -88,15 +146,30 @@ Run this in a sandbox as you read to feel how the stack orders.
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: assuming the role hierarchy grants lateral access.** It grants upward visibility to managers and downward visibility is not a thing, but it never grants peer or cross-branch visibility. [^5][^6] When a scenario needs peers to see each other, or managers to see across business units outside their path, the role hierarchy is the wrong tool and a sharing rule, team, or territory is the right one. [^6]
 
 **Trap two: building on a public-write baseline.** Setting OWD to Public Read/Write and then trying to restrict with many rules inverts the scalable pattern. [^2][^4] The design that scales is a private baseline plus a small number of opening rules, stated as private by default, open by exception. Wide-open plus restrictive is hard to audit and expensive to maintain.
 
 **Trap three: forgetting who master-detail makes the owner.** Master-detail children inherit the parent's owner and sharing, so choosing MD over lookup silently changes who can see child records. [^2][^3][^5] If the child should be visible wherever the parent is visible with no rules, master-detail is the answer. If the child must be visible independently of the parent, master-detail boxes you in and lookup plus rules is the answer.
 
+</Callout>
+
 ![Decision table mapping each visibility requirement to the mechanism that delivers it, from manager upward visibility through the role hierarchy, to lateral access needing a sharing rule, team or territory, master-detail for a child visible exactly where its parent is, lookup plus rules for the opposite, and external defaults with a sharing set for partner users](</diagrams/day-03-dm-2a-designing-a-scalable-data-model-that-obeys-the-sec/3-mechanism-decision-tree.png>)
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Scalable Salesforce security follows private-by-default OWD opened with a small number of targeted rules, never wide-open defaults with restrictive workarounds.
+- Relationship choice dictates ownership: master-detail children inherit parent access with no extra rules, whereas lookup children retain an Owner field for independent sharing.
+- Role hierarchies grant upward visibility only, and keeping them shallow alongside sparse criteria rules and teams minimizes sharing recalculation cost.
+- External Experience Cloud users have separate OWD and scale cleanly via relationship-driven sharing sets rather than per-partner sharing rules.
+
+</KeyTakeaways>
+
+## What's next
 
 You can now read the sharing model as a consequence of design: start from OWD, open with a few rules, keep the hierarchy shallow, isolate external access, and let ownership do the work that relationships already decided. Lesson 4, Data-model scenarios given security/sharing constraints, flips this around. Where today you learned the mechanisms, lesson 4 hands you a customer scenario with specific security and sharing constraints and asks you to recommend a data model that satisfies them, working backward from who must see what, through OWD and hierarchy and rules, to the relationship choice. It is the first lesson that tests the whole process as a scenario, which is how the exam asks it.
 

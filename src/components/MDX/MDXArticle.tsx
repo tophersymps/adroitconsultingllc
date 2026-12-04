@@ -22,6 +22,7 @@ import {
   dropFootnoteSection,
   renameFootnoteHeading,
 } from "@/components/MDX/footnote-plugins";
+import { unwrapImageParagraphs } from "@/components/MDX/image-paragraph-plugins";
 
 export type MDXArticleProps = {
   /** MDX body (frontmatter already stripped + citations linkified). */
@@ -63,8 +64,12 @@ export default async function MDXArticle({
       remarkPlugins: [remarkGfm.default],
       rehypePlugins:
         sources === "split"
-          ? [renameFootnoteHeading, dropFootnoteSection]
-          : [renameFootnoteHeading],
+          ? [
+              renameFootnoteHeading,
+              unwrapImageParagraphs,
+              dropFootnoteSection,
+            ]
+          : [renameFootnoteHeading, unwrapImageParagraphs],
     },
   };
 
