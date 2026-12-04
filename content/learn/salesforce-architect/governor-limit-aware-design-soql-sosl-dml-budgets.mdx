@@ -18,7 +18,7 @@ Get the arithmetic right and limit exceptions stop being surprises. They become 
 
 - Track **statement meters** (100 synchronous SOQL queries, 200 async; 150 DML statements; 20 SOSL searches) separately from **row meters** (50,000 SOQL rows; 10,000 DML rows; 2,000 SOSL records per query), because single-record loops exhaust statements long before rows.
 - Budget for the **entire transaction**, not just your trigger: triggers, record-triggered Flows, rollup summaries, and uncertified managed packages all spend from one shared pool, while only certified AppExchange packages get separate per-namespace pools.
-- Moving to async doubles SOQL and CPU limits (except Scheduled Apex, which stays on synchronous limits) but leaves DML statements (150) and DML rows (10,000) unchanged; use Custom Metadata Types when automation reads configuration on every save so query cost drops to zero.
+- Moving to async doubles SOQL (100 to 200) and raises CPU time to 60,000 ms (except Scheduled Apex, which stays on synchronous limits) but leaves DML statements (150) and DML rows (10,000) unchanged; use Custom Metadata Types when automation reads configuration on every save so query cost drops to zero.
 
 </TLDR>
 
@@ -101,8 +101,8 @@ Certified managed packages are the exception that helps: a security-reviewed App
 
 The higher async numbers are real, and they do not apply everywhere a developer assumes.[^1]
 
-- Asynchronous Apex gets 200 SOQL queries, 12 MB of heap, and 60,000 milliseconds of CPU. It does not get more rows: DML stays at 150 statements and 10,000 rows, SOQL stays at 50,000 rows, and SOSL stays at 20 queries per transaction.
-- Scheduled Apex runs asynchronously in feature terms but is governed by synchronous limits: 100 queries, 6 MB of heap, 10,000 milliseconds of CPU.[^1] That is the technical reason Lesson 37 insists a schedulable only starts a batch job or enqueues a queueable and exits.
+- Asynchronous Apex gets 200 SOQL queries, 25 MB of heap, and 60,000 milliseconds of CPU. It does not get more rows: DML stays at 150 statements and 10,000 rows, SOQL stays at 50,000 rows, and SOSL stays at 20 queries per transaction.
+- Scheduled Apex runs asynchronously in feature terms but is governed by synchronous limits: 100 queries, 10 MB of heap, 10,000 milliseconds of CPU.[^1] That is the technical reason Lesson 37 insists a schedulable only starts a batch job or enqueues a queueable and exits.
 - Bulk API and Bulk API 2.0 transactions use the higher of the synchronous and asynchronous limits for each metric.[^1] A Bulk API load is genuinely a different budget from a UI save.
 - Batch Apex resets the limits for each execution of a batch chunk, and a `start()` method returning a `QueryLocator` can scope up to 50 million records.[^1] The rows that matter for the chunk budget are the ones the `execute()` method touches, not the size of the locator.
 
@@ -271,8 +271,8 @@ Log and assert `Limits.getQueries()`, `Limits.getQueryRows()`, `Limits.getDmlSta
 
 | Execution context | SOQL & query rows | DML & SOSL budgets | Key planning rule |
 | --- | --- | --- | --- |
-| Synchronous Apex & Scheduled Apex | 100 SOQL; 50,000 query rows | 150 DML stmts; 10,000 DML rows; 20 SOSL | Scheduled Apex stays on sync limits (6 MB heap, 10,000 ms CPU), so enqueue async work and exit [^1] |
-| Asynchronous Apex (Future / Queueable) | 200 SOQL; 50,000 query rows | 150 DML stmts; 10,000 DML rows; 20 SOSL | Doubles SOQL and raises heap/CPU (12 MB / 60,000 ms), but gives zero extra DML capacity [^1] |
+| Synchronous Apex & Scheduled Apex | 100 SOQL; 50,000 query rows | 150 DML stmts; 10,000 DML rows; 20 SOSL | Scheduled Apex stays on sync limits (10 MB heap, 10,000 ms CPU), so enqueue async work and exit [^1] |
+| Asynchronous Apex (Future / Queueable) | 200 SOQL; 50,000 query rows | 150 DML stmts; 10,000 DML rows; 20 SOSL | Doubles SOQL and raises heap/CPU (25 MB / 60,000 ms), but gives zero extra DML capacity [^1] |
 | Batch Apex (`execute()` chunk) | 200 SOQL per chunk; 50,000 rows (`start()` `QueryLocator` up to 50M) | 150 DML stmts; 10,000 DML rows per chunk | Limits reset on every `execute()` chunk, isolating large data volumes into safe pieces [^1] |
 | Certified Managed Package pool | Separate 100 sync SOQL per namespace (11x cumulative cap) | Separate 150 DML stmts per namespace | Only security-reviewed AppExchange packages get separate pools; uncertified packages spend your org's pool [^1] |
 
@@ -284,7 +284,7 @@ Log and assert `Limits.getQueries()`, `Limits.getQueryRows()`, `Limits.getDmlSta
 
 3. An architect proposes a savepoint, update, rollback pattern inside a loop over 200 records. What is the cost, and when is the pattern defensible? *(Three DML statements per iteration, roughly 600 for the batch, against a 150 ceiling. Defensible only for a small number of records where per-record fault isolation is worth the statement cost, or when the loop moves to a batch chunk of a few records.)*[^1]
 
-4. A scheduled job needs 120 SOQL queries and reports them as fine because "async gets 200." What is wrong? *(Scheduled Apex is governed by synchronous limits: 100 queries, 6 MB heap, 10,000 ms CPU. The higher async numbers apply to future, queueable, and batch execution.)*[^1]
+4. A scheduled job needs 120 SOQL queries and reports them as fine because "async gets 200." What is wrong? *(Scheduled Apex is governed by synchronous limits: 100 queries, 10 MB heap, 10,000 ms CPU. The higher async numbers apply to future, queueable, and batch execution.)*[^1]
 
 5. An integration queries 60,000 rows in a single transaction and fails on the row meter. Which change fixes it: async, Bulk API, or Batch Apex? *(Async alone does not raise the 50,000 row ceiling. Bulk API uses the higher of the two limits per metric, and Batch Apex with a `QueryLocator` scopes far larger sets by resetting the budget per chunk. Picking between them depends on whether the result must return to the caller in one response.)*[^1]
 
@@ -299,7 +299,7 @@ Log and assert `Limits.getQueries()`, `Limits.getQueryRows()`, `Limits.getDmlSta
 <Callout kind="warning">
 
 - **Budgeting only for your own trigger.** Everything that fires during a save, including Flows, rollups, and uncertified packages, shares one transaction pool; leave deliberate headroom or the next small feature breaks production. [^1]
-- **Assuming Scheduled Apex receives async limits.** Scheduled Apex is governed by synchronous limits (100 SOQL, 6 MB heap, 10,000 ms CPU), so running heavy work directly in `execute()` fails early; enqueue a Queueable or start a Batch job instead. [^1]
+- **Assuming Scheduled Apex receives async limits.** Scheduled Apex is governed by synchronous limits (100 SOQL, 10 MB heap, 10,000 ms CPU), so running heavy work directly in `execute()` fails early; enqueue a Queueable or start a Batch job instead. [^1]
 - **Wrapping per-record updates in `Database.setSavePoint` and `Database.rollback`.** Each savepoint/rollback cycle spends three DML statements, which exhausts the 150-statement meter inside a loop; use `Database.insert(records, false)` for bulk partial success. [^1]
 - **Using SOSL for immediate "create then find" workflows.** SOSL queries a search index with indexing lag and caps results before permissions and filters apply; use selective SOQL on an indexed field when immediate post-commit lookup is required. [^4]
 
@@ -311,7 +311,7 @@ Log and assert `Limits.getQueries()`, `Limits.getQueryRows()`, `Limits.getDmlSta
 
 - Every Salesforce transaction is bounded simultaneously by statement meters (100/200 SOQL, 150 DML, 20 SOSL) and row meters (50,000 SOQL rows, 10,000 DML rows, 2,000 SOSL rows per search), plus the 3x aggregate subquery limit.
 - Transaction budgets belong to the entire save rather than a single class, so Flows, triggers, rollups, and uncertified managed packages share one pool while certified managed packages receive separate per-namespace pools.
-- Async execution doubles SOQL and CPU limits (except Scheduled Apex, which stays synchronous) without raising DML budgets, whereas Batch Apex resets limits on each `execute()` chunk.
+- Async execution doubles SOQL (100 to 200) and raises CPU time to 60,000 ms (except Scheduled Apex, which stays synchronous) without raising DML budgets, whereas Batch Apex resets limits on each `execute()` chunk.
 - Bulkified `Set<Id>` selectors returning `Map` lookups, Custom Metadata Types for zero-cost config reads, Query Plan selectivity checks, and `Limits` assertions in 200-record tests turn governor limits into predictable engineering math.
 
 </KeyTakeaways>

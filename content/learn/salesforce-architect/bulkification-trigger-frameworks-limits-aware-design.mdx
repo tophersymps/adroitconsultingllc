@@ -16,7 +16,7 @@ The core idea is a ceiling. Salesforce runs millions of orgs on shared hardware,
 
 <TLDR>
 
-- Triggers execute in batches of 200 records against a shared per-transaction governor budget (100 synchronous SOQL queries, 150 DML statements, 6 MB heap, 10 seconds CPU).
+- Triggers execute in batches of 200 records against a shared per-transaction governor budget (100 synchronous SOQL queries, 150 DML statements, 10 MB heap, 10 seconds CPU).
 - Always treat `Trigger.new` as a collection: collect keys, query once with `IN :collection`, aggregate in memory, and issue DML once on lists.
 - Keep one thin trigger per object that delegates to a handler class for routing and a helper or service class for testable, reusable logic.
 - Guard every framework with a static recursion flag so self-referencing DML does not re-enter the trigger indefinitely.
@@ -45,14 +45,14 @@ The limits that matter most for triggers, on synchronous Apex:
 - **SOQL queries**: 100 per transaction for synchronous Apex, 200 for asynchronous.[^4]
 - **DML statements**: 150 calls per transaction.[^4]
 - **Callout (HTTP) time**: a maximum cumulative timeout for all callouts in a transaction, 120 seconds.[^2]
-- **Heap size**: 6 MB for synchronous Apex, 12 MB for asynchronous.[^2]
+- **Heap size**: 10 MB for synchronous Apex, 25 MB for asynchronous.[^2]
 - **CPU time**: a maximum on server CPU, generally 10,000 milliseconds for synchronous Apex and higher for asynchronous.[^2]
 
 Numbers drift between versions and channels, so treat these as the shape of the constraint rather than gospel. The exam and the interview both want the reasoning, which is stable: every query and every DML statement you add to a transaction consumes the same shared budget, and when you put one inside a loop that runs once per record, you spend the budget in proportion to the batch size.
 
 The most important limit for a trigger author is the **Apex trigger batch size of 200**.[^4] Triggers do not run once per record. They run once per 200 records in the triggering set. A load of 2000 records fires the trigger ten times, and each firing is a fresh transaction against its own governor budget. This is why a trigger that holds one SOQL query inside a per-record loop is a time bomb: a 300-record update can fire 300 queries in a single transaction, and the governor throws `System.LimitException` at query 101.
 
-![A 2000-record load fires the trigger 10 times, each firing a fresh transaction with its own governor budget of 100 SOQL, 150 DML, 6 MB heap, and 10 seconds of CPU](</diagrams/bulkification-trigger-frameworks-limits-aware-design/1-trigger-batch-governor-budget.png>)
+![A 2000-record load fires the trigger 10 times, each firing a fresh transaction with its own governor budget of 100 SOQL, 150 DML, 10 MB heap, and 10 seconds of CPU](</diagrams/bulkification-trigger-frameworks-limits-aware-design/1-trigger-batch-governor-budget.png>)
 
 ### Bulkify: always assume the trigger sees a collection
 
@@ -281,7 +281,7 @@ A custom object carries high record volume and the org wants to add automation. 
 
 <KeyTakeaways>
 
-- Triggers always run in batches of up to 200 records against a shared per-transaction governor budget (100 synchronous SOQL queries, 150 DML statements, 6 MB heap, and 10,000 ms CPU).
+- Triggers always run in batches of up to 200 records against a shared per-transaction governor budget (100 synchronous SOQL queries, 150 DML statements, 10 MB heap, and 10,000 ms CPU).
 - Bulkification eliminates per-record scaling by binding `Trigger.new` or collected ID sets in a single SOQL query, aggregating in maps, and issuing DML once per list.
 - A three-layer trigger framework keeps one thin trigger per object, a handler for event routing and recursion guarding, and a service class for reusable, unit-testable logic.
 - Static recursion flags persist across the transaction so self-referential DML inside a trigger exits cleanly instead of causing runaway execution.
