@@ -82,6 +82,20 @@ The whole practical workflow reduces to a numbered sequence you can run against 
 
 If any step comes back empty, the answer is to go back, not to train harder. No dataset that defines good, no eval that proves change, and no amount of compute will rescue the project.
 
+### The pitfalls that kill fine-tuning projects
+
+The failure modes worth memorizing are mostly not about the gradient math. They are about data, measurement, and scope.
+
+Overfitting on a small dataset is the classic. When the set is tiny, the model memorizes its narrow examples and generalizes poorly to anything the examples did not cover. [^5] The mitigations line up with the tooling in this lesson: use a parameter-efficient method like LoRA so there is less capacity to overfit, apply regularization such as dropout, and if you augment with synthetic data, stress-test that data against adversarial prompts to confirm it actually helps generalization rather than distorting it. [^5] More epochs, paradoxically, deepen the problem, which is why Microsoft flags that extra passes give the model more chances to learn but also increase overfitting. [^2]
+
+Data leakage is quieter and destructive. If any validation or test example sneaks into the training set, your eval numbers look artificially great while the real-world performance is worse, because the model has seen the answer to your test before. [^2][^5] The fix is process, not cleverness: carve the held-out set first, then never let it touch the training pipeline. Near-duplicate training examples are a subtler version of the same disease. Fireworks recommends hashing and semantic-similarity checks to strip duplicates, because redundant data skews gradient updates and inflates the effective sample size. [^5]
+
+Catastrophic forgetting shows up when you adapt a general model into a narrow specialist. The model can lose part of its broad capability while it learns the specialist behavior, and that loss is quiet until something in the general case breaks. It is the same trap lesson 64 flagged for fine-tuning generally, and it is more likely the more aggressively you train. [^6] The defense is evaluation beyond your happy path: include general, out-of-domain prompts in your held-out set so you catch the regression instead of shipping it.
+
+The scope trap is the one that wastes the most money. Fine-tuning is a poor way to add facts, because anything the model learns at training time freezes at that moment, and only another training run updates it. [^6] A team that fine-tunes to teach the model the contents of a document set is using the expensive tool for a job retrieval does for free, and every new document forces a retrain. If your failure is stale knowledge, that is a retrieval problem from lesson 64, not a fine-tuning problem.
+
+There is also a platform reality worth knowing. Hosted fine-tuning services run safety and moderation checks on trained models, and a model that fails enough evaluated examples in a safety category can be blocked from deployment by the platform. [^1] That is not a reason to avoid fine-tuning. It is a reason to run your own evaluations too, because the platform's checks cover its safety rules, not your use case. [^1]
+
 ### Running a practical fine-tuning workflow in five steps
 
 <Steps>
