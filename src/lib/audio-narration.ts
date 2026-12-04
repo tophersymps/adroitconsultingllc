@@ -14,6 +14,16 @@
  *     This is exactly the text the Figure component already uses as the
  *     accessible caption + aria-label (alt IS the diagram description).
  *   - collapse markdown emphasis / links / inline code to plain prose
+ *   - speak a GFM table AS a table: one `Table: a, b, c.` lead-in naming the
+ *     columns, then one `Row n: cell. cell.` line per body row, so a listener
+ *     can tell which value belongs to which column. Delimiter rows (`| --- |`),
+ *     pipes and alignment markers are never spoken (t_58c81fcf)
+ *   - introduce the house-format MDX blocks instead of reading them as bare
+ *     fragments (t_41323d25): `<TLDR>` gets ONE spoken lead-in before its
+ *     bullets (the token "TLDR" is never spoken), `<Steps>` is read as a
+ *     sequence — `Step one: <title>. <body>` per `<Step>`, with the title not
+ *     repeated when the body already opens with it — and `<KeyTakeaways>` gets
+ *     ONE recap lead-in. Tags and raw attributes are never spoken.
  *   - drop footnote markers `[^n]` and the trailing `## Sources` citation
  *     list (spoken as a single summary sentence instead)
  *
@@ -61,6 +71,19 @@ export interface NarrationOverrides {
   walkthroughBridge?: string;
   /** Closing knowledge-check hand-off, appended last in lesson mode. */
   knowledgeCheckTransition?: string;
+  /**
+   * Spoken lead-in emitted once before a `<TLDR>` block's bullets
+   * (t_41323d25). Setting it must never spell the token "TLDR": the block is
+   * introduced, not named. Defaults to the decisions the lesson settles
+   * (`The decisions this lesson settles:`) in lesson mode, and to the block's
+   * own on-page title (`The short version:`) in article mode.
+   */
+  tldrLeadIn?: string;
+  /**
+   * Spoken lead-in emitted once before a `<KeyTakeaways>` block's items
+   * (t_41323d25). Defaults to `What to walk away with:`.
+   */
+  keyTakeawaysLeadIn?: string;
 }
 
 /** A figure's spoken-diagram source (mirrors contract SpokenDiagramSource). */
@@ -79,6 +102,49 @@ const DEFAULT_WALKTHROUGH_BRIDGE =
   "Here is how this is configured in a sandbox. I will walk through the steps and the reasoning. You can run the exact clicks when you are back at the UI.";
 const DEFAULT_KC_TRANSITION =
   "That's the lesson. When you're ready, return to the lesson page to complete the knowledge check and test what you've heard.";
+
+/*
+ * House-format MDX block framing (t_41323d25). The blocks stay in the
+ * narration — Chris's instruction (2026-12-03) is to keep them and introduce
+ * them naturally, never to cut them or read them as raw bullets. Each lead-in
+ * is emitted once per block, ends in a colon so the fragments that follow
+ * parse as the list they are, and the token "TLDR" is never spoken.
+ */
+const DEFAULT_TLDR_LEAD_IN = "The decisions this lesson settles:";
+/* `<TLDR>` renders with this as its visible title (src/components/MDX/TLDR.tsx),
+ * so article narration says what the page says. */
+const DEFAULT_ARTICLE_TLDR_LEAD_IN = "The short version:";
+const DEFAULT_TAKEAWAYS_LEAD_IN = "What to walk away with:";
+/*
+ * 282 of the 291 `<KeyTakeaways>` blocks sit directly under a section cue that
+ * already frames the recap (`## What a consultant should walk away with`), so
+ * repeating that framing would stutter (`Section: What a consultant should
+ * walk away with. What to walk away with:`). After a section cue the block is
+ * introduced as the recap that follows, not re-announced.
+ */
+const DEFAULT_TAKEAWAYS_CONTINUATION = "Here is the recap:";
+/** A section cue line, i.e. what the heading branch just emitted. */
+const isSectionCue = (line: string): boolean => line.startsWith("Section: ");
+
+/** Spoken ordinals for `<Step>` cues; past twelve the numeral reads fine. */
+const STEP_ORDINALS = [
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven",
+  "twelve",
+];
+
+/** `1` -> `Step one:`, `13` -> `Step 13:` */
+const stepCue = (ordinal: number): string =>
+  `Step ${STEP_ORDINALS[ordinal - 1] ?? ordinal}:`;
 
 /**
  * Interactive-heading classifier for lesson mode (ADR-106). The interactive
@@ -116,6 +182,60 @@ const normalizeHeading = (text: string): string =>
   text.trim().toLowerCase().replace(/\s+/g, " ");
 
 /**
+ * GFM table markup — a delimiter row (`| --- | :-- |`, `---|---`, `| :---: |`).
+ * Pure markup: it must never be spoken. A line qualifies when, after removing
+ * pipes, colons, hyphens and whitespace, nothing is left, and it carries at
+ * least one pipe or hyphen. `flattenLine`'s horizontal-rule check cannot see
+ * it, because `--- ---` has interior spaces, so real lessons used to be read
+ * aloud as `--- --- ---` (t_58c81fcf).
+ */
+function isTableSeparatorRow(line: string): boolean {
+  const s = line.trim();
+  if (!s || !/[|-]/.test(s)) return false;
+  return s.replace(/[|:\s-]+/g, "") === "";
+}
+
+/** A line that carries a GFM cell delimiter (a table header or body row). */
+const isTableRowLine = (line: string): boolean => line.trim().includes("|");
+
+/**
+ * Split a table row into its raw cells. The outer pipes are dropped, and a
+ * pipe that is CONTENT rather than a delimiter — inside an inline-code span
+ * or backslash-escaped (`\|`) — is kept in the cell instead of splitting it.
+ */
+const splitTableRow = (line: string): string[] => {
+  const s = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let inCode = false;
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (ch === "\\" && s[k + 1] === "|") {
+      cell += "|";
+      k += 1;
+      continue;
+    }
+    if (ch === "`") {
+      inCode = !inCode;
+      cell += ch;
+      continue;
+    }
+    if (ch === "|" && !inCode) {
+      cells.push(cell);
+      cell = "";
+      continue;
+    }
+    cell += ch;
+  }
+  cells.push(cell);
+  // the outer pipes leave an empty first/last cell — drop those, but keep a
+  // genuinely empty middle cell's neighbours intact
+  if (cells.length > 1 && cells[0].trim() === "") cells.shift();
+  if (cells.length > 1 && cells[cells.length - 1].trim() === "") cells.pop();
+  return cells;
+};
+
+/**
  * Strip a single trailing sentence-ending punctuation (`.`, `!`, `?`) from a
  * diagram's resolved text before the lead-in wraps it. Real lesson diagram
  * alts already end in a period, so without this the default lead-in's own `.`
@@ -125,6 +245,52 @@ const normalizeHeading = (text: string): string =>
  */
 const stripTrailingSentencePunctuation = (text: string): string =>
   text.replace(/[.!?]$/, "");
+
+/** Lowercase, punctuation-free form used to compare a step title to its body. */
+const normalizeForMatch = (text: string): string =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Does this step's body already say its title? Most `<Step>` bodies in the
+ * corpus open by repeating their title verbatim (`In Setup, open Report
+ * Types...`), and the content generator truncates some long titles mid-word
+ * (`... and verify the conne`). Speaking both halves would stutter the
+ * listener, and speaking the truncated title alone would say a broken
+ * sentence, so the body's fuller wording wins. A title whose every word but
+ * the last already opens the body counts as the same opening (the truncated
+ * and compressed-title cases).
+ */
+function stepBodyOpensWithTitle(title: string, body: string): boolean {
+  const t = normalizeForMatch(title);
+  const b = normalizeForMatch(body);
+  if (!t || !b) return false;
+  if (b === t || b.startsWith(`${t} `)) return true;
+  const words = t.split(" ");
+  if (words.length < 3) return false;
+  const stem = words.slice(0, -1).join(" ");
+  return stem.length >= 12 && b.startsWith(`${stem} `);
+}
+
+/**
+ * One spoken `<Step>` line: the ordinal cue, the title as its own clause, then
+ * the body. The title leaves the cue when the body already opens with it, so a
+ * title is spoken exactly once per step and a truncated title is never the
+ * spoken version.
+ */
+function speakStep(title: string, body: string, ordinal: number): string {
+  const cue = stepCue(ordinal);
+  const spokenTitle = flattenLine(title);
+  const spokenBody = body.trim();
+  if (!spokenBody) {
+    return spokenTitle
+      ? `${cue} ${stripTrailingSentencePunctuation(spokenTitle)}.`
+      : "";
+  }
+  if (!spokenTitle || stepBodyOpensWithTitle(spokenTitle, spokenBody)) {
+    return `${cue} ${spokenBody}`;
+  }
+  return `${cue} ${stripTrailingSentencePunctuation(spokenTitle)}. ${spokenBody}`;
+}
 
 /** Strip the `---` frontmatter block; returns the MDX body unchanged if absent. */
 export function stripFrontmatter(raw: string): string {
@@ -137,6 +303,12 @@ export function stripFrontmatter(raw: string): string {
 
 /** Collapse a single markdown line into plain spoken prose. */
 export function flattenLine(line: string): string {
+  // A GFM table delimiter row (`| --- | :-- |`, `---|---`) is pure markup and
+  // must never be spoken. This has to run before the horizontal-rule check
+  // below, which rejects `--- ---` because of its interior spaces and let the
+  // delimiter be read aloud as raw dashes (t_58c81fcf).
+  if (isTableSeparatorRow(line)) return "";
+
   let s = line;
 
   // Code-fence delimiters carry no prose — drop a line that opens/closes a
@@ -217,6 +389,29 @@ export function mdxToNarration(
   const tryItBridge = opts.tryItBridge ?? DEFAULT_TRY_IT_BRIDGE;
   const walkthroughBridge = opts.walkthroughBridge ?? DEFAULT_WALKTHROUGH_BRIDGE;
   const kcTransition = opts.knowledgeCheckTransition ?? DEFAULT_KC_TRANSITION;
+  const tldrLeadIn =
+    opts.tldrLeadIn ??
+    (lesson ? DEFAULT_TLDR_LEAD_IN : DEFAULT_ARTICLE_TLDR_LEAD_IN);
+  const takeawaysLeadIn =
+    opts.keyTakeawaysLeadIn ?? DEFAULT_TAKEAWAYS_LEAD_IN;
+  // `<Steps>` sequence state: the ordinal advances once per `<Step>`, and a
+  // step's title is held until its first body line so the two can be merged
+  // into one spoken sentence (t_41323d25).
+  let stepOrdinal = 0;
+  let pendingStep: { title: string; ordinal: number } | null = null;
+  const flushPendingStep = () => {
+    if (!pendingStep) return;
+    const line = speakStep(pendingStep.title, "", pendingStep.ordinal);
+    pendingStep = null;
+    if (line) out.push(line);
+  };
+  /** Attach a step's pending title to the first line of its body. */
+  const withPendingStep = (line: string): string => {
+    if (!line || !pendingStep) return line;
+    const step = pendingStep;
+    pendingStep = null;
+    return speakStep(step.title, line, step.ordinal);
+  };
   let skipLevel = 0;
   let tryItBridged = false;
   let walkthroughBridged = false;
@@ -235,6 +430,7 @@ export function mdxToNarration(
     // clears lesson-mode skipping).
     const heading = /^(#{1,6})\s+(.+)$/.exec(trimmed);
     if (heading) {
+      flushPendingStep();
       const level = heading[1].length;
       const text = flattenLine(heading[2]);
       const normalized = normalizeHeading(heading[2]);
@@ -289,9 +485,63 @@ export function mdxToNarration(
     // footnote definitions, and deeper headings until the boundary above.
     if (skipLevel > 0) continue;
 
+    /*
+     * House-format MDX blocks (t_41323d25). The tags are markup and are never
+     * spoken, but each block needs a spoken frame so a listener knows a
+     * summary, a sequence, or a recap is starting. Framing is triggered by the
+     * OPEN tag alone, so a block split by blank lines still gets exactly one
+     * lead-in; two blocks of the same kind in one document get two.
+     */
+    if (/^<TLDR(\s[^>]*)?>$/i.test(trimmed)) {
+      out.push(tldrLeadIn);
+      if (lesson) learningEmitted = true;
+      continue;
+    }
+    if (/^<KeyTakeaways(\s[^>]*)?>$/i.test(trimmed)) {
+      // After a section cue the recap is already announced, so introduce it as
+      // the recap that follows rather than repeating the heading's framing. A
+      // caller-supplied lead-in always wins over that continuation.
+      const afterSectionCue = isSectionCue(out[out.length - 1] ?? "");
+      out.push(
+        afterSectionCue && opts.keyTakeawaysLeadIn === undefined
+          ? DEFAULT_TAKEAWAYS_CONTINUATION
+          : takeawaysLeadIn,
+      );
+      if (lesson) learningEmitted = true;
+      continue;
+    }
+    // `<Steps>` opens a fresh sequence; each `<Step>` advances the ordinal.
+    if (/^<Steps(\s[^>]*)?>$/i.test(trimmed)) {
+      flushPendingStep();
+      stepOrdinal = 0;
+      continue;
+    }
+    if (/^<\/Steps>$/i.test(trimmed)) {
+      flushPendingStep();
+      continue;
+    }
+    const stepOpen = /^<Step(?:\s([^>]*))?>$/i.exec(trimmed);
+    if (stepOpen) {
+      flushPendingStep();
+      stepOrdinal += 1;
+      const titleMatch = /title\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(
+        stepOpen[1] ?? "",
+      );
+      pendingStep = {
+        title: titleMatch?.[1] ?? titleMatch?.[2] ?? "",
+        ordinal: stepOrdinal,
+      };
+      continue;
+    }
+    if (/^<\/Step>$/i.test(trimmed)) {
+      flushPendingStep();
+      continue;
+    }
+
     // Diagram image line: ![alt](<path>)
     const img = /^!\[([^\]]*)\]\(([^)]+)\)/.exec(trimmed);
     if (img) {
+      flushPendingStep();
       const alt = img[1] || "";
       // consume an immediately-following `description:: ` override
       const next = lines[i + 1]?.trim() ?? "";
@@ -321,11 +571,55 @@ export function mdxToNarration(
       continue;
     }
 
+    // GFM table block: a header row followed by a delimiter row. Speak it AS a
+    // table — one lead-in naming the columns, then one line per body row with
+    // each cell its own clause — instead of flattening the header and body
+    // rows into unlabeled word runs (t_58c81fcf). The delimiter row and the
+    // header row are never read as data.
+    if (isTableRowLine(trimmed) && isTableSeparatorRow(lines[i + 1] ?? "")) {
+      flushPendingStep();
+      const headers = splitTableRow(trimmed)
+        .map(flattenLine)
+        .filter(Boolean);
+      if (headers.length > 0) {
+        out.push(
+          `Table: ${headers.map(stripTrailingSentencePunctuation).join(", ")}.`,
+        );
+        if (lesson) learningEmitted = true;
+      }
+      let rowNumber = 0;
+      let j = i + 2;
+      while (j < lines.length && isTableRowLine(lines[j])) {
+        const cells = splitTableRow(lines[j])
+          .map(flattenLine)
+          .filter(Boolean);
+        if (cells.length > 0) {
+          rowNumber += 1;
+          out.push(
+            `Row ${rowNumber}: ${cells
+              .map(stripTrailingSentencePunctuation)
+              .join(". ")}.`,
+          );
+          if (lesson) learningEmitted = true;
+        }
+        j += 1;
+      }
+      i = j - 1; // resume at the first line after the table body
+      continue;
+    }
+
+    // A bare delimiter row (table syntax without its header, or a horizontal
+    // rule written with gaps) is never spoken.
+    if (isTableSeparatorRow(trimmed)) continue;
+
     if (trimmed.startsWith("description::")) continue; // stray override line
 
-    out.push(flattenLine(trimmed));
+    out.push(withPendingStep(flattenLine(trimmed)));
     if (lesson) learningEmitted = true;
   }
+
+  // A `<Step>` whose body never arrived still gets its cue and title.
+  flushPendingStep();
 
   // Lesson mode: append the knowledge-check transition once, as the final
   // line, only if learning content was actually emitted (ADR-107).

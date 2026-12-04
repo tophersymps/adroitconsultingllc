@@ -14,7 +14,18 @@ Start from the scenario md-2a left you with. Two integrated systems feed the sam
 
 Requirement md-2b asks you, given a customer scenario, to recommend and use techniques for establishing a golden record, including data survivorship rules, matching thresholds and weights, and leveraging external reference data for enrichment. [^1] This is the operational companion to md-2a. Where md-2a set up identity resolution, deduplication, and matching rules around the single org, md-2b is the layer that decides winners when sources conflict, tunes the matching dial, and brings third-party data in to fill the gaps. The exam wants you to reason about a scenario and name the technique, not just recall a feature list. You need to know which survivorship rule fits which attribute, what a mid-band review tier costs, and how enrichment changes both matching and the golden record without ever becoming the system of record on its own.
 
-## What survivorship is, and why it is per-attribute
+<TLDR>
+
+- Define survivorship per attribute rather than globally, defaulting to an auditable source-priority ranking backed by completeness, recency, and steward fallbacks.
+- Weight strong identifiers such as tax ID and email above corroborating fields like postal code so match scores reflect true identity evidence.
+- Use a three-band threshold (auto-merge, steward review, no match) to avoid both automated false merges and manual review overload.
+- Feed external reference-data enrichment into survivorship at a lower priority than trusted internal sources so it fills gaps without overwriting good values.
+
+</TLDR>
+
+## Deep Dive
+
+### What survivorship is, and why it is per-attribute
 
 Survivorship is the logic that picks a winning value for a field when two or more records get consolidated into one. [^3] It runs after matching, and it runs field by field. [^3] Matching answered whether two records are the same entity. Survivorship answers which value of each attribute survives the merge. The distinction matters because the two problems need opposite kinds of rules, and mixing them up is a classic exam trap.
 
@@ -22,7 +33,7 @@ The first principle of survivorship is that it is attribute-level, never a singl
 
 The practical consequence is that you need one rule per attribute. [^3] Every attribute on the customer entity needs a survivorship decision, or a human makes every decision by hand at merge time. That is the cost of doing it right, and the payoff is a golden record where each field comes from the system that genuinely owns it.
 
-## The survivorship strategies
+### The survivorship strategies
 
 There are a handful of survivorship strategies, and real systems mix them rather than commit to one. Know each, know what it is good at, and know where it breaks. [^3]
 
@@ -42,7 +53,7 @@ The archetype that most mid-market organizations ship is a hybrid: source priori
 
 ![Six survivorship strategies, what each picks, and where it breaks: source priority, most recent, most complete, most frequent, longest value, and steward override, with a hybrid of source priority as the default and completeness, recency, and steward as fallbacks](</diagrams/day-14-md-2b-golden-record-scenarios-survivorship-rules-thresho/1-survivorship-strategies.png>)
 
-## Source priority: the auditable default
+### Source priority: the auditable default
 
 Because the exam favors the simplest defensible answer, source priority deserves its own treatment. It is a trust ranking, and it is the most auditable survivorship rule you can ship. [^3]
 
@@ -52,7 +63,7 @@ Its auditability is the reason it is the correct default. When a business user a
 
 The one trap with source priority is staleness. A high-ranked source can carry an old value, and priority alone never notices. [^4] The mitigation is to pair it with a completeness or recency fallback, and to review the ranking as sources evolve.
 
-## Matching thresholds and weights
+### Matching thresholds and weights
 
 Before survivorship can pick a winner, matching has to produce a cluster, and matching produces its confidence as a score. That is where thresholds and weights live.
 
@@ -64,7 +75,7 @@ The exam point is weights. [^4] Weights let you make some fields matter more tha
 
 A threshold is the score at which you act. [^4] Above the threshold, the pair is a match. [^4] The design question is how many thresholds you set and what happens in each band, because a single threshold forces a single binary outcome.
 
-## The three-band threshold design
+### The three-band threshold design
 
 Here is the balance the exam wants you to see. If you set one threshold and auto-merge everything above it, you automate false merges: two companies with similar names and a shared zip code sail past the bar and collapse into one record, corrupting relationships and reporting. [^4] If you set one threshold and route everything above it to manual review, you drown the steward in easy cases and the queue backs up. The disciplined design is a three-band threshold.
 
@@ -76,7 +87,7 @@ This balances automation against the cost of a false merge. The bulk of true dup
 
 The same logic appears on the enrichment side. A reference-data provider returns a confidence code for a match, and the code decides whether the match auto-merges or is held as a potential match for review, the same auto-versus-review split at the reference layer. [^6]
 
-## Reference-data enrichment
+### Reference-data enrichment
 
 Survivorship and thresholds decide winners among the sources you already have. Reference-data enrichment brings in data you do not, from outside the org.
 
@@ -98,7 +109,7 @@ The exam wants you to weigh four considerations before you turn an enrichment so
 
 That last point is a quiz-relevant line. External reference data is a legitimate source in MDM because it validates, standardizes, and enriches. It is not legitimate as a replacement for the source systems as the system of record for all attributes, and it does not determine record ownership inside the CRM. [^1] Enrichment feeds the golden record; it does not govern it.
 
-## Stewardship and explainability
+### Stewardship and explainability
 
 Survivorship, thresholds, and enrichment cover the automated layer. Stewardship is the human layer on top, and the exam treats it as part of the technique, not an afterthought.
 
@@ -106,7 +117,9 @@ A data steward owns the customer domain. Unresolved mid-band matches and conflic
 
 The required discipline is documentation. Document the survivorship setup so the golden record is explainable: for each attribute, record the winning source, the rule that selected it, and the last time a decision changed. [^2] [^3] That triple is what audit and business users need to trust the record. A grant of trust is earned by provenance, and provenance is a written answer to "why does this field hold this value and who decided?" When a steward overrides a rule, log the override and the reason, so the org can see where the engine is being wrong. [^3] An explainable golden record is the difference between a system users fight and one they build on.
 
-## Worked scenario: three sources, one customer
+![Stewardship closes the loop: mid-band matches and conflicts the rules cannot settle escalate to a data steward, whose logged decision outranks any source feed and keeps the winning source, its rule, and its last change explainable](</diagrams/day-14-md-2b-golden-record-scenarios-survivorship-rules-thresho/5-stewardship-explainability.png>)
+
+### Worked scenario: three sources, one customer
 
 Put the pieces together. A billing system, a telephony platform, and a CRM all feed one customer, and the tax IDs match, so matching clusters them as one entity. [^3]
 
@@ -118,7 +131,53 @@ Put the pieces together. A billing system, a telephony platform, and a CRM all f
 
 The result: each field of the golden record carries the value from the system that genuinely owns it, the matching dial is tuned so strong identifiers dominate the score and ambiguity goes to a human, and enrichment fills the gaps without stealing the authority from the sources that earned it. That is the md-2b technique set applied as a whole. [^1]
 
-## Configuration walkthrough: five steps
+### The build sequence in five steps
+
+<Steps>
+
+<Step title="Rank source priority per attribute">
+
+Define a source-priority ranking for every customer field and layer completeness or recency as fallbacks when the top source is blank.
+
+</Step>
+
+<Step title="Weight fields and set three threshold bands">
+
+Assign higher match weights to strong identifiers than to corroborating fields, and configure auto-merge, steward review, and no-match bands.
+
+</Step>
+
+<Step title="Create the steward review queue">
+
+Build a review queue or report for mid-band matches and survivorship conflicts, assigning a data steward to adjudicate ambiguous cases.
+
+</Step>
+
+<Step title="Wire reference-data enrichment below internal trust">
+
+Integrate address, firmographic, or registration providers before survivorship runs, tagging enriched values as lower-priority source contributions.
+
+</Step>
+
+<Step title="Publish and maintain the survivorship matrix">
+
+Document the winning source, rule, last decision change, and steward overrides so the golden record remains auditable as sources evolve.
+
+</Step>
+
+</Steps>
+
+**Survivorship strategies and threshold bands compared**
+
+| Construct | How It Decides | Best Fit and Watchout |
+| --- | --- | --- |
+| Source Priority | Takes first non-blank value from ranked sources | Auditable default; pair with recency or completeness to catch stale values |
+| Most Recent | Picks newest modified timestamp | Fits volatile fields like job title; risky during batch backfills |
+| Most Complete | Picks non-blank value over empty ones | Ideal fallback underneath source priority for sparse attributes |
+| Three-Band Threshold | Splits scores into auto-merge, review, and no-match | Avoids false merges and queue overload; mid band consumes steward time |
+| Reference Enrichment | Validates and appends external source-tagged fields | Improves matching and completeness; must not overwrite trusted internal sources |
+
+## Configuration Walkthrough: five steps
 
 Here is the concrete sequence to stand this up in a Salesforce org and its reference layer.
 
@@ -128,15 +187,30 @@ Here is the concrete sequence to stand this up in a Salesforce org and its refer
 4. **Integrate a reference-data service and map its fields into enrichment before survivorship runs.** Wire the address, firmographic, or tax and registration provider, map its returned fields to your attributes, and enrich the record before survivorship evaluates the sources. [^5] [^6] Feed the enriched values in as a lower-priority source contribution so they participate in survivorship rather than overwrite. [^6]
 5. **Maintain and publish the attribute-survivorship matrix.** Keep a living document of attribute, source priority, rule, and steward, and publish it so the whole org and your audit can see it. [^2] Review it as sources and channels evolve. [^2]
 
-## Exam traps
+## Exam Traps
+
+<Callout kind="warning">
 
 - **Using a single global survivorship rule for all attributes.** Survivorship is attribute-level. [^2] [^3] Phone may come from telephony while name comes from the CRM and industry from the legal registry. [^3] A global rule that "the ERP always wins" applies the ERP's weak phone data everywhere it should not. [^3]
 - **Setting a single fuzzy threshold with no review band.** A hard cutoff forces either automatic false merges or excessive duplicates; a mid-band review tier that sends ambiguous matches to a steward is the safer balance. [^4] This is the answer to any scenario that asks for auto-merge on high confidence but human review on ambiguity. [^5]
 - **Letting enrichment overwrite trusted internal values by default.** Enrichment should feed into survivorship at a priority below the trusted internal systems instead of overwriting them. [^6] Reference data validates, standardizes, and enriches; it does not become the system of record for everything. [^1]
 
-## Try it
+</Callout>
+
+## Try It
 
 Model the survivorship task for a customer domain you know. Pick the attributes of one customer entity and name the sources that feed each one. For each attribute, write the source-priority ranking and the survivorship rule (source priority, most recent, most complete, most frequent, longest, or steward override), and say why that rule fits that attribute. Then design the matching dial: which two fields carry the most weight in the match score and why, and what your three threshold bands are. Describe one bit of reference-data enrichment you would add, name the provider type (address, firmographic, tax and registration), and explain how you would feed it into survivorship without overwriting a trusted value. Finish with the steward's queue: what lands in it, who owns it, and what you record when a steward overrides a rule.
+
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Survivorship runs field by field after matching, using a documented hybrid of source priority, completeness, recency, and logged steward overrides.
+- Field weights let identifying attributes like tax ID and email dominate the match score while corroborating attributes like postal code contribute secondary signal.
+- A three-band threshold (auto-merge, mid-band steward review, no match) protects against false merges without drowning stewards in obvious pairs.
+- External reference enrichment improves match confidence and completeness, but must participate in survivorship below trusted internal systems rather than overwriting them.
+
+</KeyTakeaways>
 
 ## What's next
 

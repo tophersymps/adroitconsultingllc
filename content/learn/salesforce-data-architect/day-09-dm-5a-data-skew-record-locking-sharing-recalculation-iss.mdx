@@ -14,6 +14,15 @@ Lesson 8 gave you the storage side of scale. Big Objects exist for the data that
 
 Requirement dm-5a asks you to look at a customer scenario, identify and explain data skew, and recommend ways to avoid it. [^1] The exam names three problems to recognize, ownership skew, lookup skew, and record-locking or sharding problems, and it lists the techniques to prevent them: record locking, sharing calculation issues, and excessive child-to-parent relationships. [^1][^7] To answer a skew scenario correctly you need the mechanism underneath the symptom. A "unable to obtain row lock" error in a load log is not random flakiness. It is often the direct evidence that one parent record or one owner has become a hotspot. This lesson builds from that mechanism outward.
 
+<TLDR>
+
+- Ownership skew happens when one user or queue owns too many records, turning role or ownership changes into long sharing recalculation bottlenecks.
+- Lookup skew happens when millions of children point to one parent, forcing concurrent updates to serialize and time out on the same parent row lock.
+- Account data skew combines both on a single Account, and native roll-up summary fields make it worse by locking the parent on every child write.
+- Mitigate skewed loads by distributing owners, sharding hot parents, deferring sharing calculation, grouping batches by parent in serial mode, and avoiding high-volume reparenting.
+
+</TLDR>
+
 ## Deep Dive
 
 ### What data skew actually is
@@ -60,11 +69,63 @@ The last mechanism is structural. Very deep or very wide relationship chains mak
 
 The general rule to hold: a relationship is not just a line on a diagram. Every relationship carries a lock and sharing cost per operating unit, and a relationship that concentrates thousands or millions of units under one node concentrates that cost. [^6][^7] Designing to distribute children across parents is not optional polish, it is the prevention that keeps the mechanism from ever becoming a hotspot.
 
+![Concentrating millions of children under one parent makes a single move touch every child and recalculate sharing across the whole set, while splitting them across intermediate parents keeps a move inside one block.](</diagrams/day-09-dm-5a-data-skew-record-locking-sharing-recalculation-iss/3-fan-out-cost.png>)
+
+**Three shapes of data skew compared**
+
+| Skew type | Root concentration | Primary failure symptom | First-line mitigation |
+| --- | --- | --- | --- |
+| Ownership skew | Single integration user or queue owns disproportionate rows | Slow sharing recalculation on role or owner change | Distribute ownership across queues or business logic; reassign in batches of 2,000 or fewer |
+| Lookup skew | Millions of child records reference one parent record | `UNABLE_TO_LOCK_ROW` serialization and timeouts | Shard hot parent into intermediate parents; group Bulk API batches by parent in serial mode |
+| Account data skew | Both ownership and lookup skew converge on one Account | Simultaneous lock timeouts and sharing churn | Shard Account hierarchy, distribute ownership, defer sharing, and avoid roll-up summaries |
+
+### The build sequence in six steps
+
+<Steps>
+
+<Step title="Set private defaults and defer sharing">
+
+Set OWD to Private where required and enable Defer Sharing Calculation before major loads so recalculation runs once in a maintenance window.
+
+</Step>
+
+<Step title="Distribute record ownership">
+
+Route bulk-loaded records across queues or multiple integration users by business logic, and reassign existing hotspots in off-peak batches of 2,000 or fewer.
+
+</Step>
+
+<Step title="Shard hot parents into intermediate records">
+
+Introduce intermediate divisions, sub-accounts, or segments so child lookups spread across many parents instead of contending on one row lock.
+
+</Step>
+
+<Step title="Sequence Bulk API loads in serial mode">
+
+Group child records by `ParentId` within larger batches and run Bulk API in serial mode when concurrent parallel batches contend for parent locks.
+
+</Step>
+
+<Step title="Eliminate high-volume reparenting">
+
+Avoid reparenting parents with millions of children; when unavoidable, batch the changes off-peak with sharing calculation deferred.
+
+</Step>
+
+<Step title="Replace risky roll-up summaries">
+
+Swap native roll-up summary fields on skewed relationships for lookup relationships paired with scheduled Flow or batch aggregates to avoid per-write parent locks.
+
+</Step>
+
+</Steps>
+
 ## Configuration Walkthrough
 
 These six steps turn the skew diagnosis into a working mitigation, in the order the exam expects you to apply them. They mirror the configuration moves Salesforce recommends for large, skewed loads. [^2][^4]
 
-![The six-step mitigation play: set OWD to Private and defer sharing calculation, distribute ownership, shard hot parents with intermediates, run Bulk API serial with larger batches, avoid reparenting high-volume children, and reconsider the roll-up.](</diagrams/day-09-dm-5a-data-skew-record-locking-sharing-recalculation-iss/3-mitigation-play.png>)
+![The six-step mitigation play: set OWD to Private and defer sharing calculation, distribute ownership, shard hot parents with intermediates, run Bulk API serial with larger batches, avoid reparenting high-volume children, and reconsider the roll-up.](</diagrams/day-09-dm-5a-data-skew-record-locking-sharing-recalculation-iss/4-mitigation-play.png>)
 
 1. **Set Organization-Wide Defaults to Private and control when sharing recalculates.** Start in Setup, then Sharing Settings, and confirm the OWD for the skewed object is Private where the scenario warrants it. [^5] For large loads, defer sharing calculation before loading and resume it during a maintenance window afterward. [^2][^4] Deferring sharing calculation suspends group membership and sharing rule calculation while you run the load, then runs the single recalculation at a time you choose, which avoids re-running the expensive sharing calculation for every batched insert. [^2] This is the single largest speedup available for a large load into a private-sharing object. [^2][^4]
 
@@ -80,11 +141,15 @@ These six steps turn the skew diagnosis into a working mitigation, in the order 
 
 ## Exam Traps
 
+<Callout kind="warning">
+
 **Trap one: ignoring ownership skew because there is no hot parent.** Ownership skew degrades sharing recalculation even with no single parent holding millions of children. [^5][^7] A scenario that mentions one integration user or queue owning all records is an ownership-skew scenario, and distribution across owners is the fix. Do not wait for a hotspot to call it skew. [^5][^8]
 
 **Trap two: reparenting a heavily-referenced record.** Reparenting a parent with many children fans out locking and cascade operations across the entire child set at once. [^6][^7] The mitigation is not "do it during quiet hours and hope," it is "avoid it, and when unavoidable, batch it, defer sharing, and schedule it off-peak." [^5]
 
 **Trap three: assuming a roll-up summary is always safe.** A roll-up summary on a skewed relationship worsens parent lock contention because every child update locks the parent to refresh the summary. [^6] Sometimes a lookup plus a Flow is the better trade-off than a roll-up. [^5][^6] The exam tests the judgment call: the roll-up is convenient, but on the skewed distribution it is the wrong tool.
+
+</Callout>
 
 ## Try It
 
@@ -94,7 +159,18 @@ Second, work the ownership scenario. A private-sharing org rotates every new Opp
 
 Third, test the trade-off. Your org has one Account with two million Cases and wants a summary of open Cases on the Account. [^6] Explain why adding a roll-up summary field is risky on this relationship, because every Case update would lock the Account to refresh the summary, and prescribe the alternative: a lookup plus a scheduled Flow that computes and stores the aggregate. [^5][^6] Being able to state that trade cleanly is the difference between a correct mitigation and a plausible one.
 
-## What's Next
+## What an architect should walk away with
+
+<KeyTakeaways>
+
+- Ownership skew slows sharing recalculation even without a hot parent, whenever one integration user or queue holds a disproportionate share of records.
+- Lookup skew and account skew trigger row-lock timeouts because concurrent child updates serialize on the single parent lock, and parallel Bulk API batches worsen contention.
+- Roll-up summary fields amplify skew by locking the parent on every child update; use a lookup plus scheduled aggregation where contention is high.
+- Combine model fixes (distributed ownership, sharded intermediate parents) with load controls (deferring sharing, serial mode, grouping by `ParentId`, avoiding reparenting).
+
+</KeyTakeaways>
+
+## What's next
 
 You can now identify ownership skew, lookup skew, and account skew from a customer scenario, explain the record-locking and sharing-recalculation mechanisms behind them, and lay out the concrete mitigation play: distribute ownership, shard hot parents, run Bulk API in serial mode with grouping by parent, avoid reparenting high-volume children, and defer sharing calculation during bulk loads. [^3][^5] Lesson 10 turns the diagnosis into design: it covers data-skew scenarios, avoidance, and the design patterns that prevent skew from the model up, including polymorphic relationships, junction objects, and denormalization. [^1]
 
