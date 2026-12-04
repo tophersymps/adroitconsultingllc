@@ -37,6 +37,7 @@ describe("SeasonalEffects", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     window.history.replaceState({}, "", "/");
     vi.restoreAllMocks();
   });
@@ -82,6 +83,19 @@ describe("SeasonalEffects", () => {
     }
   });
 
+  it("skips Summer quiet months unless previewed with a valid season", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 6, 15, 12, 0, 0));
+    const { container } = render(
+      <ThemeProvider>
+        <SeasonalEffects />
+        <SeasonalToggle variant="settings" />
+      </ThemeProvider>,
+    );
+    expect(container.querySelector("canvas")).toBeNull();
+    expect(screen.getByText(/Summer.*Quiet/i)).toBeInTheDocument();
+  });
+
   it("respects ?season=off and prefers-reduced-motion", () => {
     window.history.replaceState({}, "", "/?season=off");
     const { container, rerender } = render(
@@ -101,8 +115,8 @@ describe("SeasonalEffects", () => {
     expect(container.querySelector("canvas")).toBeNull();
   });
 
-  it("syncs footer and settings toggles with the canvas live", () => {
-    window.history.replaceState({}, "", "/?season=summer");
+  it("syncs footer and settings toggles with the canvas live and handles pointer/scroll events", () => {
+    window.history.replaceState({}, "", "/?season=spring");
     const { container } = render(
       <ThemeProvider>
         <SeasonalEffects />
@@ -112,6 +126,10 @@ describe("SeasonalEffects", () => {
     );
 
     expect(container.querySelector("canvas")).not.toBeNull();
+    fireEvent.pointerMove(window, { clientX: 200, clientY: 300 });
+    fireEvent.scroll(window);
+    fireEvent.pointerLeave(window);
+
     const switches = screen.getAllByRole("switch");
     expect(switches).toHaveLength(2);
     expect(switches[0]).toHaveAttribute("aria-checked", "true");

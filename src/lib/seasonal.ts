@@ -6,7 +6,7 @@
  * automatically when the calendar rolls over without rebuilding HTML.
  */
 
-export type Season = "winter" | "spring" | "summer" | "autumn";
+export type Season = "winter" | "spring" | "autumn";
 export type SeasonalIntensity = "off" | "subtle" | "full";
 
 export const SEASONAL_STORAGE_KEY = "adroit-seasonal-effects";
@@ -15,29 +15,27 @@ export const SEASONAL_CHANGE_EVENT = "adroit-seasonal-change";
 export const SEASON_META: Record<Season, { label: string; effect: string }> = {
   winter: { label: "Winter", effect: "Snowfall" },
   spring: { label: "Spring", effect: "Blossom petals" },
-  summer: { label: "Summer", effect: "Fireflies" },
   autumn: { label: "Autumn", effect: "Falling leaves" },
 };
 
 const VALID_SEASONS: ReadonlySet<string> = new Set<Season>([
   "winter",
   "spring",
-  "summer",
   "autumn",
 ]);
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
-/** Map a local calendar date onto the 4-season meteorological year. */
-export function getSeasonForDate(date: Date = new Date()): Season {
+/** Map a local calendar date onto active seasons (Summer Jun-Aug is quiet). */
+export function getSeasonForDate(date: Date = new Date()): Season | null {
   const month = date.getMonth();
   if (month === 11 || month <= 1) return "winter";
   if (month >= 2 && month <= 4) return "spring";
-  if (month >= 5 && month <= 7) return "summer";
+  if (month >= 5 && month <= 7) return null;
   return "autumn";
 }
 
-/** Parse an explicit `?season=winter|spring|summer|autumn|off` preview override. */
+/** Parse an explicit `?season=winter|spring|autumn|off` preview override. */
 export function parseSeasonOverride(search: string): Season | "off" | null {
   if (!search) return null;
   const raw = new URLSearchParams(search).get("season")?.trim().toLowerCase();

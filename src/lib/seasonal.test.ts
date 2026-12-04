@@ -11,7 +11,7 @@ import {
 } from "./seasonal";
 
 describe("getSeasonForDate", () => {
-  it("maps every month onto the 4-season calendar cleanly across year rollover and leap years", () => {
+  it("maps active months cleanly and leaves Summer quiet", () => {
     expect(getSeasonForDate(new Date(2026, 11, 1))).toBe("winter");
     expect(getSeasonForDate(new Date(2026, 11, 31))).toBe("winter");
     expect(getSeasonForDate(new Date(2027, 0, 1))).toBe("winter");
@@ -21,9 +21,9 @@ describe("getSeasonForDate", () => {
     expect(getSeasonForDate(new Date(2026, 3, 15))).toBe("spring");
     expect(getSeasonForDate(new Date(2026, 4, 31))).toBe("spring");
 
-    expect(getSeasonForDate(new Date(2026, 5, 1))).toBe("summer");
-    expect(getSeasonForDate(new Date(2026, 6, 15))).toBe("summer");
-    expect(getSeasonForDate(new Date(2026, 7, 31))).toBe("summer");
+    expect(getSeasonForDate(new Date(2026, 5, 1))).toBeNull();
+    expect(getSeasonForDate(new Date(2026, 6, 15))).toBeNull();
+    expect(getSeasonForDate(new Date(2026, 7, 31))).toBeNull();
 
     expect(getSeasonForDate(new Date(2026, 8, 1))).toBe("autumn");
     expect(getSeasonForDate(new Date(2026, 9, 15))).toBe("autumn");
@@ -32,21 +32,25 @@ describe("getSeasonForDate", () => {
 });
 
 describe("parseSeasonOverride & resolveSeason", () => {
-  it("parses valid query overrides case-insensitively and rejects unknown values", () => {
+  it("parses valid query overrides case-insensitively and rejects summer or unknown values", () => {
     expect(parseSeasonOverride("?season=winter")).toBe("winter");
     expect(parseSeasonOverride("?season=SPRING")).toBe("spring");
     expect(parseSeasonOverride("?foo=1&season=autumn")).toBe("autumn");
     expect(parseSeasonOverride("?season=off")).toBe("off");
+    expect(parseSeasonOverride("?season=summer")).toBeNull();
     expect(parseSeasonOverride("?season=monsoon")).toBeNull();
     expect(parseSeasonOverride("")).toBeNull();
   });
 
-  it("lets query override beat calendar date and returns null for off", () => {
+  it("lets query override beat calendar date and returns null for off or Summer", () => {
     const dec = new Date(2026, 11, 4);
+    const jul = new Date(2026, 6, 15);
     expect(resolveSeason(dec, "")).toBe("winter");
     expect(resolveSeason(dec, "?season=spring")).toBe("spring");
     expect(resolveSeason(dec, "?season=off")).toBeNull();
-    expect(resolveSeason(dec, "?season=invalid")).toBe("winter");
+    expect(resolveSeason(dec, "?season=summer")).toBe("winter");
+    expect(resolveSeason(jul, "")).toBeNull();
+    expect(resolveSeason(jul, "?season=winter")).toBe("winter");
   });
 });
 

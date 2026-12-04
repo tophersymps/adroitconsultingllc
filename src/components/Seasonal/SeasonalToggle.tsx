@@ -12,6 +12,7 @@
 import { useSyncExternalStore } from "react";
 import {
   getActiveSeasonSnapshot,
+  parseSeasonOverride,
   readReducedMotion,
   readSeasonalEnabled,
   SEASON_META,
@@ -23,6 +24,11 @@ import {
 } from "@/lib/seasonal";
 
 const NO_SUBSCRIBE = () => () => {};
+
+function isExplicitOffOverride(): boolean {
+  if (typeof window === "undefined") return false;
+  return parseSeasonOverride(window.location.search) === "off";
+}
 
 function SeasonIcon({ season }: { season: Season | null }) {
   return (
@@ -41,18 +47,13 @@ function SeasonIcon({ season }: { season: Season | null }) {
           <circle cx="12" cy="12" r="2.2" />
           <path d="M12 4.5c1.8 0 2.5 2.4 1.2 4.3M19.5 12c0 1.8-2.4 2.5-4.3 1.2M12 19.5c-1.8 0-2.5-2.4-1.2-4.3M4.5 12c0-1.8 2.4-2.5 4.3-1.2" />
         </>
-      ) : season === "summer" ? (
-        <>
-          <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" />
-          <path d="M18.5 16.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z" />
-        </>
       ) : season === "autumn" ? (
         <>
           <path d="M19 5c-7 0-12 5-12 12 7 0 12-5 12-12z" />
           <path d="M7 17l6-6M5 19l2-2" />
         </>
       ) : (
-        // winter snowflake (also fallback before hydration)
+        // winter snowflake (also fallback before hydration / quiet Summer months)
         <>
           <path d="M12 2v20M4.9 6.5l14.2 11M19.1 6.5L4.9 17.5" />
           <path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5" />
@@ -89,9 +90,15 @@ export default function SeasonalToggle({
     getActiveSeasonSnapshot,
     () => null,
   );
+  const offOverride = useSyncExternalStore(
+    subscribeActiveSeason,
+    isExplicitOffOverride,
+    () => false,
+  );
 
   const effectiveOn = hydrated ? enabled && !prefersReducedMotion : true;
   const seasonMeta = hydrated && activeSeason ? SEASON_META[activeSeason] : null;
+  const quietSummer = hydrated && !activeSeason && !offOverride;
 
   function handleToggle() {
     if (prefersReducedMotion) return;
@@ -112,12 +119,16 @@ export default function SeasonalToggle({
                   <SeasonIcon season={activeSeason} />
                   {seasonMeta.label} &middot; {seasonMeta.effect}
                 </span>
+              ) : quietSummer ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-card-soft)] border border-[var(--border-default)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                  Summer &middot; Quiet
+                </span>
               ) : null}
             </div>
             <p className="text-xs text-[var(--ink-faint)] mt-1">
               {prefersReducedMotion
                 ? "Paused automatically because your device prefers reduced motion."
-                : "Subtle ambient animations that switch with the calendar (toned down on reading pages, off on exams and cram sheets). Saved in this browser."}
+                : "Subtle ambient animations for Winter, Spring, and Autumn (toned down on reading pages, off in Summer and on exams and cram sheets). Saved in this browser."}
             </p>
           </div>
           <button
