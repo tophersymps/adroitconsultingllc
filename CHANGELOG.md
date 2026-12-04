@@ -2,6 +2,981 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### Free exam cram sheet at /atlas/[series]/cram (atlas-cram-sheet)
+
+**What** - adds `/atlas/[series]/cram`, a public revision page for a certification course. It renders
+the exam headline numbers (questions, minutes, pass mark, release) from `exam-config.ts`, a table of the
+blueprint domains with their weight and real question draw, then every official objective grouped by
+domain, each with the deciding rule(s) taught for it and its headline trap in a warning callout. Data
+lives in `src/data/cram/<series>.ts` behind a small registry, `src/lib/cram-sheets.ts`; a series absent
+from that registry 404s, so the route only exists where a sheet has been authored. The course page links
+it, outside the tier gate.
+
+**Why** - the request was for "all the content needed to pass, but fun to take". A 61-lesson course is
+the right shape for learning and the wrong shape for the night before the exam, where what a candidate
+wants is every objective on one page with the one fact that decides it. Deliberately FREE and PUBLIC
+rather than gated like `/exam` and `/certificate`: a 26-line objective-to-rule sheet does not cannibalise
+a 61-lesson course, and it is the surface that earns links from study groups. The one gate kept is
+EXISTENCE, via the same ADR-201 / R2-5 seam the sibling routes use (a `not-launched` series 404s, and a
+token-route outage fails closed on existence unless the series is in the static mirror, CWE-200). Paywalled
+is the one verdict that does not change the render, because the sheet is free.
+
+**Verified** - full suite on this branch: 208 test files, 2041 tests, all passing; lint clean. Rendered
+against a local dev server as a guest: `/atlas/sf-agentforce-specialist/cram` returns 200 with 26 objective
+headings, the domain table, the trap callouts and `robots: index, follow`; `/atlas/agentic-ai/cram` and
+`/atlas/no-such-course/cram` both 404, and the course page shows the link for the sheeted series and not
+for `agentic-ai`. The 7 new tests assert the arithmetic (domain weights total 100, question draws total the
+question count), that every objective belongs to a declared domain with a unique id and at least one rule,
+and that no string carries a non-ASCII character or a banned dash or smart quote.
+
+**Known Issues** - the sheet is generated from the course curriculum module, so a curriculum change leaves
+it stale until regenerated. The exam guide phrases the question count as "60 multiple-choice questions and
+up to five unscored questions" and never says "60 scored", so the sheet deliberately labels the tile
+"Questions" and states the unscored count separately, which is faithful under either reading; edition 1 of
+lesson 1 asserts "60 scored", which is a stronger claim than the guide makes and should be aligned to the
+guide's wording in a separate content fix.
+
+### Exam cram sheets for all six remaining certification courses (atlas-cram-sheets-all-certs)
+
+**What** - authored and registered `/atlas/[series]/cram` cram sheets for all six remaining `certification-prep` courses (`sf-data360-consultant`, `sf-agentforce-sales-consultant`, `sf-omni-consultant`, `omni-studio-cert`, `salesforce-data-architect`, and `salesforce-sharing-visibility-architect`) in `src/data/cram/`, registered all seven sheets in `src/lib/cram-sheets.ts`, added `minutes` and `passPct` to `CramSheet["examFacts"]` (updating `src/data/cram/sf-agentforce-specialist.ts` and `src/app/atlas/[series]/cram/page.tsx` so per-exam timing and pass marks render accurately), emitted guest-visible `/atlas/[series]/cram` routes in `src/app/sitemap.ts`, and expanded unit tests in `src/lib/cram-sheets.test.ts` and `src/app/sitemap.test.ts`.
+
+**Why** - extend the public night-before revision sheet surface from Agentforce Specialist to all seven live Salesforce certification courses with accurate per-exam durations and pass thresholds (such as 120 minutes and 58% for Platform Sharing and Visibility Architect) and search-engine discoverability via `/sitemap.xml`.
+
+**Verified** - `npx vitest run src/lib/cram-sheets.test.ts src/app/sitemap.test.ts src/app/sitemap.degraded.test.ts` (3 files, 53 tests passing); full `npx vitest run` (207/208 files, 2078/2079 tests passing, with the sole failure being the pre-existing Windows backslash separator issue in `src/proxy.matcher.test.ts` on `origin/main`); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - None for this change (`src/proxy.matcher.test.ts` fails only on Windows due to pre-existing `readdirSync` path separators on `origin/main`; Linux CI covers it).
+
+### Publish the Agentforce Specialist course to the launch mirror (atlas-launch-agentforce-specialist)
+
+**What** - `sf-agentforce-specialist` joins `PUBLICLY_LAUNCHED_SERIES`; the pin registry (`FIGURE_PINS_ALL`)
+takes the course with the constellation **Aquila**; and the client publication projection (`FIGURE_PINS`)
+follows in the same commit, because `chart.test.ts` asserts it deep-equals `publicPins()`. Two test lists
+that enumerate the launched set move with it: the admin-launched series in `atlas-launch.test.ts`, and the
+pinned-sky figure list plus the registry size in `chart.test.ts`.
+
+**Why** - the course row is live in `courses` (verified: `/atlas/sf-agentforce-specialist` serves 200 with a
+`Live` badge, its lessons resolve, and the search index lists it), but the static mirror was never updated
+when it launched, so the published projection did not know about it. Measured before this change:
+`sitemap.xml` carried zero specialist URLs while the launched sibling carries 51, and the course's own
+`/exam`, `/certificate` and `/preview` documents rendered `noindex: true`, because that head is composed
+from the mirror. The mirror is also the fail-closed fallback every public surface degrades to, so without
+the entry a DB or token failure 404s a live course instead of serving its outline.
+
+Aquila is the pool's own recommendation, not a hand-pick: `recommendForLessonCount(61)` over
+`availableFigures()`. At 61 lessons the course is far larger than any unclaimed figure (the largest authored
+is Eridanus at 20 stars, and it is taken), so the rule selects the closest available by star count, which
+Aquila, Perseus and Pegasus tie for; catalogue order breaks the tie toward Aquila. One word to change.
+
+**Verified** - full suite on this branch: 207 test files, 2021 tests, all passing. The suite went red first
+(`chart.test.ts` registry size and the launched-sky figure list), which is how the two enumerated lists were
+caught rather than shipped. `PUBLICLY_LAUNCHED_SERIES` is asserted equal to the seed migration's live rows
+plus the admin launches, so this entry is pinned by a test rather than by a hand-tally.
+
+**Known Issues** - nothing is live until this merges and the deploy completes: the sitemap is generated at
+build time, so the specialist URLs appear only after that deploy. The `/atlas` hub is a force-static ISR
+page (`revalidate = 3600`) and was already refreshing on its own schedule; it needed no change here.
+
+### Branded data tables in the article prose layer (branded-article-tables)
+
+**What** - adds a token-only table block to `src/app/globals.css`: `.article-body table`,
+`.article-body thead th`, `.article-body tbody td`, a zebra rule on `tbody tr:nth-child(even)`, a
+weighted `td:first-child`, and a `max-width: 640px` step that drops cell padding and font size. The
+header row is mono, uppercase, letter-spaced, sitting on a 2px `--accent` rule; body cells get 12px
+padding and a 1px `--border-default` row rule. There is deliberately no `html.dark` counterpart,
+because every value is an existing token that the dark block already remaps.
+
+**Why** - GFM pipe tables had no styling anywhere in this stylesheet. Measured on
+`/field-notes/nextjs-16-cache-lifecycle-2026`: computed `border: 0px`, `padding: 0px`, no header
+background, and the header distinguished from the body only by `font-weight: 700`, so a 5-column
+table ran its columns together and was hard to parse. 51 Learn lessons and 11 Field Notes articles
+already ship tables, so this retro-fits an existing surface rather than introducing a new one.
+Requested by the owner on 2026-11-25 alongside the Agentforce Specialist reading-structure pass,
+which adds 59 tables to that course alone.
+
+**Verified** - served the page from a local dev server, pulled the compiled CSS chunk and confirmed
+all six rules compile with the intended values (Lightning CSS normalises `nth-child(even)` to
+`2n`). Rendered a `file://` harness against that same compiled stylesheet in both themes: light
+gives `padding: 12px`, `border-bottom: 2px solid rgb(200, 16, 46)` and zebra `rgb(249, 250, 251)`;
+dark gives `border-bottom: 2px solid rgb(240, 80, 102)`, zebra `rgb(14, 21, 38)` and body text
+`rgb(203, 213, 225)` on `rgb(10, 14, 26)`.
+
+**Known Issues** - tables are authored at 2-3 columns with short cells so they fit the 68ch article
+measure. A wider table will wrap rather than scroll horizontally, because `display: block` is
+deliberately not used to fake overflow on a table element: it collapses the internal table layout
+and stacks every cell as its own block. Adding a scroll wrapper is a component change, not a CSS one.
+
+### build-audio.js never narrates a draft article (build-audio-draft-guard)
+
+**What** - `scripts/build-audio.js` now excludes every `status: draft` article from its selection.
+The automatic paths (`--recent N`, and `--backfill` with no `--slug`) filter drafts out and log
+which ones they skipped; an explicit `--slug` naming a draft is refused with exit 2 and a message
+instead of emitting an entry. Clearing `status: draft` makes an article eligible again with no
+other change.
+
+**Why** - `build-posts.js` drops `status: draft` files from `src/data/posts.ts`, so a draft has no
+public route, and `src/lib/audio.test.ts` asserts that every slug in the audio registry maps to a
+real published post. `build-audio.js` had no such check, so a draft could be narrated and
+registered and leave that assertion red. That is not hypothetical: on 2026-11-24 the article audio
+backfill selected `content/blog/field-notes-reading-components-demo.mdx` (a deliberate draft added
+the same day), registered it in `src/data/audio.ts`, and main then carried failing tests on every
+push. Deleting the entry did not hold, because the backfill rebuilds its worklist every tick and
+re-added it 9 minutes later. The Fortress side of this fix (a draft filter in the backfill's own
+selector, plus the same rule in the audio sync watchdog, which was paging that the draft had no
+audio) is already in place; this PR closes the gap in the tool itself, which is what made the
+fault reachable from an ordinary `--recent N` run.
+
+**Verified** - `node --check scripts/build-audio.js` passes.
+`node scripts/build-audio.js --metadata-only --recent 200 --voice af_heart` prints
+`Skip 1 draft article(s) (status: draft is never narrated): field-notes-reading-components-demo`
+and writes `src/data/audio.ts` with 193 entries, byte-identical to the committed file (empty
+`git diff`), which is the draft-free registry.
+`node scripts/build-audio.js --metadata-only --slug field-notes-reading-components-demo` exits 2
+with the refusal message and writes nothing.
+Full suite on this branch: 207 test files, 2021 tests, all passing.
+
+**Known Issues** - the draft's MP3 and timing file, uploaded by the backfill before the Fortress
+guard landed, are still in R2 as unreachable objects; no public surface resolves them, and
+deleting them is pending an owner decision. No repo test pins the selection boundary inside
+`build-audio.js`: the script is a CLI that performs its work at import, so it cannot be imported
+from a test. `audio.test.ts` remains the check that catches a draft leak end to end.
+
+### /contact focus assertion awaits the effect instead of racing it (contact-focus-assert-flake)
+
+**What** - `src/app/contact/page.test.tsx` now awaits the success-heading focus check:
+`await waitFor(() => expect(screen.getByRole("heading", { name: "Thank you for your
+inquiry" })).toHaveFocus())` in place of the bare synchronous `expect(...).toHaveFocus()`.
+No product code changed: `src/app/contact/page.tsx` is byte-identical to `main`, and the
+focus move itself (a `useEffect` on `status === "success"`) still runs unchanged.
+
+**Why** - the bare assertion was a race, not a bug. The success panel mounts in the commit
+that flips `status` to `"success"`, but the focus move runs in the passive `useEffect`, which
+React flushes in a later task. `screen.findByRole("status")` resolves as soon as the DOM
+mutation is observable, so the assertion could execute before the effect had run and see
+`<body>` focused instead of the `<h2>`. Evidence, all on unchanged code:
+
+- `main` run 45726410126 (2026-11-26) and run 45849392369 (2026-11-26) both failed with
+  `FAIL src/app/contact/page.test.tsx > /contact submit status announcement (t_befe5aac F2) >
+  announces success via role=status and moves focus to the success region` and
+  `Error: expect(element).toHaveFocus()`, 1 failed / 207 passed in each.
+- PR #480 failed the same test at 14:33Z on commit `54215fb3`, then passed on a re-run of the
+  identical commit with no code change.
+- Locally the same commit passes: `npx vitest run` 208 files / 2041 tests green, and the file
+  alone passes 5 consecutive runs.
+
+This matches the existing pattern in `src/components/AvatarMenu.test.tsx:79`, which already
+awaits an effect-driven focus assertion with `waitFor`.
+
+**Verified** - `npx vitest run src/app/contact/page.test.tsx`: 4 passed. `npx vitest run`:
+208 files, 2041 tests, all passing. `npx tsc --noEmit` exits 0, `npm run lint` exits 0.
+The assertion still bites: with the focus call in `page.tsx` temporarily disabled, the
+hardened test fails after the 1s waitFor window (`Error: expect(element).toHaveFocus()`,
+1019ms) rather than passing silently, and restoring the call turns it green again. `git diff
+origin/main -- src/app/contact/page.tsx` is empty, so the fix is test-only.
+
+**Known Issues** - None. The other `toHaveFocus()` assertions in the suite are not exposed
+to the same race: they follow `fireEvent` / `userEvent` interactions, which are `act`-wrapped,
+so React flushes the passive effect before the assertion runs. This one is driven by a `fetch`
+promise continuation that resolves after the `act` scope of `fireEvent.submit` has exited.
+
+### adroit.io marketing copy refresh (copy-2026-12-02)
+
+**What** - updates 14 copy strings across 4 marketing files, applied by the
+Daily Planet copy lane. Copy strings only: the copy-diff guard proves the two file versions
+are structurally identical apart from whitelisted copy positions, so no route, href, form
+field name, prop or import moved.
+
+- `src/app/contact/page.tsx` - 2 string(s)
+  - line 155 (jsx-attr:title): "Let's Talk About Your Next Initiative" -> "Let's Talk About Your Next Project"
+  - line 164 (jsx-text): "Planning a Salesforce project, an automation program, AI adoption, or digital experience work? Adroit helps you define scope, priorities, and execution sequencing. Start the conversation below." -> "Planning a Salesforce project, an automation program, AI adoption, or digital experience work? Adroit helps you define scope, set priorities, and pick the right first move. Start the conversation below."
+- `src/app/digital-experience/page.tsx` - 3 string(s)
+  - line 85 (jsx-attr:subtitle): "We build secure, performant digital experiences that generate qualified demand and connect directly to your business systems." -> "We build digital experiences that generate qualified demand and connect directly to your business systems, on React, Next.js, or Salesforce Experience Cloud."
+  - line 100 (jsx-text): "Your digital experience should work as both a brand asset and an operational system. Adroit designs and builds experiences that stay fast under load and are maintainable, with the security and governance your business requires. We build sites that do more than inform: they adapt, personalize, and connect directly to your operational systems." -> "Your digital experience should work as both a brand asset and an operational system. Adroit designs and builds experiences that stay fast under load and are maintainable, with the security and governance your business requires. We build sites that adapt to each visitor, personalize their path, and connect directly to your operational systems."
+  - line 146 (jsx-attr:headline): "Build a digital presence backed by the same delivery process we hold ourselves to on every build." -> "Build a digital presence backed by the audited delivery process we run on every build: security, accessibility, and performance checks before release."
+- `src/app/operational-intelligence/page.tsx` - 4 string(s)
+  - line 14 (prop:description): "Turn process complexity into operational advantage with intelligent automation, cross-system integration, AI-augmented workflows, and real-time operational analytics." -> "Turn process complexity into operational advantage with intelligent automation, cross-system integration, and real-time operational analytics."
+  - line 77 (array-var:OUTCOMES): "Intelligent systems that handle the routine and flag the exceptions" -> "Systems that resolve routine work automatically and escalate what needs a person"
+  - line 97 (jsx-text): "Automation That Improves Decisions, Not Tasks" -> "Automation Judged by Decision Quality and Speed"
+  - line 100 (jsx-text): "Automation pays off when it improves decision quality and execution speed, not task completion alone. Adroit maps processes end to end, finds the high-friction bottlenecks, and builds automation you can monitor, not a black box. We embed intelligence into your workflows so systems handle the routine, flag the exceptions, and surface the insights your teams need to act." -> "Automation pays off when it improves decision quality and execution speed. Adroit maps processes end to end, finds the high-friction bottlenecks, and builds automation you can monitor. We embed intelligence into your workflows so systems handle the routine, flag the exceptions, and give your teams the insight to act."
+- `src/app/platform-strategy/page.tsx` - 5 string(s)
+  - line 14 (prop:description): "Salesforce implementation, architecture, and optimization, from org design and integrations to AI readiness and Agentforce planning." -> "Salesforce implementation, architecture, and optimization: org design, integrations, AI readiness, and Agentforce planning."
+  - line 77 (array-var:OUTCOMES): "AI-ready data and architecture for Agentforce and beyond" -> "AI-ready data and architecture, with a clear path to Agentforce"
+  - line 85 (jsx-attr:subtitle): "We design and implement Salesforce orgs that unify data, automate processes, and make AI adoption practical, not aspirational." -> "We design and implement Salesforce orgs that unify data, automate processes, and make AI adoption practical."
+  - line 100 (jsx-text): "Adroit delivers Salesforce engagements that connect platform capabilities to real business processes, not feature deployments. We focus on clear data models, automation logic, and user experience so teams work faster with confidence. As your org matures, we help you evaluate and adopt AI capabilities like Agentforce so your CRM moves from system of record to system of action." -> "Adroit delivers Salesforce engagements that connect platform capabilities to the business processes they serve. We focus on clear data models, automation logic, and user experience so teams work faster with confidence. As your org matures, we help you evaluate and adopt AI capabilities like Agentforce on a realistic timeline."
+  - line 149 (jsx-attr:headline): "Build a Salesforce org your teams actually use, and that gets smarter over time." -> "Build a Salesforce org your teams actually use, with the governance to keep it that way."
+
+**Why** - removes AI-sounding constructions and sharpens claims that do not match what Adroit
+delivers, per the independent Daily Planet copy review.
+Register: `/Users/kelex/.hermes/plans/adroit-copy-review-2026-12-01/REGISTER.md`.
+
+**Verified** - `copy-diff-guard`: PASS (14 deltas, skeleton identical); `eslint`: clean;
+`tsc --noEmit`: clean; `vitest run`: passing. Served-HTML verification happens after merge.
+
+**Known Issues** - None.
+
+### adroit.io home page copy refresh (copy-2026-12-02b)
+
+**What** - updates 5 copy strings across 1 marketing files, applied by the
+Daily Planet copy lane. Copy strings only: the copy-diff guard proves the two file versions
+are structurally identical apart from whitelisted copy positions, so no route, href, form
+field name, prop or import moved.
+
+- `src/app/page.tsx` - 5 string(s)
+  - line 25 (prop:description): "Salesforce platform strategy, operational intelligence, and digital experience consulting for organizations modernizing with AI, at a pace that fits the business." -> "Salesforce platform strategy, operational intelligence, and digital experience consulting for organizations modernizing with AI, at a pace that fits."
+  - line 57 (prop:description): "Architect your Salesforce foundation: implementation, integration, and AI readiness from Agentforce to day-to-day operations." -> "Architect your Salesforce foundation: implementation, integration, and AI readiness, Agentforce included."
+  - line 71 (prop:description): "Build secure, performant digital experiences that drive conversion and connect directly to your operational systems." -> "Build digital experiences that drive conversion, stay fast under load, and connect directly to your operational systems."
+  - line 81 (prop:description): "Every technical decision is tied to a measurable business outcome, not just a feature deployment." -> "Every technical decision is tied to a measurable business outcome, and a deployment only counts when that outcome moves."
+  - line 114 (jsx-attr:title): "Precision Consulting for Growing Businesses" -> "Modernize Operations with Salesforce and AI"
+
+**Why** - removes AI-sounding constructions and sharpens claims that do not match what Adroit
+delivers, per the independent Daily Planet copy review.
+Register: `/Users/kelex/.hermes/plans/adroit-copy-review-2026-12-01/REGISTER.md`.
+
+**Verified** - `copy-diff-guard`: PASS (5 deltas, skeleton identical); `eslint`: clean;
+`tsc --noEmit`: clean; `vitest run`: passing. Served-HTML verification happens after merge.
+
+**Known Issues** - None.
+
+### Print styles for the exam cram sheet (cram-sheet-print)
+
+**What** - the cram sheet at `/atlas/[series]/cram` is now laid out for paper. `globals.css` gains an
+`@media print` block scoped to the sheet's own classes: site chrome hidden, the semantic tokens reset to
+print values for BOTH `:root` and `html.dark`, a compacted type scale, keep-together rules for objectives,
+bullets and trap boxes, and a repeating table header. The page gains `cram-sheet`, `cram-domain`,
+`cram-objective`, `cram-stats`, `cram-weighting` and `cram-chrome` hooks, and its weighting table gets
+fixed column widths so the two numeric columns align under the rule instead of stranding in a cluster.
+
+**Why** - the sheet exists to be printed and carried, but it was dressed as a web page. Measured before:
+printing it produced **15 pages**, because the prose layer is built for screen at 18px with 1.8 leading
+and 44px heading margins, which made a single objective (a heading, two rules and a trap) **91mm tall**.
+The token reset is the part that matters most: the site themes by remapping semantic tokens under
+`html.dark`, so a reader in dark mode would have printed light text onto white paper.
+
+**Verified** - rendered the real page markup against the site's own compiled CSS in a `file://` harness,
+switched the tab to print media with `Emulation.setEmulatedMedia`, and printed to PDF with
+`Page.printToPDF`. Then parsed the PDF with pymupdf: **9 pages** (down from 15), average page fill **76%**,
+**0 of 26 objectives split across a page break**, **0 orphaned headings** (no page ends on a heading), and
+the table's computed `table-layout: fixed` with columns at 80/47/47mm.
+
+Each objective is kept whole on purpose. Content needs 7.1 pages at 100% fill and the sheet uses 9; the
+gap is that guarantee, which is the right trade for a revision sheet, because a split objective separates
+a trap from its rule. Every page still fills 74 to 98% except one at 63% and the inherent short final page.
+
+**Known Issues** - the sheet is print-ready but has no on-page print affordance (no button or hint); the
+reader uses the browser's own print. Widths are tuned for Letter and A4 alike, but only Letter was
+measured.
+
+### GA4 actually sends hits (ga4-queue-format)
+
+**What** - `initAnalytics()` in `src/lib/analytics.ts` now queues gtag commands
+as the `arguments` object instead of a rest-args Array, emits the Consent Mode
+`default` before `js`/`config`, and defaults `analytics_storage` to granted
+when the visitor has granted (denied otherwise).
+
+**Why** - GA4 had never sent a single hit, and nothing looked wrong: gtag.js
+loaded, `window.google_tag_manager` held the container, `dataLayer` carried the
+config, there were no CSP violations and no console errors. The stub was
+`function (...args) { dataLayer.push(args) }`; gtag.js reads each queued entry
+as an array-like `arguments` object and silently discards a real Array. Proven
+by A/B on one page of a local production build: identical snippet with
+`push(args)` produced zero requests and no `_ga` cookie, `push(arguments)`
+produced `POST /g/collect` 204 and the cookie. The consent-default ordering was
+also wrong (default after `js`), which Google's Consent Mode contract forbids.
+
+**Verified** - Headless Chrome against `next start` of a production build with
+`NEXT_PUBLIC_GA_MEASUREMENT_ID` set: before Accept, no Google request and no
+cookie; after Accept, `/g/collect` returns 204 and `_ga` is set. Unit tests pin
+the queue shape (no real Arrays, `consent default` first, `config` last). Lint,
+full suite and build run locally.
+
+**Known Issues** - The visitor's own ad/tracker blocker still suppresses hits;
+that is expected and not something the code can override.
+
+### Raise agentic-ai to the house lesson format (house-format-agentic-ai)
+
+**What** - upgraded all 90 lessons in `content/learn/agentic-ai/` to the house lesson format: removed duplicate body H1 headings, added `<TLDR>` deciding-rule summaries after each opening narrative and before any opening diagram, added `## Deep Dive` with demoted `###`/`####` subsections, added 4-6 step `<Steps>` sequences and grounded GFM comparison tables, normalized all pitfall and `## Exam traps` sections to `## Pitfalls to Avoid` wrapped in `<Callout kind="warning">`, fixed the pre-existing unbackticked angle-bracket placeholders in `architecture-review-presenting-your-agent-design.mdx`, removed uncited orphan footnote definitions in the 4 files that had them, and added box-only `<KeyTakeaways>` recaps under `## What an architect should walk away with` before `## What's next` while keeping all `## Try it` sections, diagrams, and cited footnotes intact. Also updated `renderMdx` in `src/test-utils/mdx.ts` and `src/components/MDX/MDXArticle.test.tsx` so the real-lesson regression test supplies `MDXArticle`'s house components map when compiling `agent-loop-by-hand-no-framework.mdx`.
+
+**Why** - bring the 90-lesson Agentic AI course up to the same structured reading standard as the other house-format courses, with non-exam pitfall framing and audio-safe headings.
+
+**Verified** - compiled and structurally verified all 90 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (90/90 passing, 0 dropped diagrams or cited footnotes, 0 added em/en-dashes); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (11 files, 134 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `agentic-ai` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn agentic-ai --force --voice af_heart`).
+
+### Raise ai-adoption to the house lesson format (house-format-ai-adoption)
+
+**What** - upgraded all 40 lessons in `content/learn/ai-adoption/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, inserted `## Deep Dive` with teaching `##` headings demoted to `###`, added 4-6 step `<Steps>` sequences and branded GFM comparison tables inside `## Deep Dive`, normalized or added `## Pitfalls to Avoid` wrapped in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps under `## Key Takeaways` before `## What's next` while preserving all existing prose, diagrams, footnotes, and `## Try it` sections.
+
+**Why** - bring the AI Adoption track up to the structured reading standard using `## Pitfalls to Avoid` since this is a non-exam course.
+
+**Verified** - compiled all 40 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `ai-adoption` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn ai-adoption --force --voice af_heart`).
+
+### Raise ai-at-work to the house lesson format (house-format-ai-at-work)
+
+**What** - upgraded all 30 lessons in `content/learn/ai-at-work/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, inserted `## Deep Dive` with teaching `##` headings demoted to `###`, added 4-5 step `<Steps>` sequences and branded GFM comparison tables inside `## Deep Dive`, added `## Pitfalls to Avoid` wrapped in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps under `## Key Takeaways` before `## What's next` while preserving all existing prose, diagrams, footnotes, and `## Try it` sections.
+
+**Why** - bring the AI at Work track up to the structured reading standard using `## Pitfalls to Avoid` since this is a non-exam course.
+
+**Verified** - compiled all 30 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `ai-at-work` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn ai-at-work --force --voice af_heart`).
+
+### Raise ai-power-user to the house lesson format (house-format-ai-power-user)
+
+**What** - upgraded all 30 lessons in `content/learn/ai-power-user/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, inserted `## Deep Dive` with teaching `##` headings demoted to `###`, added 4-6 step `<Steps>` sequences and branded GFM comparison tables inside `## Deep Dive`, added `## Pitfalls to Avoid` wrapped in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps under `## Key Takeaways` before `## What's next` while preserving all existing prose, diagrams, footnotes, and `## Try it` sections. Also fixed two pre-existing MDX v3 compilation issues (wrapped unbackticked JSON array literal in `structured-output-...` and removed trailing HTML comment artifact in `treating-prompts-like-code-...`).
+
+**Why** - bring the AI Power User track up to the structured reading standard using `## Pitfalls to Avoid` since this is a non-exam course.
+
+**Verified** - compiled all 30 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `ai-power-user` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn ai-power-user --force --voice af_heart`).
+
+### Raise hermes-consultant-intermediate to the house lesson format (house-format-hermes-consultant-intermediate)
+
+**What** - upgraded all 25 lessons in `content/learn/hermes-consultant-intermediate/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, inserted `## Deep Dive` with teaching `##` headings demoted to `###`, added 4-6 step `<Steps>` build/decision sequences and branded GFM comparison tables inside `## Deep Dive`, normalized or added `## Pitfalls to Avoid` wrapped in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps under `## What a consultant should walk away with` before `## What's next` while preserving all existing prose, diagrams, footnotes, and `## Try it` sections.
+
+**Why** - bring the Hermes Consultant Intermediate track up to the same structured reading standard already shipped on `hermes-consultant-advanced`, using `## Pitfalls to Avoid` because this is a non-exam consulting track.
+
+**Verified** - compiled all 25 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `hermes-consultant-intermediate` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn hermes-consultant-intermediate --force --voice af_heart`).
+
+### Raise hermes-consultant to the house lesson format (house-format-hermes-consultant)
+
+**What** - upgraded all 30 lessons in `content/learn/hermes-consultant/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, inserted `## Deep Dive` with teaching `##` headings demoted to `###`, added 4-6 step `<Steps>` build/decision sequences and branded GFM comparison tables inside `## Deep Dive`, normalized or added `## Pitfalls to Avoid` wrapped in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps under `## What a consultant should walk away with` before `## What's next` while preserving all existing prose, diagrams, footnotes, and `## Try it` sections.
+
+**Why** - bring the Hermes Consultant track up to the same structured reading standard already shipped on `hermes-consultant-advanced`, using `## Pitfalls to Avoid` because this is a non-exam consulting track.
+
+**Verified** - compiled all 30 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `hermes-consultant` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn hermes-consultant --force --voice af_heart`).
+
+### Raise salesforce-architect to the house lesson format (house-format-salesforce-architect)
+
+**What** - upgraded all 90 lessons in `content/learn/salesforce-architect/` to the house lesson format: removed duplicate body title headings, added `<TLDR>` deciding-rule summaries after each opening narrative and before any opening diagram, added `## Deep Dive` with demoted `###`/`####` subsections, added 4-6 step `<Steps>` sequences and grounded GFM comparison tables, normalized all pitfall and `## Exam traps` sections to `## Pitfalls to Avoid` wrapped in `<Callout kind="warning">`, removed uncited orphan footnote definitions where present, and added box-only `<KeyTakeaways>` recaps under `## What an architect should walk away with` before `## What's next` while keeping all `## Try it` sections, diagrams, and cited footnotes intact.
+
+**Why** - bring the 90-lesson Salesforce Architect course up to the same structured reading standard as the other house-format courses, with non-exam pitfall framing and audio-safe headings.
+
+**Verified** - compiled and structurally verified all 90 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (90/90 passing, 0 dropped diagrams or cited footnotes, 0 added em/en-dashes); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (11 files, 134 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `salesforce-architect` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn salesforce-architect --force --voice af_heart`).
+
+### Raise salesforce-data-architect to the house lesson format (house-format-salesforce-data-architect)
+
+**What** - upgraded all 42 lessons in `content/learn/salesforce-data-architect/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, normalized `## Deep Dive` hierarchy across all 42 lessons, added 4-6 step `<Steps>` build/decision sequences and branded GFM comparison tables inside `## Deep Dive`, wrapped `## Exam Traps` in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps before `## What's next` while preserving all existing prose, diagrams, footnotes, walkthrough headings, and Try It sections.
+
+**Why** - bring the Platform Data Architect certification course up to the same structured reading standard already shipped on the other Salesforce certification courses.
+
+**Verified** - compiled all 42 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `salesforce-data-architect` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn salesforce-data-architect --force --voice af_heart`).
+
+### Raise salesforce-sharing-visibility-architect to the house lesson format (house-format-salesforce-sharing-visibility-architect)
+
+**What** - upgraded all 36 lessons in `content/learn/salesforce-sharing-visibility-architect/` to the house lesson format: added `<TLDR>` deciding-rule summaries after each opening narrative, normalized `## Deep Dive` hierarchy across all 36 lessons, added 4-6 step `<Steps>` build/decision sequences and branded GFM comparison tables inside `## Deep Dive`, wrapped `## Exam Traps` in `<Callout kind="warning">`, and added box-only `<KeyTakeaways>` recaps before `## What's next` while preserving all existing prose, diagrams, footnotes, walkthrough headings, and Try It sections. Also fixed two pre-existing MDX v3 compilation issues in the series: backticked the `List<SObject>` signature in day 09 and converted 57 `<https://...>` footnote autolinks across 9 lessons (days 14-17 and 32-36) to `[hostname](url)` links.
+
+**Why** - bring the Platform Sharing and Visibility Architect certification course up to the same structured reading standard already shipped on the other Salesforce certification courses and eliminate the pre-existing MDX v3 runtime compilation failures in those 9 lessons.
+
+**Verified** - compiled all 36 modified `.mdx` files through `next-mdx-remote/serialize` with `remark-gfm` (0 errors, 0 dropped footnotes or diagrams); `npx vitest run src/components/MDX/ src/lib/audio-narration.test.ts src/lib/learn.test.ts src/lib/lesson-sources.test.ts` (10 files, 108 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1435 static pages generated).
+
+**Known Issues** - Lesson narration audio for `salesforce-sharing-visibility-architect` needs regeneration on the Hermes audio host after merge (`node scripts/build-audio.js --learn salesforce-sharing-visibility-architect --force --voice af_heart`).
+
+### Site search is measured (search-analytics-event)
+
+**What** - `trackSearch()` in `src/lib/analytics.ts` emits a `search` event with
+`search_term` and `result_count`; `SearchOverlay.tsx` calls it once per settled
+query (800 ms settle, minimum 2 characters, deduped per mount).
+
+**Why** - GA4's built-in site search reads the query from the URL. The overlay
+is client-side only (`src/components/SearchOverlay.tsx` fetches `GET /api/search`
+and matches locally), so the URL never carries a term and GA4 enhanced
+measurement had nothing to read. Search demand was therefore invisible on both
+backends, while it is the clearest signal of what visitors cannot find.
+
+**Verified** - Component tests: one event per settled query, none for a single
+character, none twice for the same term. Helper test covers trimming, the
+100-character GA4 limit and control-character stripping. Lint, suite and build
+run locally.
+
+**Known Issues** - The term is sent as typed, so a visitor who searches for
+personal data would report it; there is no allow-list. Terms are capped at 100
+characters.
+
+### Add automatic date-based seasonal effects across the site (seasonal-effects)
+
+**What** - added `src/lib/seasonal.ts`, `src/components/Seasonal/SeasonalEffects.tsx`, and `src/components/Seasonal/SeasonalToggle.tsx`, and wired them into `src/app/layout.tsx`, `src/components/Footer.tsx`, and `src/app/settings/page.tsx`. Ambient canvas particle effects activate automatically by calendar month for Winter (6-pointed crystal snowflakes and bokeh snow, Dec-Feb), Spring (blossom petals, Mar-May), and Autumn (falling leaves, Sep-Nov), while Summer (Jun-Aug) stays quiet. Added bottom-of-viewport accumulation (a smooth snowdrift height-map for Winter and a capped settled petal/leaf pool for Spring and Autumn) plus cursor wake/scatter and depth-scaled scroll parallax physics, paired light and dark mode palettes, lower-density/opacity `subtle` mode on long-form reading routes (`/atlas/[series]/[slug]`, `/field-notes/[slug]`, `/preview/*`), automatic `off` mode on exams, cram sheets, checks, certificates, `/admin`, `/lab/*`, `prefers-reduced-motion: reduce`, and print views, a `?season=winter|spring|autumn|off` preview override, and synchronized opt-out switches persisted in `localStorage` in both the footer and `/settings`.
+
+**Why** - bring tasteful seasonal atmosphere (including crystalline snowfall, subtle accumulation, and interactive physics) to the site while protecting focus on exams, cram sheets, and reading pages and respecting user motion and opt-out preferences without affecting cached HTML or lesson audio.
+
+**Verified** - `npx vitest run src/lib/seasonal.test.ts src/components/Seasonal/ src/app/settings/page.degraded.test.tsx src/components/Theme/ src/components/Header.test.tsx` (6 files, 30 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors).
+
+**Known Issues** - The opt-out toggle is stored per browser in `localStorage` (`adroit-seasonal-effects`) rather than synced to `user_profiles` in Postgres.
+
+### Narrow the src/proxy.ts matcher to session-reading routes only (t_3f9353a0)
+
+**What** - `src/proxy.ts` no longer matches every non-asset page. `config.matcher` is now an
+explicit allow-list of the routes whose RENDER path reads auth/access state:
+
+```ts
+matcher: ["/admin/:path*", "/atlas/:path*", "/preview/:path*", "/profile", "/settings"]
+```
+
+The proxy body, the cookie handling and `src/lib/auth/transport.ts` are unchanged. Public
+pages, `src/app/api/**`, static assets and `_next/*` stop invoking Proxy. New
+`src/proxy.matcher.test.ts` pins the contract in both directions and also scans `src/app` so a
+gated page added without a matcher clause fails the suite.
+
+**Why** - adroit.io is on Vercel Hobby with a 10 GB/month Fast Origin Transfer cap and no
+overage, so crossing 100 percent hard-pauses the project until the period resets. Fast Origin
+Transfer is CDN-to-compute traffic in both directions, and a Middleware request can accrue it
+twice. A production `vercel logs` sample on 2026-11-19 was 64 percent `serverless-middleware`,
+and 28 of those 32 middleware records were `cache: PRERENDER`: the page HTML came from Vercel's
+edge cache and Middleware still ran. The old catch-all matcher ran Proxy on every non-asset
+page, so a guest reading a marketing page or a field note paid a compute round trip for a page
+that is otherwise free CDN serving. Proxy only ever refreshed a session cookie and never
+redirected, so the gated routes are the only ones that need it.
+
+**Verified** - `npx tsc --noEmit` exit 0. `npm run lint` exit 0. `npm test` 198 files / 1939
+tests passed. `npm run build` succeeded, and `.next/server/functions-config-manifest.json` now
+lists exactly the five matchers above for `/_middleware`, with no catch-all. Dev-server request
+logs on localhost:3000 show the proxy running only on gated paths: `GET /atlas 200 (...
+proxy.ts: 1.7ms ...)`, `GET /profile 200 (... proxy.ts: ...)`, `GET /settings 307 (...
+proxy.ts: ...)` versus `GET /field-notes 200 (next.js: 0.9ms, application-code: 29ms)`,
+`GET /field-notes/categories 200` and `GET /api/auth/session 200` with no `proxy.ts` entry. A
+request carrying a `neon-auth.session_token` cookie to `/atlas` and to `/profile` returned 200
+with no redirect (the refresh leg still runs and still never blocks navigation when the upstream
+fails). Guest spot checks: `/` 200 "Adroit Consulting"; `/field-notes` 200 "Field Notes | Adroit
+Consulting"; `/field-notes/a2a-agent-coordination-2026` 200 with its real article title; `/tags`
+200 "Tags - Field Notes - Adroit Consulting"; gated lesson `/atlas/agentic-ai/agent-loop-by-hand-
+no-framework` 200 "Lesson 22: Building Without a Framework: the Agent Loop by Hand in 100 Lines |
+Agentic AI Implementation Path | Adroit". The matcher test was proved to bite: dropping the
+`/atlas/:path*` clause failed 8 assertions (7 explicit gated paths plus the filesystem scan), and
+re-adding the old catch-all failed 17 (every public path plus the catch-all guard).
+
+**Known Issues** - The signed-in end-to-end check (AC2) could not be completed against the dev
+branch: the Neon project is over quota, so `scripts/qa-create-test-user.cjs` fails with
+`psql ... ERROR: Your account or project has exceeded the quota` and the auth service answers
+`402 Payment Required`, which makes a real session unattainable on a dev machine. The cookie
+bearing request path was exercised with a syntactically valid cookie instead (proxy ran on the
+gated routes, 200, no bounce, no redirect). AC3 (post-merge production `vercel logs` source
+histogram) is not reachable from this card either, because a production deployment only exists
+after the PR is reviewed and merged. Both need a follow-up run once the quota is restored and the
+PR is deployed.
+
+### Learn narration speaks GFM tables as tables instead of markup (t_58c81fcf)
+
+**What** - `src/lib/audio-narration.ts` now understands GFM tables. A table delimiter row
+(`| --- | :-- |`, `---|---`, `| :---: |`) is recognised as pure markup and never spoken, in
+`flattenLine` as well as in `mdxToNarration`. A table block (header row plus delimiter row) is now
+narrated as a table: one `Table: <column>, <column>, <column>.` lead-in naming the columns before
+the first row, then one `Row <n>: <cell>. <cell>. <cell>.` line per body row, with each cell kept
+as its own clause so a listener can tell which value belongs to which column. The header row is not
+re-read as a data row, and no pipes, colons, dashes or alignment markers are ever spoken.
+
+**Why** - Two content PRs (#484, #485) add a branded comparison table to every Learn lesson.
+Through the renderer they produced a spoken line of raw dashes (`--- --- --- --- ---`) for the
+delimiter row, and flattened the header and body rows into unlabelled word runs, so 78 of 78
+lessons would have been synthesized with table markup and unattributable values. Measured on main
+with the repo renderer: 197 markup lines across 146 files before the fix, every one of them table
+markup; 14 across 7 files after it, none of them table markup.
+
+**Verified** - `npx vitest run src/lib/audio-narration.test.ts`: 45 passed (8 new table cases:
+separator variants including `| --- | :-- |` and `---|---`, aligned row, header plus 3 body rows,
+table inside `## Deep Dive` in lesson mode, table inside a cut `Try It` section). Full suite
+`npx vitest run` passes. `npx tsc --noEmit` output is byte-identical to main (the only two errors
+are pre-existing `@vercel/analytics` module-resolution errors from the local node_modules, not
+touched here). `npm run lint` exits 0. Narration hashes of all 695 lessons and 201 articles were
+taken before and after with `AUDIO_HASH_ROOT=<repo> node ~/.hermes/scripts/audio-narration-hash.mjs`:
+exactly 130 lessons and 10 articles changed, and those are exactly the 130 lessons and 10 articles
+that contain a GFM table, so no narration outside a table moved. A corpus scan of all 696 narration
+outputs finds zero lines that are only markup (`/^[\s\-*_|]+$/`); the 14 remaining lines that carry a
+literal pipe or `::` are shell/JSON/SQL syntax inside inline code or fenced code (for example
+`curl ... | bash`, `listname|#`, `'x'::bytea`), not markdown table markup.
+
+**Known Issues** - Audio is NOT regenerated here: the narration hash of the 130 table-bearing
+lessons and 10 articles changed on purpose, and the audio backfill rebuilds them after merge, which
+is Kelex's job. Pipes and `::` that are literal code content are still read as-is; neutralizing
+them would change the narration hash of 6 more files that contain no table, which this change
+deliberately avoids.
+
+### Narrated Learn lessons introduce the TLDR, Step and KeyTakeaways blocks naturally (t_41323d25)
+
+**What** - `src/lib/audio-narration.ts` now frames the three house-format MDX blocks instead of
+reading them as bare fragments, in lesson mode and in article mode alike.
+
+`<TLDR>`: one spoken lead-in is emitted before the block's bullets, then the bullets are read as
+ordinary prose. A lesson says `The decisions this lesson settles:`. The same block in an article
+says `The short version:`, which is the block's own visible title on the page
+(`src/components/MDX/TLDR.tsx`), so the narration says what the reader sees. The literal token
+"TLDR" is never spoken. Framing is triggered by the opening tag, so a block split by blank lines
+gets exactly one lead-in and two TLDR blocks in one document get two.
+
+`<Steps>` with `<Step title="...">`: each step is spoken as `Step one: <title>. <body>`, and the
+ordinal advances per step and resets per `<Steps>` block (`Step 13:` and beyond use the numeral).
+When the body already opens with the title, which is 1032 of the 1413 steps in the corpus, the
+title leaves the cue so it is spoken exactly once and the body's own sentence carries it. Titles
+the content generator truncated mid-word (for example `... and verify the conne`) are never the
+spoken version; the body's full wording wins. Tag lines and raw attributes are never spoken.
+
+`<KeyTakeaways>`: one spoken recap lead-in, then the items. 282 of the 291 blocks sit directly
+under a section cue that already frames the recap (`## What a consultant should walk away with`),
+so after a section cue the block says `Here is the recap:` rather than repeating the heading, and
+after prose it says `What to walk away with:`. Both forms are one lead-in per block and are
+distinguishable from a new section.
+
+New overrides `tldrLeadIn` and `keyTakeawaysLeadIn` on `NarrationOverrides` follow the existing
+`tryItBridge` / `knowledgeCheckTransition` pattern. `<Callout>`, tables, headings, figures,
+footnotes, and lesson section routing are untouched.
+
+**Why** - PR #488 fixed table narration but left the three blocks reading as fragments. Measured
+through `mdxToNarration(sample, { lesson: true })` on that branch: TLDR bullets arrived with no cue,
+so a listener heard rules before knowing they were a summary; the `<Step>` bodies arrived with no
+sequence cue and their titles were dropped entirely, so a two step build sounded like two unrelated
+statements; the KeyTakeaways arrived with no framing at all. The instruction (2026-12-03) is that
+these blocks stay in the narration and are introduced naturally, not cut and not read as raw
+bullets.
+
+**Verified** - `npx vitest run src/lib/audio-narration.test.ts`: 55 passed, 10 of them new (TLDR
+lead-in with no TLDR token, two TLDR blocks give two lead-ins, a 2 step block with ordinal cues and
+each title once, the repeated title case, the truncated title case, the recap lead-in after prose,
+the recap after an announcing section cue, a lesson carrying all three blocks in order, article
+mode framing, and the custom lead-ins). Full suite `npx vitest run`: 2098 tests across 208 files
+pass. `npx tsc --noEmit` exits 0 with no output. `npm run lint` exits 0. `npx next build` exits 0
+and produces the full route table.
+
+Narration hashes were taken for all 896 content files before and after, importing the branch HEAD
+renderer and the new one in the same run. Exactly 291 files changed: 282 lessons and 9 articles,
+and every one of them contains at least one house-format block. No file without such a block
+changed. A corpus audit over those 896 files finds 291 `<TLDR>` blocks, 291 `<KeyTakeaways>` blocks
+and 1413 `<Step title=...>` tags, and the narration emits exactly 291 TLDR lead-ins, 291 recap
+lead-ins and 1413 ordinal cues, with zero lines carrying tag markup, zero `title=` attributes, and
+zero spoken truncated titles.
+
+**Known Issues** - Audio is NOT regenerated here: the narration hash of the 291 files changed on
+purpose, and the audio backfill rebuilds them after merge, which is Kelex's job. Article mode gets
+the TLDR cue `The short version:` and lesson mode gets `The decisions this lesson settles:`; that
+split is deliberate, since "lesson" would be wrong in an article. The one demo article that
+documents the components (`content/blog/field-notes-reading-components-demo.mdx`) still speaks the
+word TLDR because its own prose names the components in inline code; that is content, not renderer
+behaviour.
+
+### Fix the build-time token mint that emptied /atlas (t_72f9d850)
+
+**What** - Three changes in `src/lib/db/`, plus one new test suite.
+
+1. New `src/lib/db/mint-transport.ts` (`server-only`): `mintFetch` issues the auth handshake through
+   Next's own internal-fetch opt-out (`next: { internal: true }`), so it never enters Next's
+   static-render fetch tracking, and `isNextDynamicUsageError` identifies Next's static-render
+   bail-out signal (`digest === "DYNAMIC_SERVER_USAGE"`). `no-store` semantics, the shared 800 ms
+   mint budget's `AbortSignal` and the existing cooldown are unchanged.
+2. `src/lib/db/server.ts` sends the `/token` mint, the `/token/anonymous` mint and the `/get-session`
+   lookup through `mintFetch`, and each of the three catches now RETHROWS that signal instead of
+   classifying it as a network failure, so it never arms the mint cooldown. A genuine mint failure
+   still degrades to the static launch mirror exactly as before.
+3. `src/lib/db/anonymous-token.ts` and `src/lib/db/server-only-guard.test.ts` document and register
+   the one deliberate rejection the mint may now produce.
+
+**Why** - Every production build on adroit.io logged
+
+    [learn-visibility] courses read failed, degrading learn visibility to the static launched-series mirror
+    Error [DbTokenUnavailableError]: Neon Data API token is unavailable
+
+and `/atlas` shipped 0 courses. Root cause: `next build` replaces `globalThis.fetch` with Next's
+instrumented fetch, and a `cache: "no-store"` fetch issued while a route is being prerendered makes
+the legacy prerender store bail out by THROWING `DynamicServerError` ("Route /field-notes/<slug>
+couldn't be rendered statically because it used revalidate: 0 fetch"). The mint's generic `catch {}`
+read that as a network failure, armed the process-wide mint cooldown (10-60 s plus jitter) and
+circuit breaker, and every later DB read in that build process degraded. `/atlas` is
+`force-static` + `revalidate = 3600`, so that degraded render was baked into the CDN-cached hub.
+The Neon endpoint was never unhealthy.
+
+**Verified** - Reproduced and fixed against a real `next build` on this worktree, with the data layer
+pointed at a throwaway local stand-in for the Neon Auth mint and Data API (no live Neon credentials
+were reachable from this workspace, so this is not a live-DB build).
+
+Before the change, same tree, same stub: `npm run build` printed the two
+`[learn-visibility] ... degrading` lines above with `db token unavailable { errorClass: 'network',
+status: null }`. After the change: `npm run build` generated 1326/1326 static pages with ZERO
+`[learn-visibility] ... degrading` lines, ZERO `DbTokenUnavailableError` lines and no
+`/atlas build warning`, and the route table still shows `○ /atlas 1h 1y`. The prerendered
+`.next/server/app/atlas.html` carries all four launched series as cards (the LearnHub props in
+`atlas.rsc` hold the `agentic-ai`, `ai-at-work`, `omni-studio-cert` and `salesforce-architect`
+series, and the page emits its `ItemList` JSON-LD). `npx vitest run` is green (197 files, 1903
+tests), including the new `src/lib/db/mint-transport.test.ts` (10 tests) and the untouched
+fail-closed/degraded suites; `npx tsc --noEmit` and `npx eslint` are clean on every touched file.
+
+**Known Issues** - The last acceptance check, "a production deploy's `/atlas` HTML contains real
+series cards", needs the merge and the Vercel deploy, so it is still open here. A build against the
+live `dev-admin-ux` Neon branch was not run from this workspace: its `.env.local` was a symlink to a
+removed directory, and pointing a local build at `production` is out of bounds. The local stand-in
+exercises the code path that was broken (Next's patched fetch plus the real mint, seam and page
+code); it cannot prove the live Data API answers, which the same page already did successfully
+before this regression. The `next build` on this machine also exits 1 at the very END, after static
+generation and the route table, on an injected Next.js security advisory gate that recommends
+`next upgrade --agent=security`; it is unrelated to this change and present before it as well.
+
+### Article pages: images render as block `<figure>`, not inside `<p>` (t_ab66d73c)
+
+**What** - Added the rehype plugin `unwrapImageParagraphs`
+(`src/components/MDX/image-paragraph-plugins.ts`) and registered it in the shared
+`MDXArticle` pipeline (after `renameFootnoteHeading`, before `dropFootnoteSection`).
+A paragraph whose children include a markdown image is split at the hast stage: the
+image is hoisted to a sibling block element and each inline run around it keeps its
+own `<p>`. An image-only paragraph (the form every article in the corpus uses) collapses
+to the bare `<figure>` with no empty paragraph left behind.
+
+**Why** - `img` is mapped to `Figure`, which renders a block-level `<figure>`, but
+`remark` wraps a standalone markdown image in a paragraph, so article pages served
+`<p><figure class="my-8">...</figure></p>`. That is invalid HTML, so React discarded the
+server HTML and re-rendered the subtree: on `/field-notes/kv-cache-aware-routing-prefix-reuse-2026`
+the dev overlay reported 8 issues, all `In HTML, <figure> cannot be a descendant of <p>.
+This will cause a hydration error.` at `src/components/BlogPost/Figure.tsx` (18:5), and the
+served HTML contained 4 `<p><figure`. Found during QA of t_900d5c9a, pre-existing and
+unrelated to that diff.
+
+**Verified** - `npx vitest run` 2086/2086 passing in 209 files, including 6 new cases in
+`src/components/MDX/image-paragraph-plugins.test.ts` and a new end-to-end case in
+`MDXArticle.test.tsx` that compiles a real markdown image through the real components map
+and asserts `p figure` is absent (with an inline control proving the old pipeline emitted
+`<p><figure`). `npx tsc --noEmit` exit 0, `npm run lint` exit 0, `npx next build` exit 0.
+Live dev server on :3217, `GET /field-notes/kv-cache-aware-routing-prefix-reuse-2026`
+returned 200 with 4 `<figure>` and 0 `<p><figure`, and a console.error hook captured
+zero errors across a fresh page load. Bite check: re-disabling the plugin brought the 4
+`<p><figure` back and the console hook then captured the hydration errors
+(`<figure> cannot be a descendant of <p>`, `<%s> cannot contain a nested %s`, and
+`Hydration failed because the server rendered HTML didn't match the client`).
+
+**Known Issues** - An image that shares a paragraph with trailing footnote markers
+(`![...](...)[^4]`, 6 occurrences in the corpus) now renders the figure first and the
+marker in a small paragraph below it, which is how the invalid nesting already looked in
+the browser. Images that share a paragraph with prose text are split into
+`<p>text</p><figure><p>text</p>`; no article currently does this, and the alternative was
+leaving invalid HTML in place. `MDXSources` was not changed: it keeps only the footnotes
+section, so no image survives in that render.
+
+### Atlas disclosure: the DB becomes the disclosure authority (t_47183b5b)
+
+**What** - `PUBLICLY_LAUNCHED_SERIES` (`src/lib/atlas-launch.ts`) is widened from 4 to 11 slugs and
+demoted to a fail-closed outage fallback. `mayDiscloseSeries(slug, guestVisible)` no longer
+intersects the healthy path with that static list: when the `courses` read succeeds, the DB verdict
+decides. `isSeriesDbLive` is renamed `isSeriesGuestVisible` (`src/lib/atlas-disclosure.ts`) and now
+folds the row through the single stealth rule `isGuestVisibleCourse`; `learn-visibility.ts` drops the
+mirror intersection and the mirror-drift warning entirely. The client chart map `FIGURE_PINS`
+(`figure-assignment.ts`) publishes the same 11 slugs.
+
+**Why** - 7 courses launched through `/admin` since 2026-10-23 were live, priced and reachable by
+direct URL, yet excluded from `sitemap.xml`, `/api/search` and their own indexable heads, because a
+hand-maintained allowlist cannot track a runtime-writable table. The class is structural: the
+disclosure path intersected the DB-derived guest-visible set with a 4-slug constant, so every future
+launch re-created the drift. Access is deliberately unchanged: `src/lib/access.ts` imports nothing
+from the disclosure modules, and the change is disclosure-only.
+
+**Verified** - `npx vitest run` green (197 files, 1905 tests), including the new
+`src/lib/atlas-access-invariant.test.ts` (invariant `DISCLOSURE_NEVER_GRANTS_ACCESS`: G1 asserts the
+access module imports no disclosure module, G2 asserts a priced course is `paywall` identically for a
+guest and a grant-less user, a stealth course `not-launched` for both). `npx tsc --noEmit` clean.
+`npm run build` exits 0 and the build log contains zero drift warnings (the warning code is gone).
+
+**Known Issues** - The post to Learn funnel (`src/lib/funnel.ts`) deliberately keeps the static
+snapshot gate; reading the DB there would make the resolver async and opt 155 prerendered post pages
+into dynamic rendering. `src/lib/learn-public.ts` is still dead code (zero runtime consumers) and is
+left in place for a separate cleanup card. A residual, pre-existing and fail-closed: a course
+launched after the last snapshot 404s for the duration of a credential outage.
+
+### Local dev: signed-in pages render as guest over http on loopback (t_c03fea8a)
+
+**What** - Two changes, both in the auth transport seam:
+
+1. `isSecureRequest()` (`src/lib/auth/transport.ts`) now consults the loopback Host
+   before the `x-forwarded-proto` signal. A Host that `isLoopbackHost()` accepts
+   (`localhost`, `127.0.0.0/8`, `[::1]`, `*.localhost`) is a secure context, so the
+   transport is secure even when `next dev` answers `x-forwarded-proto: http`. An
+   `https` signal still wins as before, and a non-loopback Host over http is still
+   insecure (the F2 LAN regression is re-pinned by a test).
+2. New `upstreamAuthCookieHeader(cookieHeader, secure)` is applied to the two direct
+   upstream calls in `src/lib/db/server.ts` (`/token` and `/get-session`). On a secure
+   transport it returns the header byte-for-byte unchanged; on an insecure transport it
+   re-labels the plain `neon-auth.*` names to the SDK's `__Secure-neon-auth.*` wire
+   names, exactly as `authCookiesForUpstream()` already does for the proxy and SDK
+   paths. It replaces the `NODE_ENV === "development"`-only `localDevSessionCookie()`
+   helper, which covered `/token` but not the `/get-session` identity read.
+
+**Why** - On a dev server at `http://localhost:3000`, `next dev` sends
+`x-forwarded-proto: http` alongside `host: localhost:3000`. The old precedence let the
+protocol signal win, so `isSecureRequest()` was false: the WRITE path (sign-in route
+and cookie jar) stored the session under the plain `neon-auth.session_token` name while
+the READ path resolved `__Secure-neon-auth.session_token`. The result was a signed-in
+user whose client session was valid (`GET /api/auth/session` answered 200 with the
+user, the header showed the account menu) but whose server-rendered pages were guests:
+`GET /profile` rendered the `LockedSkyTeaser` guest variant and `GET /settings` answered
+`307 -> /login?next=/settings`. Production was unaffected (https keeps the prefixed
+names), which is exactly why it silently invalidated every local signed-in check of a
+server component.
+
+**Verified** - On a fresh dev server (`npx next dev -p 3000`) against the `dev-admin-ux`
+Neon branch, with a throwaway QA user from `scripts/qa-create-test-user.cjs`:
+`POST /api/auth/login` answered 200 and set `__Secure-neon-auth.session_token` +
+`__Secure-neon-auth.local.session_data`, both `Secure; HttpOnly; Path=/`. With those
+cookies: `GET /profile` 200 with the identity view (email rendered, no "Sign in or
+create account", no locked-sky teaser, confirmed in Chrome via CDP and a screenshot) and
+`GET /settings` 200 (no 307). Anonymous, unchanged: `GET /profile` 200 with the
+locked-sky teaser and the guest CTA, `GET /settings` 307 -> `/login?next=/settings`.
+`npx vitest run`: 199 files, 1961 tests passed. The QA user was deleted afterwards
+(1 auth_user, 1 account, 4 sessions, 1 public_user row). Both new tests were proven to
+bite by disabling each half of the fix and watching them fail.
+
+**Known Issues** - A browser that already holds the pre-fix plain cookie is treated as a
+guest on loopback until it signs in again (the secure transport no longer accepts the
+plain name, deliberately: up-converting it would reopen the M2 session-fixation vector).
+`getNeonSessionUser()` also still forwards the request's non-auth cookies upstream
+unchanged; out of scope here.
+
+### Cut Fluid Active CPU: cache /field-notes and disallow AI crawlers (t_dc2f7d85)
+
+**What** - Two changes, one PR.
+
+1. `src/app/field-notes/page.tsx` no longer reads the `searchParams` prop, so the blog index is
+   prerendered (`export const dynamic = "force-static"`) with ISR (`revalidate = 3600`) instead of
+   server-rendered on every request. The interactive filter island
+   (`src/components/BlogListing/BlogListingClient.tsx`) reads a deep-linked `?category=` / `?read=` /
+   `?sort=` view from the live URL through `useSyncExternalStore` (empty server snapshot, so the
+   prerendered markup is unchanged and hydration cannot mismatch), and its handlers now write one
+   accumulating query string instead of one that drops the previously chosen filter.
+2. `src/app/robots.ts` adds a named disallow group for AI and bulk-scraper user agents (GPTBot,
+   ChatGPT-User, OAI-SearchBot, ClaudeBot, Claude-Web, anthropic-ai, Google-Extended,
+   Applebot-Extended, CCBot, Bytespider, Amazonbot, Meta-ExternalAgent, FacebookBot, Diffbot,
+   ImagesiftBot, YouBot, cohere-ai, PerplexityBot, Perplexity-User). The `*` group keeps `allow: /`
+   and the existing `/api/`, `/preview/`, `/admin/`, `/lab/` disallow list.
+
+**Why** - The adroit-consulting Hobby team was at 3h 38m of its 4h/month Fluid Active CPU allowance
+(90.8%) on 2026-11-15 and cannot buy overage: crossing 100% pauses the deployment. Measured crawler
+traffic was 4.8-5.0 function requests/min (~207k/month), including six concurrent renders of
+`/field-notes` inside two seconds, against a 554-URL sitemap that grows with every publish.
+`/field-notes` rendered per request only because the page awaited `searchParams`; robots.txt invited
+every AI scraper to re-walk the whole sitemap.
+
+**Verified** - `npm run build`: `/field-notes` is now `○ (Static) 1h 1y` (it was dynamic) and
+`/robots.txt` stays static; only `src/app/field-notes/page.tsx` changed rendering mode and no other
+`force-dynamic` marker was touched. The prerendered file `.next/server/app/field-notes.html` contains
+the hero, the featured post and the first 8 post cards. Against `next start`, `curl /field-notes`
+twice returns `x-nextjs-cache: HIT` with `Cache-Control: s-maxage=3600, stale-while-revalidate=...`
+(the header Vercel's CDN turns into `x-vercel-cache: HIT` with an incrementing `age`), a
+`?category=react` request returns the same prerendered bytes, and `/robots.txt` serves the AI groups
+above. `vitest run`: 1878 passed, 1 failed, and that one failure
+(`src/app/api/search/route.test.ts`, payload budget 201416 > 200000) also fails on `main` and is
+unrelated to this change.
+
+**Known Issues** - A filtered deep link (`?category=` etc.) now receives the same prerendered
+unfiltered first page and applies the filter once hydrated, instead of being server-rendered filtered.
+Filtered URLs are not in `sitemap.xml` and are not canonical. robots.txt binds only compliant
+crawlers and takes effect on their next fetch; the immediate block is the Cloudflare bot rule Chris
+owns.
+
+### /atlas assessment heads gate `noindex` on the DB disclosure seam (t_df70d017)
+
+**What** - `generateMetadata` on `/atlas/[series]/exam`, `/atlas/[series]/certificate` and
+`/atlas/[series]/check/[n]` now answers its `robots` question with `mayDiscloseSeriesLive(series)`
+(the DB disclosure seam) instead of `isPubliclyLaunchedSeries(series)` (the hand-maintained
+`PUBLICLY_LAUNCHED_SERIES` mirror). That matches `/atlas/[series]` and `/atlas/[series]/[slug]`.
+Each route keeps its `isPubliclyLaunchedSeries` import and its `degraded &&
+!isPubliclyLaunchedSeries(series) -> notFound()` existence gate, byte for byte. `/atlas/[series]/preview`
+is untouched (its metadata is `noindex, nofollow` on both branches, so the DB verdict buys nothing
+there and its mirror check is the t_91a3e30b CWE-200 guard). The `PUBLICLY_LAUNCHED_SERIES` contract
+comment in `src/lib/atlas-launch.ts` is corrected: it claimed the mirror is consumed on "exactly TWO
+paths" while these three heads were an undocumented consumer; it now lists the three remaining paths
+and states that the assessment heads reach the mirror only indirectly through the `null`
+credential-outage branch of `mayDiscloseSeries`.
+
+**Why** - a course launched from the admin backend (no migration, no mirror PR) was `live`,
+non-stealth, in the hub and in the sitemap, yet its exam / certificate / knowledge-check heads stayed
+`noindex` until a human added the slug to `PUBLICLY_LAUNCHED_SERIES`. `sf-agentforce-specialist` hit
+exactly this on 2026-11-25. The sitemap already listed `/atlas/<series>/exam` and `/check/n` URLs
+built from the DB seam, so the sitemap and the head disagreed about the same URL. No new cache layer
+was added: the verdict relies on the existing per-request React `cache()` inside
+`getCourseRowBySlug`, so a delist still takes effect on the next request (preserves t_b4c0da5f) and a
+credential outage still fails closed to the mirror. Disclosure never grants access: `src/lib/access.ts`
+is not touched, so the paywall and existence decisions in the page bodies are unchanged.
+
+**Verified** - `npx vitest run`: 207 files, 2034 tests, all passing, including `atlas-launch.test.ts`
+(mirror pinned both directions), `atlas-access-invariant.test.ts` (DISCLOSURE_NEVER_GRANTS_ACCESS) and
+the new per-head disclosure suites. `npx tsc -p tsconfig.json --noEmit` exits 0, `npm run lint` exits
+0, `npm run build` exits 0. The regression tests bite: reverting the predicate to the mirror turns the
+three "DB-live series ABSENT from the static mirror" cases red with `expected { index: false, follow:
+false } to deeply equal { index: true, follow: true }`, and restoring it turns them green. Against a
+local `next dev` on the dev Neon branch, `/atlas/sf-agentforce-specialist/{exam,certificate,check/1}`
+each return HTTP 200 with `<meta name="robots" content="index, follow">` and the real course title.
+The DB-live set and the mirror are currently identical (12 slugs each, from `/sitemap.xml` vs the
+mirror), so the synthetic-slug test is the discriminating before/after witness for this defect.
+
+**Known Issues** - Under a credential outage a series absent from the mirror still renders the
+generic `noindex` head and 404s; that is the fail-closed direction atlas-launch.ts documents and is
+out of scope here. `[slug]/page.tsx`'s comment still describes the pre-t_47183b5b "mirror AND ..."
+intersection; it is stale but not part of this change.
+
+### Remove the retired SeriesStarChart and correct the doc comments that claimed it was mounted (t_e4d34ea8)
+
+**What** - Deleted `src/components/Constellations/chart/SeriesStarChart.tsx`, which nothing imported, and
+removed the orphan `vi.mock` for it in `src/app/atlas/[series]/page.degraded.test.tsx`. Corrected the module
+doc comments in `figure-pins.server.ts` and `figure-assignment.ts` so they name only the surfaces that draw
+a chart in the browser today (`/profile` via `FullSkySection`, and the env-gated Hubble Field lab at
+`/lab/hubble-field`), plus two further sentences in `figure-assignment.ts` that implied the course page
+still resolves a constellation figure.
+
+**Why** - Commit d772b3b6 (t_f4b8291a, 2026-11-03) replaced the course chart on `/atlas/[series]` with
+`SeriesSyllabus` + `SyllabusProgressRail`, but left the component and its doc claims behind. Those claims
+are not cosmetic: a release PR overstated the blast radius of the constellation figure pins because the docs
+said `/atlas/[series]` draws the chart when nothing does.
+
+**Verified** - `npx vitest run src/lib/chart.test.ts src/lib/atlas-launch.test.ts
+"src/app/atlas/[series]/page.degraded.test.tsx"` passes, including the pins registry assertion that
+`FIGURE_PINS` keys deep-equal `PUBLICLY_LAUNCHED_SERIES`. `grep -rn "SeriesStarChart" src/` returns nothing.
+`npm run lint` and `npm run build` pass.
+
+**Known Issues** - `constellation-pool.ts`, `figure-assignment.ts` and `figure-pins.server.ts` still say the
+published projection is "four"/"eleven" series while `PUBLICLY_LAUNCHED_SERIES` now holds twelve. That stale
+count predates this ticket and is left untouched. `SeriesTronRoadmap.tsx` (and its test) is now orphaned too:
+`SeriesStarChart` was its only production importer.
+
+### Field Notes reading components: TLDR, KeyTakeaways, Callout, Steps (t_ed43a5bd)
+
+**What** - Added four server-rendered MDX reading components under
+`src/components/MDX/` (`TLDR`, `KeyTakeaways`, `Callout`, `Steps`/`Step`),
+registered all five names in the shared `MDXArticle` components map, and appended
+one additive unlayered `.fn-*` CSS section to `src/app/globals.css`. Added
+per-component vitest suites plus two `MDXArticle` tests (the map has exactly six
+keys; the four components render through the real `compileMDX` pipeline). Added a
+`status: draft` demo article at `content/blog/field-notes-reading-components-demo.mdx`.
+A follow-up fix on the same PR (t_bf30bba0) gave the four box-label colour rules
+explicit `html.dark` counterparts at `(0,3,1)`, so each variant's label colour
+survives the `(0,2,2)` dark prose override instead of collapsing to `--ink-body`,
+and corrected the block header comment to describe that cascade honestly.
+
+**Why** - Field Notes posts are long and flat: summary, cautions and procedural
+steps read as ordinary paragraphs. Writers need boxes for them without hand-rolling
+markup per article. The styling has to live in an unlayered `globals.css` block
+rather than Tailwind utilities because `.article-body` rules are unlayered and
+therefore beat every `@layer utilities` class regardless of specificity, so utility
+overrides inside the article body are silent no-ops.
+
+**Verified** - `npx tsc --noEmit`, `npx vitest run` and `npm run build` (each
+reporting 192 published posts) all pass; `python3 scripts/verify_contrast.py`
+stays green. The two pre-existing byte-identical `MDXArticle` tests pass
+unmodified, which is the "published articles are unchanged" contract. The CSS
+block references existing tokens only. Dark-mode label colours were measured in a
+browser against the demo body (tldr and rule rgb(244,115,133) at 6.62:1,
+takeaways and proof rgb(52,211,153) at 8.26:1, warning rgb(251,191,36) at 9.35:1)
+and light mode is unchanged (four distinct label colours).
+
+**Known Issues** - The Figure caption treatment named in the readability program
+plan is a separate card and is deliberately not included here. The demo article
+is a draft, so visual QA needs an allowlisted preview session
+(`PREVIEW_ALLOWED_EMAILS`); without one the honest outcome is a recorded blocker.
+
+### Raise the auth mint budget so the cold build/ISR mint completes (t_f8099d24)
+
+**What** - One value plus one test file. `MINT_BUDGET_MS` in `src/lib/db/server.ts` goes from
+`800` to `3000` and is now `export`ed so a test can pin it; the doc comment above it records the
+measured cold-mint evidence and why the old value was wrong. `src/lib/db/server.budget.test.ts`
+gains a `describe("mint budget floor (t_f8099d24)")` block (floor `>= 2500`, ceiling `<= 5000` so
+the budget stays a bound) and derives its existing wall-clock bounds from `MINT_BUDGET_MS` instead
+of hard-coding 800 ms, so the assertions stay about ONE shared per-request budget rather than about
+a particular number. Nothing else changed: the cooldown (`MINT_COOLDOWN_MS`), the negative cache,
+the single-flight in `anonymous-token.ts` and the stale-while-error behaviour are untouched.
+
+**Why** - The mint budget is a `AbortSignal.timeout` on the FIRST mint of a process. `800` ms was
+chosen from a WARM local measurement (108 ms, 20/20 under budget) and read as "any healthy mint",
+but a process's first mint is a COLD connection and in Vercel's build environment it does not answer
+inside 800 ms. Production build `dpl_ChFZJ95` logged the first `[db] token unavailable` about 800 ms
+after the static-render phase started (the budget firing, not an endpoint error), plus
+`/atlas build warning: ... Publishing the graceful empty hub`, and served `/atlas` with 0 courses.
+`/atlas` is `force-static` + `revalidate = 3600`, so the empty render was baked into the CDN-cached
+hub, and because every revalidation runs in a fresh lambda whose first mint is cold again, the hub
+re-baked itself empty every hour and never healed. The endpoint was never unhealthy, the budget was.
+The budget only bounds a cache-MISS mint (`anonymous-token.ts` caches the anonymous JWT
+process-wide, the session and `/get-session` results are per-request `cache()`d), so a warm mint
+still returns in about 110 ms and pays none of this.
+
+**Verified** - All commands run in this worktree on 2026-11-19, against the real `dev-admin-ux` Neon
+branch (`.env.local` symlinked to `/Users/kelex/.hermes/secrets/adroit-dev-admin-ux.env.local`): no
+stub data layer.
+
+1. Real production build: `npm run build` (real `NEON_AUTH_BASE_URL` and `NEON_DATA_API_URL`),
+   exit 0, `1326/1326` static pages, route table still `○ /atlas 1h 1y`. The log has ZERO
+   `token unavailable`, ZERO `DbTokenUnavailable`, ZERO `degrading` and ZERO `build warning`
+   lines, and the prerendered `.next/server/app/atlas.html` contains 19 `/atlas/` links.
+2. Cold-mint control on the real endpoint. A temporary probe drove `getSupabaseServerClient()` at
+   the real Neon Auth mint through a real fetch with 1200 ms injected in front of the first auth
+   request (the endpoint, the handshake and the JWT are real; only the latency is synthetic):
+   - `MINT_BUDGET_MS = 800`: `degraded=true`, `rows=0`, error `TOKEN_UNAVAILABLE` on
+     `/token/anonymous`. That is the production failure mode reproduced.
+   - `MINT_BUDGET_MS = 3000`: `elapsed=1441ms degraded=false rows=3 error=null` - the mint
+     completed and three real `courses` rows came back. The probe file was removed again; it is
+     not part of this change.
+3. `npx vitest run`: 197 files, 1905 tests, all green, including the degraded-path suites and the
+   new budget pin. `npx tsc -p tsconfig.json --noEmit` and `npx eslint` on both touched files: clean.
+
+**Known Issues** - Two acceptance checks need the deploy and cannot be observed from this worktree.
+"The deployed `/atlas` renders series cards" needs the merge and the Vercel production deploy. "The
+ISR re-render does not re-bake an empty page after the first revalidate window" needs an hour of
+production traffic after that deploy. This worktree also cannot reproduce the cold mint itself: the
+same mint answers in 75-150 ms here even on a brand-new connection, which is exactly why the
+regression survived local verification twice. The Vercel preview build for this branch is the
+environment that can, and its build log is checked before merge. `3000` ms is the top of the range
+proposed in the card because the cold-mint cost is only bounded as "more than 800 ms", never measured
+exactly; if a production build still degrades, the same log line will say so and the value needs to
+go up again, not the classification.
+
+### Funnel events reach Vercel Web Analytics (vercel-funnel-events)
+
+**What** - `trackEvent()` in `src/lib/analytics.ts` now sends each funnel event
+to Vercel Web Analytics (`track()` from `@vercel/analytics`) before the GA4
+path, gated on `getConsentState() === "granted"`. A `toVercelProperties()`
+filter narrows params to the scalar values Vercel accepts, leaving the typed
+helper signatures unchanged.
+
+**Why** - `trackLessonComplete`, `trackQuizTierComplete`, `trackExamComplete`
+and `trackCertificateViewed` only ever fired into GA4, and that path returns
+early when `NEXT_PUBLIC_GA_MEASUREMENT_ID` is unset, which is the case in
+production. So the lesson to quiz to exam to certificate funnel was
+unmeasurable on every backend. Vercel `track()` no-ops while `window.va` is
+undefined, which is the pre-consent state because `VercelAnalytics` only
+injects the script after a grant; the explicit consent check is defence in
+depth.
+
+**Verified** - Tests cover undecided, declined, granted, scalar-param
+forwarding, dropping non-scalar params, and a gtag stub receiving the same
+event. Lint, full test suite and build run locally.
+
+**Known Issues** - Events fired before the consent gate mounts are dropped
+rather than buffered, which matches the GA4 behaviour when the gtag stub is
+absent.
+
+### Vercel Web Analytics, consent-gated (vercel-web-analytics)
+
+**What** - Adds `@vercel/analytics` and mounts it through
+`src/components/Analytics/VercelAnalytics.tsx`, a client wrapper that renders
+`<Analytics />` only after cookie consent is granted. `src/lib/analytics.ts`
+gains `CONSENT_CHANGE_EVENT`, dispatched by `grantAnalyticsConsent()` and
+`revokeAnalyticsConsent()` so the gate reacts to an Accept click in the same
+tab (`storage` events only reach other tabs).
+
+**Why** - The site already ships GA4 consent mode: `analytics_storage` defaults
+to denied and gtag.js only loads after the banner grants. `<Analytics />` sends
+pageviews as soon as it mounts, so wiring it into the root layout unmodified
+would measure visitors before their consent decision and contradict that
+posture. `NEXT_PUBLIC_GA_MEASUREMENT_ID` is unset in production, so GA4 has
+never actually run and this is the site's first live analytics.
+
+**Verified** - No CSP change needed: the script and beacon are same-origin
+(`/_vercel/insights/script.js`, `/_vercel/insights/view`), covered by the
+existing `script-src 'self'` and `connect-src 'self'`. Tests cover undecided,
+declined, saved-grant and same-tab grant/revoke transitions.
+
+**Known Issues** - Off Vercel the insights endpoints 404 and the component is
+inert, so analytics is tied to Vercel hosting.
+
+
+
 ### Admin dashboard UX refinement and user lifecycle management (admin-dashboard-ux-lifecycle)
 
 **What** - Added full User Lifecycle Management to `/admin/users` (manual user invite/creation via `POST /api/admin/users`, password reset email trigger via `POST /api/admin/users/[id]/reset-password`, account freeze/unfreeze with active session revocation via `PATCH /api/admin/users/[id]/status`, 30-day soft-delete tombstone and permanent hard-delete via `DELETE /api/admin/users/[id]?mode=soft|hard`, and tombstone account restoration via `POST /api/admin/users/[id]/restore`). Added `supabase/migrations/neon/008_user_lifecycle.sql` (`frozen_at` and `frozen_reason` on `public."user"`), enforced freeze/tombstone checks in `src/lib/session.ts` and `src/app/api/auth/login/route.ts`, fixed `"one-time"` entitlement revokes in `/api/admin/entitlements`, wired live `refresh()` after mutations on `/admin/users` and `/admin/access/courses`, added `AdminToast` with distinct error vs success styling, unified course administration across `/admin/courses` and `/admin/access/courses` (unprovisioned disk series provisioning banner, `CatalogOrgDialog` for Sections & Groups, editable course title/price in `CourseProfileDialog`, and inline Access Model selector in `RosterPanel`), and resolved raw UUIDs to human-readable emails and course titles in `/admin` and `/admin/audit`.
