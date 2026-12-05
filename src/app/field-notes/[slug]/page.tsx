@@ -10,6 +10,7 @@ import ShareBar from "@/components/BlogPost/ShareBar";
 import PostNavigation from "@/components/BlogPost/PostNavigation";
 import KeepLearning from "@/components/BlogPost/KeepLearning";
 import LessonOutline from "@/components/Learn/LessonOutline";
+import DigestSubscribeCard from "@/components/Email/DigestSubscribeCard";
 import BannerImage from "@/components/BlogListing/BannerImage";
 import { Tag } from "@/components/Tag";
 import { buildMetadata } from "@/lib/seo";
@@ -226,6 +227,9 @@ export default async function BlogPostPage({ params }: Props) {
         ) : (
           articleBody
         )}
+
+        {/* Inline weekly digest CTA */}
+        <DigestSubscribeCard />
 
         {/* Next/Prev */}
         <PostNavigation prev={prev} next={next} />
