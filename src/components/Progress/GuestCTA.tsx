@@ -49,6 +49,8 @@ interface GuestCTAProps {
   questionCount?: number;
   /** Exam duration in minutes, from CERT_EXAM_MINUTES. */
   minutes?: number;
+  /** Optional anchor ID placed on the CTA heading (e.g. lesson outline jump target). */
+  headingId?: string;
 }
 
 /** The exam's display name from the label source, or a neutral fallback. */
@@ -111,6 +113,7 @@ export default function GuestCTA({
   checkCount,
   questionCount,
   minutes,
+  headingId,
 }: GuestCTAProps) {
   const pathname = usePathname();
   const copy: GuestCtaCopy =
@@ -146,7 +149,10 @@ export default function GuestCTA({
               <span aria-hidden="true" className="w-[3px] h-3 rounded-sm bg-red" />
               {copy.kicker}
             </div>
-            <h2 className="text-[17px] font-bold text-navy leading-snug mb-2">
+            <h2
+              id={headingId}
+              className="text-[17px] font-bold text-navy leading-snug mb-2"
+            >
               Test what you learned and track your progress by creating an account and logging in!
             </h2>
             <p className="text-[13.5px] text-gray-500 leading-relaxed mb-3">{copy.body}</p>

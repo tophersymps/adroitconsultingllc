@@ -7,6 +7,7 @@ import AnalyticsInit from "@/components/Analytics/AnalyticsInit";
 import VercelAnalytics from "@/components/Analytics/VercelAnalytics";
 import CookieConsent from "@/components/CookieConsent";
 import SeasonalEffects from "@/components/Seasonal/SeasonalEffects";
+import FloatingNav from "@/components/FloatingNav";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -87,6 +88,7 @@ export default function RootLayout({
             Skip to content
           </a>
           {children}
+          <FloatingNav />
         </ThemeProvider>
       </body>
     </html>
