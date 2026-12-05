@@ -9,7 +9,10 @@ vi.mock("next/navigation", () => ({
   usePathname: () => usePathnameMock(),
 }));
 
-import FloatingNav, { getCourseOverviewHref } from "./FloatingNav";
+import FloatingNav, {
+  getCourseOverviewHref,
+  isLessonPagePath,
+} from "./FloatingNav";
 
 describe("getCourseOverviewHref", () => {
   it("extracts course overview route for atlas course sub-pages", () => {
@@ -29,6 +32,16 @@ describe("getCourseOverviewHref", () => {
     expect(getCourseOverviewHref("/atlas")).toBeNull();
     expect(getCourseOverviewHref("/field-notes/some-post")).toBeNull();
     expect(getCourseOverviewHref(null)).toBeNull();
+  });
+
+  it("identifies lesson pages separately from check/exam subpages", () => {
+    expect(isLessonPagePath("/atlas/ai-at-work/what-ai-actually-is")).toBe(true);
+    expect(isLessonPagePath("/atlas/agentic-ai/exam")).toBe(false);
+    expect(isLessonPagePath("/atlas/agentic-ai/cram")).toBe(false);
+    expect(isLessonPagePath("/atlas/agentic-ai/check/1")).toBe(false);
+    expect(isLessonPagePath("/atlas/agentic-ai")).toBe(false);
+    expect(isLessonPagePath("/field-notes/some-post")).toBe(false);
+    expect(isLessonPagePath(null)).toBe(false);
   });
 });
 
@@ -124,9 +137,12 @@ describe("FloatingNav", () => {
     expect(
       screen.getByRole("button", { name: "Back to top" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Quick page navigation" }),
+    ).toHaveClass("xl:hidden");
   });
 
-  it("omits Course overview link outside course sub-pages", () => {
+  it("omits Course overview link and desktop-hiding outside lesson pages", () => {
     usePathnameMock.mockReturnValue("/field-notes/sample-post");
     Object.defineProperty(window, "scrollY", {
       writable: true,
@@ -142,6 +158,9 @@ describe("FloatingNav", () => {
     expect(
       screen.getByRole("button", { name: "Back to top" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Quick page navigation" }),
+    ).not.toHaveClass("xl:hidden");
   });
 
   it("renders nothing on admin and lab routes", () => {

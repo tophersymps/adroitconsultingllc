@@ -6,6 +6,13 @@ import { usePathname } from "next/navigation";
 
 const SCROLL_THRESHOLD_PX = 320;
 const COURSE_SUBPAGE_RE = /^\/atlas\/([^/]+)\/.+$/;
+const RESERVED_COURSE_SUBPAGES = new Set([
+  "check",
+  "exam",
+  "cram",
+  "certificate",
+  "preview",
+]);
 
 /**
  * Derive `/atlas/<series>` whenever the reader is on a course sub-page
@@ -15,6 +22,16 @@ export function getCourseOverviewHref(pathname: string | null): string | null {
   if (!pathname) return null;
   const match = COURSE_SUBPAGE_RE.exec(pathname);
   return match ? `/atlas/${match[1]}` : null;
+}
+
+/**
+ * True on `/atlas/<series>/<lesson>` pages where the desktop (`xl+`)
+ * sticky right-pane outline already surfaces Back to course & Back to top.
+ */
+export function isLessonPagePath(pathname: string | null): boolean {
+  if (!pathname) return false;
+  const match = /^\/atlas\/([^/]+)\/([^/]+)$/.exec(pathname);
+  return Boolean(match && !RESERVED_COURSE_SUBPAGES.has(match[2]!));
 }
 
 function shouldHideNav(pathname: string | null): boolean {
@@ -45,6 +62,7 @@ export default function FloatingNav() {
 
   const visible = scrolled;
   const courseHref = getCourseOverviewHref(pathname);
+  const hideOnDesktop = isLessonPagePath(pathname);
 
   function handleBackToTop() {
     const prefersReducedMotion =
@@ -60,7 +78,9 @@ export default function FloatingNav() {
     <nav
       aria-label="Quick page navigation"
       aria-hidden={!visible}
-      className={`fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 print:hidden transition-all duration-200 ${
+      className={`fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 print:hidden ${
+        hideOnDesktop ? "xl:hidden " : ""
+      }transition-all duration-200 ${
         visible
           ? "opacity-100 translate-y-0"
           : "opacity-0 translate-y-2 pointer-events-none"
