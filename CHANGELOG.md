@@ -2,6 +2,108 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### Add Phase 1 schema and server helpers for blog email subscriptions (email-subscriptions-phase1)
+
+**What** - added `supabase/migrations/neon/010_email_subscriptions.sql` (creating `public.email_subscriptions` and `public.email_post_deliveries` with default-deny RLS, zero client policies, and `REVOKE ALL` from `PUBLIC`, `authenticated`, and `anonymous`), applied and verified it idempotently on Neon branch `dev-admin-ux`, and added five server-only parameterized helpers in `src/lib/db/service.ts` (`getEmailSubscription`, `setEmailSubscription`, `unsubscribeByToken`, `listSubscribedRecipientsForPost`, `recordPostEmailDelivery`) with unit tests in `src/lib/db/service.email-subscriptions.test.ts`.
+
+**Why** - establish the data and idempotent delivery foundation for the Settings "Email me new posts" feature without exposing subscriber lists or unsubscribe tokens over client JWTs or leaving an unbacked UI switch live before delivery and unsubscribe routes exist.
+
+**Verified** - `apply-010-dev.mjs` against Neon `dev-admin-ux` (2 idempotent passes, RLS enabled, 0 new policies, 37 total `public` policies unchanged); `npx vitest run src/lib/db/` (9 test files, 89 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1437 static pages generated).
+
+**Known Issues** - `010_email_subscriptions.sql` must be applied to Neon `production` after merge; `/settings` remains marked `COMING SOON` until Phases 2 and 3 add the Resend email builder, unsubscribe route, and live toggle.
+
+### New-post email notifications: Phase 2 sender, unsubscribe flow, and dispatch script
+
+**What** - Added `src/lib/post-notifications.ts` to render branded text/HTML new-post emails and send via Resend with RFC 8058 `List-Unsubscribe` and `List-Unsubscribe-Post` headers; added public `POST /api/email/unsubscribe` and `/unsubscribe` confirmation UI (`src/components/Email/UnsubscribeClient.tsx`, `src/app/unsubscribe/page.tsx`); added idempotent CLI dispatch script `scripts/send-new-post-emails.mjs` (`--slug`, `--dry-run`, `--to`, `--limit`) with a `dev-admin-ux` broadcast guard; added unit tests in `src/lib/post-notifications.test.ts`, `src/app/api/email/unsubscribe/route.test.ts`, and `src/components/Email/UnsubscribeClient.test.tsx`.
+
+**Why** - Builds the email delivery and one-click opt-out backend ahead of enabling the live `/settings` notification toggle in Phase 3, keeping `/settings` honest until the end-to-end delivery path is ready.
+
+**Verified** - `npx vitest run src/lib/post-notifications.test.ts src/app/api/email/unsubscribe/route.test.ts src/components/Email/UnsubscribeClient.test.tsx src/lib/db/server-only-guard.test.ts src/proxy.matcher.test.ts` (5 files, 66 tests passed), `node scripts/send-new-post-emails.mjs --slug a2a-agent-coordination-2026 --dry-run` against `dev-admin-ux` (`Eligible recipients: 0`, exited 0), `npx tsc --noEmit`, `npm run lint`, and `npm run build` (1439 static pages generated).
+
+**Known Issues** - None. The `/settings` toggle remains marked `COMING SOON` until Phase 3.
+
+### Settings: live weekly Field Notes digest toggle (Phase 3)
+
+**What** - Added `GET` and `PATCH /api/email/subscription` in `src/app/api/email/subscription/route.ts` (authenticated session, CSRF origin check on `PATCH`, IP rate limiting, backed by `getEmailSubscription` and `setEmailSubscription`); added `EmailUpdatesToggle` in `src/components/Email/EmailUpdatesToggle.tsx`; replaced the `COMING SOON` stub in the Email updates section of `src/app/settings/page.tsx` with the live weekly digest toggle; added unit tests in `src/app/api/email/subscription/route.test.ts` and `src/components/Email/EmailUpdatesToggle.test.tsx`.
+
+**Why** - Completes the three-phase Field Notes weekly email rollout so signed-in members can opt in or out directly from `/settings`.
+
+**Verified** - `npx vitest run src/app/api/email/subscription/route.test.ts src/components/Email/EmailUpdatesToggle.test.tsx src/lib/db/server-only-guard.test.ts src/proxy.matcher.test.ts` (4 files, 62 tests passed), `npx tsc --noEmit`, `npm run lint`, and `npm run build` (1439 static pages built alongside `/api/email/subscription` and `/settings`).
+
+**Known Issues** - None. The Clear reading history control on `/settings` remains marked `COMING SOON`.
+
+### Weekly Field Notes digest, Monday cron, and CLI dispatcher
+
+**What** - Switched email notifications from single-post blasts to a weekly Field Notes digest: added `listDigestRecipientsForPosts` and `recordPostEmailDeliveries` in `src/lib/db/service.ts`; added UTC date-window filtering (`parsePostDateUtcDay`, `selectRecentPublishedPosts`) and weekly digest text/HTML Resend templates (`sendWeeklyDigestEmail`) in `src/lib/post-notifications.ts`; added `GET /api/cron/weekly-digest` authenticated via `CRON_SECRET` and scheduled every Monday at 14:00 UTC in `vercel.json`; replaced `scripts/send-new-post-emails.mjs` with `scripts/send-weekly-digest.mjs` (`--days`, `--dry-run`, `--to`, `--limit`); updated `/unsubscribe` copy for the weekly digest; added unit tests covering DB helpers, date selection, digest rendering, and the cron handler.
+
+**Why** - Sends subscribers one Monday roundup of recent Field Notes instead of separate emails for each post, while preserving per-post deduplication in `email_post_deliveries`.
+
+**Verified** - `npx vitest run src/lib/post-notifications.test.ts src/lib/db/service.email-subscriptions.test.ts src/app/api/email/unsubscribe/route.test.ts src/app/api/cron/weekly-digest/route.test.ts src/components/Email/UnsubscribeClient.test.tsx src/lib/db/server-only-guard.test.ts src/proxy.matcher.test.ts` (7 files, 78 tests passed), `node scripts/send-weekly-digest.mjs --days 7 --dry-run` on `dev-admin-ux` (5 posts in the 7-day window, `Eligible recipients: 0`, exited 0), `npx tsc --noEmit`, `npm run lint`, and `npm run build` (1439 static pages generated).
+
+**Known Issues** - None. Requires `CRON_SECRET` configured in Vercel Production environment variables before scheduled runs. The `/settings` toggle remains marked `COMING SOON` until Phase 3.
+
+### Field Notes: sticky table of contents and mobile outline on articles
+
+**What** - Added `title` and `ariaLabel` customization props to `LessonOutline` (`src/components/Learn/LessonOutline.tsx`), added `.article-page` anchor-offset support to `src/app/globals.css`, wired heading anchor generation (`headingIds`) and the sticky desktop right-pane + collapsible mobile outline (`"On this article"`) into `src/app/field-notes/[slug]/page.tsx`, and hid the bottom floating pill on desktop (`xl+`) article pages in `src/components/FloatingNav.tsx` where the right-pane outline already surfaces `Back to Field Notes` and `Back to top`; expanded unit tests in `FloatingNav.test.tsx` and `LessonOutline.test.tsx`.
+
+**Why** - Gives every Field Notes article the same scroll-spy section navigation and desktop/mobile outline experience built for Atlas lessons without changing static SSG generation or duplicating bottom navigation.
+
+**Verified** - `npx vitest run src/components/FloatingNav.test.tsx src/components/Learn/LessonOutline.test.tsx src/components/MDX/MDXArticle.test.tsx src/components/MDX/heading-slug-plugins.test.ts src/lib/lesson-outline.test.ts src/proxy.matcher.test.ts`, `npx tsc --noEmit`, `npm run lint`, and `npm run build` (confirming `/field-notes/[slug]` stays SSG).
+
+**Known Issues** - None.
+
+### Navigation: floating back-to-top, course overview, and lesson outline
+
+**What** - Added `FloatingNav` in `src/components/FloatingNav.tsx` (mounted in `src/app/layout.tsx`) for a scroll-revealed bottom-right pill with a "Top" button and a "Course overview" link on `/atlas/<series>/*` pages; added a centered "Back to <Course Name>" link below Prev/Next cards in `src/components/Learn/LessonNavigation.tsx`; added heading anchor generation (`src/lib/lesson-outline.ts`, `src/components/MDX/heading-slug-plugins.ts`, opt-in `headingIds` on `MDXArticle`) and `LessonOutline` (`src/components/Learn/LessonOutline.tsx`) wired into `src/app/atlas/[series]/[slug]/page.tsx` with a sticky right pane on `xl+` screens and a collapsible drawer on mobile/tablet; added unit tests covering FloatingNav, outline extraction, heading IDs, and LessonOutline.
+
+**Why** - Makes navigating long articles and jumping across sections or back to a course syllabus effortless across desktop and mobile without altering existing article/blog renders.
+
+**Verified** - `npx vitest run src/components/FloatingNav.test.tsx src/lib/lesson-outline.test.ts src/components/MDX/heading-slug-plugins.test.ts src/components/MDX/MDXArticle.test.tsx src/components/Learn/LessonOutline.test.tsx src/proxy.matcher.test.ts`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
+
+**Known Issues** - None.
+
+### Remove duplicate body H1s across Learn lessons and fix Windows proxy matcher test (learn-duplicate-h1-and-win-test)
+
+**What** - stripped the duplicate top-of-body `# Lesson ...` H1 heading from all remaining 260 Learn `.mdx` files across 8 series (`ai-at-work`: 30, `hermes-consultant-advanced`: 20, `hermes-consultant-intermediate`: 25, `hermes-consultant`: 30, `omni-studio-cert`: 1, `sf-agentforce-sales-consultant`: 41, `sf-agentforce-specialist`: 61, `sf-data360-consultant`: 52) so every Learn page serves a single `<h1>` from `page.tsx`, and normalized `readdirSync` path separators in `src/proxy.matcher.test.ts` (`collectAppFiles()`) so the test passes on Windows as well as Linux.
+
+**Why** - the lesson page template already renders `<h1>{lesson.title}</h1>`, so body `# ` H1s rendered two `<h1>` elements per lesson (flagged HIGH on PR #490), and `src/proxy.matcher.test.ts` failed locally on Windows because `readdirSync(..., { recursive: true })` returns backslashes while the filter checked `/\/(page|layout)\.tsx$/`. Because `src/lib/audio-narration.ts` skips `# ` H1 lines, stripping them does not alter lesson narration hashes or require audio regeneration.
+
+**Verified** - `verify-h1-sweep.mjs`: 695/695 Learn `.mdx` files have zero remaining body `# ` H1s outside code fences, 260/260 modified files compiled via `next-mdx-remote/serialize` with `remark-gfm` (0 errors), and 0 diffs from `mdxToNarration(..., { lesson: true })`; `npx vitest run` (211 test files, 2118 tests passing on Windows); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1436 static pages generated).
+
+**Known Issues** - None.
+
+### Wire up real Change password flow on /profile (profile-change-password)
+
+**What** - added `POST /api/auth/change-password` (`src/app/api/auth/change-password/route.ts`) backed by Neon Auth `changePassword()` and `<ChangePasswordSection />` (`src/components/Profile/ChangePasswordSection.tsx`), replacing the static `COMING SOON` password stub on `/profile` (`src/app/profile/page.tsx`). Includes origin checking, per-IP rate limiting, session enforcement, cookie rotation via `withAuthCookies`, client/server password validation, optional sign-out of other devices, safe fixed error mapping, and unit tests in `src/app/api/auth/change-password/route.test.ts` and `src/components/Profile/ChangePasswordSection.test.tsx`.
+
+**Why** - complete the password management control on `/profile` using the existing Neon Auth server integration with zero database changes.
+
+**Verified** - `npx vitest run src/app/api/auth/change-password/ src/components/Profile/ src/app/profile/page.test.tsx` (4 files, 12 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors); `npm run build` (0 errors, 1437 static pages generated).
+
+**Known Issues** - None.
+
+### Settings: remove unused clear reading history stub
+
+**What** - Removed the unbacked Reading progress / Clear reading history stub section and unused `StubBadge` import from `src/app/settings/page.tsx`, and updated the page intro copy now that all remaining controls on `/settings` are live.
+
+**Why** - Wiping all Atlas progress, quiz runs, and Field Notes history at once carries high accidental-reset risk and low reader value. Removing the stub leaves `/settings` with zero placeholder badges.
+
+**Verified** - `npx vitest run src/proxy.matcher.test.ts` (36 tests passed), `npx tsc --noEmit`, `npm run lint`, and `npm run build` (1439 static pages generated).
+
+**Known Issues** - None.
+
+### Restrict stripLessonTitleH1 to leading body line so code comments survive (strip-lesson-h1-code-fence)
+
+**What** - updated `stripLessonTitleH1()` in `src/lib/learn.ts` to inspect only the first non-empty line of a lesson body instead of searching the entire body, and added three regression tests in `src/lib/learn.test.ts`.
+
+**Why** - previously `stripLessonTitleH1()` scanned all lines without skipping fenced code blocks, so any lesson without a leading `# Lesson N:` title lost its first `# comment` line inside Python, Bash, or Markdown code blocks at render time (affecting 15 `agentic-ai` lessons and `hermes-consultant/packaging-reusable-skills.mdx`). Render-only change with zero effect on `mdxToNarration()` or lesson audio files.
+
+**Verified** - `npx vitest run src/lib/learn.test.ts src/proxy.matcher.test.ts src/lib/audio-narration.test.ts` (3 files, 105 tests passing); `npx tsc --noEmit` (0 errors); `npm run lint` (0 errors).
+
+**Known Issues** - None.
+
+
+
 ### Free exam cram sheet at /atlas/[series]/cram (atlas-cram-sheet)
 
 **What** - adds `/atlas/[series]/cram`, a public revision page for a certification course. It renders
