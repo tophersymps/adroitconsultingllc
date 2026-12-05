@@ -24,6 +24,7 @@ import {
 } from "@/components/MDX/footnote-plugins";
 import { addHeadingIds } from "@/components/MDX/heading-slug-plugins";
 import { unwrapImageParagraphs } from "@/components/MDX/image-paragraph-plugins";
+import { HeadingH2, HeadingH3 } from "@/components/MDX/HeadingAnchor";
 
 export type MDXArticleProps = {
   /** MDX body (frontmatter already stripped + citations linkified). */
@@ -83,17 +84,23 @@ export default async function MDXArticle({
     },
   };
 
+  const baseComponents = {
+    img: Figure.default,
+    TLDR,
+    KeyTakeaways,
+    Callout,
+    Steps,
+    Step,
+  };
+
   return (
     <MDXRemote
       source={mdx}
-      components={{
-        img: Figure.default,
-        TLDR,
-        KeyTakeaways,
-        Callout,
-        Steps,
-        Step,
-      }}
+      components={
+        headingIds
+          ? { ...baseComponents, h2: HeadingH2, h3: HeadingH3 }
+          : baseComponents
+      }
       options={options}
     />
   );

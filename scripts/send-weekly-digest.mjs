@@ -4,7 +4,7 @@
  * to opted-in, verified, active subscribers via Resend.
  *
  * Usage:
- *   node scripts/send-weekly-digest.mjs [--days 7] [--dry-run] [--to <email>] [--limit <n>] [--site-url <url>]
+ *   node scripts/send-weekly-digest.mjs [--days 7] [--dry-run] [--to <email>] [--preview-to <email>] [--limit <n>] [--site-url <url>]
  */
 
 import fs from "node:fs";
@@ -51,7 +51,8 @@ function printUsage() {
 Options:
   --days <n>          Lookback window in UTC calendar days (default: 7, max: 31)
   --dry-run           Print included posts and eligible recipient count without sending
-  --to <email>        Restrict live send to a single matching email address
+  --to <email>        Restrict live send to a single matching subscribed user
+  --preview-to <email> Send one un-tracked [Preview] digest directly to <email> (no DB reads/writes)
   --limit <n>         Cap number of recipients processed in this run
   --site-url <url>    Override base site URL (default: NEXT_PUBLIC_SITE_URL or https://adroit.io)
   -h, --help          Show this help message
@@ -86,6 +87,7 @@ function parseArgs(argv) {
     days: 7,
     dryRun: false,
     to: "",
+    previewTo: "",
     limit: null,
     siteUrl: "",
     help: false,
@@ -113,6 +115,10 @@ function parseArgs(argv) {
       args.to = argv[++i].trim().toLowerCase();
     } else if (arg.startsWith("--to=")) {
       args.to = arg.slice("--to=".length).trim().toLowerCase();
+    } else if (arg === "--preview-to" && argv[i + 1]) {
+      args.previewTo = argv[++i].trim();
+    } else if (arg.startsWith("--preview-to=")) {
+      args.previewTo = arg.slice("--preview-to=".length).trim();
     } else if (arg === "--limit" && argv[i + 1]) {
       const parsed = Number.parseInt(argv[++i], 10);
       if (!Number.isInteger(parsed) || parsed <= 0) {
@@ -380,19 +386,6 @@ async function main() {
     return;
   }
 
-  // Mandatory safety guard per AGENTS.md: dev-admin-ux holds real copied
-  // user rows and uses the production Resend sender.
-  if (process.env.NEON_BRANCH === "dev-admin-ux" && !args.dryRun && !args.to) {
-    throw new Error(
-      "Refusing live weekly digest broadcast while NEON_BRANCH=dev-admin-ux without --dry-run or --to <test-email>.",
-    );
-  }
-
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) {
-    throw new Error("DATABASE_URL is not configured");
-  }
-
   const recentPosts = loadRecentPublishedPosts(args.days);
   const siteUrl = resolveSiteUrl(args.siteUrl);
 
@@ -405,6 +398,69 @@ async function main() {
   if (recentPosts.length === 0) {
     console.log("No published posts in window. Nothing to send.");
     return;
+  }
+
+  if (args.previewTo) {
+    const emailPayload = buildDigestEmailContent(
+      recentPosts,
+      { name: null, unsubscribe_token: "preview-token" },
+      siteUrl,
+    );
+    const previewSubject = `[Preview] ${emailPayload.subject}`;
+    console.log(`Preview target: ${args.previewTo}`);
+    console.log(`Preview subject: ${previewSubject}`);
+
+    if (args.dryRun) {
+      console.log("[dry-run] Preview email not sent.");
+      return;
+    }
+
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      throw new Error("RESEND_API_KEY is not configured for preview send");
+    }
+
+    const from =
+      process.env.POST_NOTIFICATION_FROM ||
+      process.env.CONTACT_NOTIFICATION_FROM ||
+      "Adroit Field Notes <contact@adroit.io>";
+
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from,
+        to: [args.previewTo],
+        subject: previewSubject,
+        text: emailPayload.text,
+        html: emailPayload.html,
+      }),
+    });
+
+    if (!response.ok) {
+      const body = await response.text().catch(() => "(unable to read body)");
+      throw new Error(`Resend failed (${response.status}): ${body.slice(0, 300)}`);
+    }
+
+    const data = await response.json().catch(() => ({}));
+    console.log(`Preview email sent to ${args.previewTo} (resend_id=${data?.id ?? "unknown"}).`);
+    return;
+  }
+
+  // Mandatory safety guard per AGENTS.md: dev-admin-ux holds real copied
+  // user rows and uses the production Resend sender.
+  if (process.env.NEON_BRANCH === "dev-admin-ux" && !args.dryRun && !args.to) {
+    throw new Error(
+      "Refusing live weekly digest broadcast while NEON_BRANCH=dev-admin-ux without --dry-run or --to <test-email>.",
+    );
+  }
+
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) {
+    throw new Error("DATABASE_URL is not configured");
   }
 
   const postSlugs = recentPosts.map((p) => p.slug);
