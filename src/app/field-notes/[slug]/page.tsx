@@ -9,9 +9,11 @@ import ReadingProgress from "@/components/BlogPost/ReadingProgress";
 import ShareBar from "@/components/BlogPost/ShareBar";
 import PostNavigation from "@/components/BlogPost/PostNavigation";
 import KeepLearning from "@/components/BlogPost/KeepLearning";
+import LessonOutline from "@/components/Learn/LessonOutline";
 import BannerImage from "@/components/BlogListing/BannerImage";
 import { Tag } from "@/components/Tag";
 import { buildMetadata } from "@/lib/seo";
+import { extractLessonOutline } from "@/lib/lesson-outline";
 import MarkAsRead from "@/components/Progress/MarkAsRead";
 import PostReadProgress from "@/components/Progress/PostReadProgress";
 import MDXArticle from "@/components/MDX/MDXArticle";
@@ -57,6 +59,7 @@ export default async function BlogPostPage({ params }: Props) {
   const mdxContent = getMDXContent(slug);
   if (!mdxContent) notFound();
   const mdxBody = linkifySourceCitations(stripMDXFrontmatter(mdxContent));
+  const outlineItems = extractLessonOutline(mdxBody, { includeIntro: true });
 
   const currentIdx = posts.findIndex((p) => p.slug === slug);
   const prev = currentIdx > 0 ? posts[currentIdx - 1] : undefined;
@@ -67,8 +70,25 @@ export default async function BlogPostPage({ params }: Props) {
   // generated module — safe here (no fs) and used by the AudioPlayer.
   const audio = articleAudio.find((a) => a.slug === slug);
 
+  const articleBody = (
+    <article
+      id={outlineItems[0]?.id === "introduction" ? "introduction" : undefined}
+      className={
+        outlineItems.length > 0
+          ? "article-body max-w-[720px] w-full mx-auto pb-16"
+          : "article-body max-w-[720px] mx-auto px-6 pb-16"
+      }
+    >
+      <MDXArticle mdx={mdxBody} headingIds />
+    </article>
+  );
+
   return (
-    <div className="min-h-screen flex flex-col">
+    <div
+      className={`min-h-screen flex flex-col article-page${
+        audio ? " article-page--has-audio" : ""
+      }`}
+    >
       <ReadingProgress />
       <Header />
 
@@ -179,10 +199,33 @@ export default async function BlogPostPage({ params }: Props) {
           </div>
         )}
 
-        {/* Article Body — rendered from MDX content */}
-        <article className="article-body max-w-[720px] mx-auto px-6 pb-16">
-          <MDXArticle mdx={mdxBody} />
-        </article>
+        {/* Collapsible article outline on mobile / tablet */}
+        <LessonOutline
+          items={outlineItems}
+          variant="mobile"
+          title="On this article"
+          ariaLabel="Article outline"
+          hasAudio={Boolean(audio)}
+        />
+
+        {/* Article Body + Desktop Right-Pane Outline */}
+        {outlineItems.length > 0 ? (
+          <div className="max-w-[1264px] mx-auto px-6 xl:grid xl:grid-cols-[minmax(0,240px)_minmax(0,720px)_240px] xl:gap-8">
+            <div className="hidden xl:block" aria-hidden="true" />
+            {articleBody}
+            <LessonOutline
+              items={outlineItems}
+              variant="rail"
+              title="On this article"
+              ariaLabel="Article outline"
+              courseHref="/field-notes"
+              courseName="Field Notes"
+              hasAudio={Boolean(audio)}
+            />
+          </div>
+        ) : (
+          articleBody
+        )}
 
         {/* Next/Prev */}
         <PostNavigation prev={prev} next={next} />

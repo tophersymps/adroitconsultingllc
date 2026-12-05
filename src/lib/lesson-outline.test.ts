@@ -67,4 +67,25 @@ describe("extractLessonOutline", () => {
       { id: "overview-2", text: "Overview", level: 2 },
     ]);
   });
+
+  it("prepends Introduction only when includeIntro is enabled and leading content precedes headings", () => {
+    const withIntro = "Opening story paragraph.\n\n## First Section\nBody";
+    expect(extractLessonOutline(withIntro, { includeIntro: true })).toEqual([
+      { id: "introduction", text: "Introduction", level: 2 },
+      { id: "first-section", text: "First Section", level: 2 },
+    ]);
+
+    const startsWithHeading = "## First Section\nBody";
+    expect(
+      extractLessonOutline(startsWithHeading, { includeIntro: true }),
+    ).toEqual([{ id: "first-section", text: "First Section", level: 2 }]);
+
+    const explicitIntro = "Opening.\n\n## Introduction\nMore text";
+    expect(extractLessonOutline(explicitIntro, { includeIntro: true })).toEqual([
+      { id: "introduction", text: "Introduction", level: 2 },
+    ]);
+
+    const noHeadings = "Just opening prose with no sections.";
+    expect(extractLessonOutline(noHeadings, { includeIntro: true })).toEqual([]);
+  });
 });

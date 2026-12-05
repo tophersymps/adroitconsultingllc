@@ -7,6 +7,8 @@ import type { LessonOutlineItem } from "@/lib/lesson-outline";
 export interface LessonOutlineProps {
   items: LessonOutlineItem[];
   variant: "rail" | "mobile";
+  title?: string;
+  ariaLabel?: string;
   courseHref?: string;
   courseName?: string;
   hasAudio?: boolean;
@@ -40,6 +42,8 @@ export function computeActiveHeadingId(
 export default function LessonOutline({
   items,
   variant,
+  title = "On this lesson",
+  ariaLabel = "Lesson outline",
   courseHref,
   courseName,
   hasAudio = false,
@@ -162,7 +166,7 @@ export default function LessonOutline({
               >
                 <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
               </svg>
-              <span>On this lesson</span>
+              <span>{title}</span>
             </span>
             <span className="inline-flex items-center gap-2">
               <span className="font-mono text-[11px] font-medium text-[var(--ink-muted)]">
@@ -188,7 +192,7 @@ export default function LessonOutline({
           {open ? (
             <nav
               id="mobile-lesson-outline"
-              aria-label="Lesson outline"
+              aria-label={ariaLabel}
               className="border-t border-[var(--border-default)] px-4 py-3"
             >
               <ul className="space-y-1">
@@ -223,7 +227,7 @@ export default function LessonOutline({
 
   return (
     <aside
-      aria-label="Lesson outline"
+      aria-label={ariaLabel}
       className={`hidden xl:block print:hidden self-start sticky overflow-y-auto pr-2 ${
         hasAudio
           ? "top-[224px] max-h-[calc(100vh-15.5rem)]"
@@ -231,7 +235,7 @@ export default function LessonOutline({
       }`}
     >
       <div className="font-mono text-[10.5px] font-bold uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-3">
-        On this lesson
+        {title}
       </div>
       <ul className="border-l border-[var(--border-default)] space-y-0.5">
         {items.map((item) => {

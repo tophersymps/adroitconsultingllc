@@ -149,4 +149,38 @@ describe("LessonOutline", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("link", { name: "Summary" })).toBeNull();
   });
+
+  it("supports custom title and ariaLabel for article outlines in rail and mobile variants", () => {
+    render(
+      <>
+        <LessonOutline
+          items={ITEMS}
+          variant="rail"
+          title="On this article"
+          ariaLabel="Article outline"
+          courseHref="/field-notes"
+          courseName="Field Notes"
+        />
+        <LessonOutline
+          items={ITEMS}
+          variant="mobile"
+          title="On this article"
+          ariaLabel="Article outline"
+        />
+      </>,
+    );
+
+    expect(
+      screen.getByRole("complementary", { name: "Article outline" }),
+    ).toHaveTextContent("On this article");
+    expect(
+      screen.getByRole("link", { name: /Back to Field Notes/ }),
+    ).toHaveAttribute("href", "/field-notes");
+
+    const toggle = screen.getByRole("button", { name: /On this article/i });
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("navigation", { name: "Article outline" }),
+    ).toBeInTheDocument();
+  });
 });
