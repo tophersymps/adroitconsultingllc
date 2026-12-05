@@ -59,7 +59,7 @@ export default async function BlogPostPage({ params }: Props) {
   const mdxContent = getMDXContent(slug);
   if (!mdxContent) notFound();
   const mdxBody = linkifySourceCitations(stripMDXFrontmatter(mdxContent));
-  const outlineItems = extractLessonOutline(mdxBody);
+  const outlineItems = extractLessonOutline(mdxBody, { includeIntro: true });
 
   const currentIdx = posts.findIndex((p) => p.slug === slug);
   const prev = currentIdx > 0 ? posts[currentIdx - 1] : undefined;
@@ -72,6 +72,7 @@ export default async function BlogPostPage({ params }: Props) {
 
   const articleBody = (
     <article
+      id={outlineItems[0]?.id === "introduction" ? "introduction" : undefined}
       className={
         outlineItems.length > 0
           ? "article-body max-w-[720px] w-full mx-auto pb-16"

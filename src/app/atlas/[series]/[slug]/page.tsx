@@ -110,7 +110,7 @@ export default async function LessonPage({ params }: Props) {
   const mdxBody = linkifySourceCitations(
     stripLessonTitleH1(stripMDXFrontmatter(mdxContent)),
   );
-  const mdxOutlineItems = extractLessonOutline(mdxBody);
+  const mdxOutlineItems = extractLessonOutline(mdxBody, { includeIntro: true });
 
   const lessons = getLessonsForSeries(series);
 
@@ -247,6 +247,7 @@ export default async function LessonPage({ params }: Props) {
 
   const articleBody = (
     <article
+      id={outlineItems[0]?.id === "introduction" ? "introduction" : undefined}
       className={
         outlineItems.length > 0
           ? "article-body max-w-[720px] w-full mx-auto pb-16"
