@@ -6,6 +6,7 @@ import Footer from "@/components/Footer";
 import ReadingProgress from "@/components/BlogPost/ReadingProgress";
 import ShareBar from "@/components/BlogPost/ShareBar";
 import LessonNavigation from "@/components/Learn/LessonNavigation";
+import LessonOutline from "@/components/Learn/LessonOutline";
 import { learnSeries } from "@/data/learn";
 import {
   getAuthorInitials,
@@ -17,6 +18,7 @@ import {
   stripLessonTitleH1,
   toIsoDate,
 } from "@/lib/learn";
+import { extractLessonOutline } from "@/lib/lesson-outline";
 import { linkifySourceCitations } from "@/lib/mdx";
 import { buildMetadata, siteConfig } from "@/lib/seo";
 import MarkComplete from "@/components/Progress/MarkComplete";
@@ -108,6 +110,7 @@ export default async function LessonPage({ params }: Props) {
   const mdxBody = linkifySourceCitations(
     stripLessonTitleH1(stripMDXFrontmatter(mdxContent)),
   );
+  const outlineItems = extractLessonOutline(mdxBody);
 
   const lessons = getLessonsForSeries(series);
 
@@ -229,6 +232,52 @@ export default async function LessonPage({ params }: Props) {
     },
   };
 
+  const articleBody = (
+    <article
+      className={
+        outlineItems.length > 0
+          ? "article-body max-w-[720px] w-full mx-auto pb-16"
+          : "article-body max-w-[720px] mx-auto px-6 pb-16"
+      }
+    >
+      <MDXArticle mdx={mdxBody} sources="split" headingIds />
+
+      {/* Gated Practice Questions section — guests get the CTA placeholder,
+          authed users get the interactive LessonQuiz; authed with no
+          questions file renders nothing (copy deck §1). */}
+      {!isAuthed ? (
+        <GuestCTA tier="lesson" ariaLabel="Practice questions locked" />
+      ) : lessonQuiz ? (
+        <LessonQuiz
+          quizName={lessonQuiz.quizName}
+          lessonNumber={lesson.lesson}
+          lessonSlug={lesson.slug}
+          questions={lessonQuiz.questions}
+          backHref={`/atlas/${series}/${slug}`}
+        />
+      ) : null}
+
+      {/* Milestone panel — only on a lesson that ENDS a check's range.
+          Between the practice questions and the sources (the sources block
+          lands here with A2). Server-rendered on first paint, additive: it
+          never replaces the lesson body and never gates the next lesson. */}
+      {milestone ? (
+        <MilestonePanel
+          series={series}
+          check={milestone}
+          nextLesson={milestoneNextLesson}
+          passed={milestonePassed}
+        />
+      ) : null}
+
+      {/* SOURCES — appendix, last content block on the page. Rendered only
+          when the document declares footnote definitions; MDXSources
+          additionally returns null when definitions exist but no
+          reference emits a section (no empty "Sources" heading). */}
+      {hasFootnoteDefinitions(mdxBody) ? <MDXSources mdx={mdxBody} /> : null}
+    </article>
+  );
+
   return (
     <div
       className={`min-h-screen flex flex-col lesson-page${
@@ -327,55 +376,37 @@ export default async function LessonPage({ params }: Props) {
           </div>
         )}
 
-        {/* Article Body — rendered from MDX content.
-            The body render drops the GFM footnotes section (`sources="split"`)
-            so the citations can be composed as the page's LAST content block,
-            after the practice/check block (K3 spec §1). Both renders compile
-            the same source, so footnote numbering and back-reference ids stay
-            in agreement; the section is rendered exactly once, by MDXSources. */}
-        <article className="article-body max-w-[720px] mx-auto px-6 pb-16">
-          <MDXArticle mdx={mdxBody} sources="split" />
+        {/* Collapsible lesson outline on mobile / tablet */}
+        <LessonOutline
+          items={outlineItems}
+          variant="mobile"
+          hasAudio={Boolean(audio)}
+        />
 
-          {/* Gated Practice Questions section — guests get the CTA placeholder,
-              authed users get the interactive LessonQuiz; authed with no
-              questions file renders nothing (copy deck §1). */}
-          {!isAuthed ? (
-            <GuestCTA tier="lesson" ariaLabel="Practice questions locked" />
-          ) : lessonQuiz ? (
-            <LessonQuiz
-              quizName={lessonQuiz.quizName}
-              lessonNumber={lesson.lesson}
-              lessonSlug={lesson.slug}
-              questions={lessonQuiz.questions}
-              backHref={`/atlas/${series}/${slug}`}
+        {/* Article Body + Desktop Right-Pane Outline */}
+        {outlineItems.length > 0 ? (
+          <div className="max-w-[1264px] mx-auto px-6 xl:grid xl:grid-cols-[minmax(0,240px)_minmax(0,720px)_240px] xl:gap-8 xl:items-start">
+            <div className="hidden xl:block" aria-hidden="true" />
+            {articleBody}
+            <LessonOutline
+              items={outlineItems}
+              variant="rail"
+              courseHref={`/atlas/${series}`}
+              courseName={seriesInfo.name}
+              hasAudio={Boolean(audio)}
             />
-          ) : null}
-
-          {/* Milestone panel — only on a lesson that ENDS a check's range.
-              Between the practice questions and the sources (the sources block
-              lands here with A2). Server-rendered on first paint, additive: it
-              never replaces the lesson body and never gates the next lesson. */}
-          {milestone ? (
-            <MilestonePanel
-              series={series}
-              check={milestone}
-              nextLesson={milestoneNextLesson}
-              passed={milestonePassed}
-            />
-          ) : null}
-
-          {/* SOURCES — appendix, last content block on the page. Rendered only
-              when the document declares footnote definitions; MDXSources
-              additionally returns null when definitions exist but no
-              reference emits a section (no empty "Sources" heading). */}
-          {hasFootnoteDefinitions(mdxBody) ? <MDXSources mdx={mdxBody} /> : null}
-        </article>
+          </div>
+        ) : (
+          articleBody
+        )}
 
         {/* Prev/Next within series (authored sequence). On a range-end lesson
             the "next" slot routes into the check until it is passed. */}
         <LessonNavigation
           lessons={lessons}
           currentSlug={slug}
+          courseHref={`/atlas/${series}`}
+          courseName={seriesInfo.name}
           nextOverride={
             milestone && !milestonePassed
               ? {

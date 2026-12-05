@@ -13,6 +13,9 @@ interface LessonNavigationProps {
    * Absent → byte-identical output to before (api-contracts.md §B.5).
    */
   nextOverride?: { href: string; label: string; sublabel?: string };
+  /** Optional course overview target rendered centered below the cards. */
+  courseHref?: string;
+  courseName?: string;
 }
 
 /**
@@ -34,6 +37,8 @@ export default function LessonNavigation({
   lessons,
   currentSlug,
   nextOverride,
+  courseHref,
+  courseName,
 }: LessonNavigationProps) {
   const ordered = [...lessons].sort((a, b) => a.lesson - b.lesson);
   const idx = ordered.findIndex((l) => l.slug === currentSlug);
@@ -86,6 +91,17 @@ export default function LessonNavigation({
       ) : (
         <div />
       )}
+      {courseHref && courseName ? (
+        <div className="col-span-2 pt-2 text-center">
+          <Link
+            href={courseHref}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--accent)] transition-colors no-underline"
+          >
+            <span aria-hidden="true">&larr;</span>
+            Back to {courseName}
+          </Link>
+        </div>
+      ) : null}
     </nav>
   );
 }

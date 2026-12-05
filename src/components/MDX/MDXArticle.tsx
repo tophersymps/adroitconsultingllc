@@ -22,6 +22,7 @@ import {
   dropFootnoteSection,
   renameFootnoteHeading,
 } from "@/components/MDX/footnote-plugins";
+import { addHeadingIds } from "@/components/MDX/heading-slug-plugins";
 import { unwrapImageParagraphs } from "@/components/MDX/image-paragraph-plugins";
 
 export type MDXArticleProps = {
@@ -33,6 +34,12 @@ export type MDXArticleProps = {
    * can render it separately with `<MDXSources />`.
    */
   sources?: "inline" | "split";
+  /**
+   * When `true`, adds deterministic `id` attributes to `h2`/`h3` headings
+   * matching `extractLessonOutline()`. Off by default so existing blog/MDX
+   * renders remain byte-identical.
+   */
+  headingIds?: boolean;
 };
 
 type MDXRemoteProps = ComponentProps<typeof import("next-mdx-remote/rsc").MDXRemote>;
@@ -40,6 +47,7 @@ type MDXRemoteProps = ComponentProps<typeof import("next-mdx-remote/rsc").MDXRem
 export default async function MDXArticle({
   mdx,
   sources = "inline",
+  headingIds = false,
 }: MDXArticleProps) {
   const [
     { MDXRemote },
@@ -59,17 +67,19 @@ export default async function MDXArticle({
     import("@/components/MDX/Steps"),
   ]);
 
+  const basePlugins =
+    sources === "split"
+      ? [
+          renameFootnoteHeading,
+          unwrapImageParagraphs,
+          dropFootnoteSection,
+        ]
+      : [renameFootnoteHeading, unwrapImageParagraphs];
+
   const options: MDXRemoteProps["options"] = {
     mdxOptions: {
       remarkPlugins: [remarkGfm.default],
-      rehypePlugins:
-        sources === "split"
-          ? [
-              renameFootnoteHeading,
-              unwrapImageParagraphs,
-              dropFootnoteSection,
-            ]
-          : [renameFootnoteHeading, unwrapImageParagraphs],
+      rehypePlugins: headingIds ? [...basePlugins, addHeadingIds] : basePlugins,
     },
   };
 
