@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import LessonOutline from "./LessonOutline";
+import LessonOutline, { computeActiveHeadingId } from "./LessonOutline";
 import type { LessonOutlineItem } from "@/lib/lesson-outline";
 
 const ITEMS: LessonOutlineItem[] = [
@@ -9,10 +9,43 @@ const ITEMS: LessonOutlineItem[] = [
   { id: "summary", text: "Summary", level: 2 },
 ];
 
+describe("computeActiveHeadingId", () => {
+  it("highlights first heading at top, tracks scroll downward/upward, and highlights last at bottom", () => {
+    const atTop = [
+      { id: "overview", top: 420 },
+      { id: "guardrails", top: 900 },
+      { id: "summary", top: 1500 },
+    ];
+    expect(computeActiveHeadingId(atTop, 120, false)).toBe("overview");
+
+    const midWay = [
+      { id: "overview", top: -300 },
+      { id: "guardrails", top: 95 },
+      { id: "summary", top: 720 },
+    ];
+    expect(computeActiveHeadingId(midWay, 120, false)).toBe("guardrails");
+
+    const scrolledBackUp = [
+      { id: "overview", top: 110 },
+      { id: "guardrails", top: 450 },
+      { id: "summary", top: 1050 },
+    ];
+    expect(computeActiveHeadingId(scrolledBackUp, 120, false)).toBe("overview");
+
+    expect(computeActiveHeadingId(midWay, 120, true)).toBe("summary");
+    expect(computeActiveHeadingId([], 120, false)).toBeNull();
+  });
+});
+
 describe("LessonOutline", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.scrollTo = vi.fn();
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    window.cancelAnimationFrame = vi.fn();
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       configurable: true,
@@ -30,11 +63,22 @@ describe("LessonOutline", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders desktop right rail with heading links, course link, and back to top", () => {
-    const target = document.createElement("h2");
-    target.id = "guardrails";
-    target.scrollIntoView = vi.fn();
-    document.body.appendChild(target);
+  it("renders sticky desktop right rail, updates aria-current on scroll, and handles clicks", () => {
+    let tops: Record<string, number> = {
+      overview: 300,
+      guardrails: 800,
+      summary: 1400,
+    };
+
+    for (const item of ITEMS) {
+      const heading = document.createElement("h2");
+      heading.id = item.id;
+      heading.scrollIntoView = vi.fn();
+      heading.getBoundingClientRect = () =>
+        ({ top: tops[item.id] ?? 0 }) as DOMRect;
+      document.body.appendChild(heading);
+    }
+
     const replaceSpy = vi.spyOn(window.history, "replaceState");
 
     render(
@@ -46,18 +90,35 @@ describe("LessonOutline", () => {
       />,
     );
 
-    expect(screen.getByRole("complementary", { name: "Lesson outline" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("href", "#overview");
-    expect(
-      screen.getByRole("link", { name: /Back to Agentic AI/ }),
-    ).toHaveAttribute("href", "/atlas/agentic-ai");
+    const aside = screen.getByRole("complementary", { name: "Lesson outline" });
+    expect(aside).toHaveClass("sticky", "self-start");
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute(
+      "aria-current",
+      "location",
+    );
 
-    fireEvent.click(screen.getByRole("link", { name: "Guardrails in practice" }));
-    expect(target.scrollIntoView).toHaveBeenCalledWith({
+    // Simulate scrolling into second heading
+    tops = { overview: -200, guardrails: 90, summary: 680 };
+    fireEvent.scroll(window);
+
+    expect(
+      screen.getByRole("link", { name: "Guardrails in practice" }),
+    ).toHaveAttribute("aria-current", "location");
+    expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute(
+      "aria-current",
+    );
+
+    // Clicking third heading jumps cleanly
+    fireEvent.click(screen.getByRole("link", { name: "Summary" }));
+    expect(document.getElementById("summary")!.scrollIntoView).toHaveBeenCalledWith({
       behavior: "smooth",
       block: "start",
     });
-    expect(replaceSpy).toHaveBeenCalledWith(null, "", "#guardrails");
+    expect(replaceSpy).toHaveBeenCalledWith(null, "", "#summary");
+
+    expect(
+      screen.getByRole("link", { name: /Back to Agentic AI/ }),
+    ).toHaveAttribute("href", "/atlas/agentic-ai");
 
     fireEvent.click(screen.getByRole("button", { name: /Back to top/ }));
     expect(window.scrollTo).toHaveBeenCalledWith({

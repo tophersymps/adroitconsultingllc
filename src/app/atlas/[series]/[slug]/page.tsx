@@ -385,7 +385,7 @@ export default async function LessonPage({ params }: Props) {
 
         {/* Article Body + Desktop Right-Pane Outline */}
         {outlineItems.length > 0 ? (
-          <div className="max-w-[1264px] mx-auto px-6 xl:grid xl:grid-cols-[minmax(0,240px)_minmax(0,720px)_240px] xl:gap-8 xl:items-start">
+          <div className="max-w-[1264px] mx-auto px-6 xl:grid xl:grid-cols-[minmax(0,240px)_minmax(0,720px)_240px] xl:gap-8">
             <div className="hidden xl:block" aria-hidden="true" />
             {articleBody}
             <LessonOutline
