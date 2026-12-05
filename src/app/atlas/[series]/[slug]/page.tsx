@@ -110,7 +110,7 @@ export default async function LessonPage({ params }: Props) {
   const mdxBody = linkifySourceCitations(
     stripLessonTitleH1(stripMDXFrontmatter(mdxContent)),
   );
-  const outlineItems = extractLessonOutline(mdxBody);
+  const mdxOutlineItems = extractLessonOutline(mdxBody);
 
   const lessons = getLessonsForSeries(series);
 
@@ -149,6 +149,19 @@ export default async function LessonPage({ params }: Props) {
   const { data: { user } } = await supabase.auth.getUser();
   const isAuthed = Boolean(user);
   const lessonQuiz = isAuthed ? getQuizForLesson(series, slug) : null;
+  const hasPracticeSection = !isAuthed || Boolean(lessonQuiz);
+  const outlineItems =
+    hasPracticeSection &&
+    !mdxOutlineItems.some((item) => item.id === "check-your-understanding")
+      ? [
+          ...mdxOutlineItems,
+          {
+            id: "check-your-understanding",
+            text: "Check your understanding",
+            level: 2 as const,
+          },
+        ]
+      : mdxOutlineItems;
 
   // Paywall branch — live + not entitled. Server-rendered with the course's
   // real access options + first published lesson as the peek.
@@ -246,7 +259,11 @@ export default async function LessonPage({ params }: Props) {
           authed users get the interactive LessonQuiz; authed with no
           questions file renders nothing (copy deck §1). */}
       {!isAuthed ? (
-        <GuestCTA tier="lesson" ariaLabel="Practice questions locked" />
+        <GuestCTA
+          tier="lesson"
+          ariaLabel="Practice questions locked"
+          headingId="check-your-understanding"
+        />
       ) : lessonQuiz ? (
         <LessonQuiz
           quizName={lessonQuiz.quizName}
