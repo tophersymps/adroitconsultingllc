@@ -6,15 +6,13 @@
  *
  * Appearance section (WS-2): ThemeToggle persists themePref per-account via
  * PATCH /api/profile. Email updates persists weekly digest opt-in via
- * PATCH /api/email/subscription. Honest-stub rule still applies to controls
- * with no backend (Clear history) — those render static + COMING SOON.
+ * PATCH /api/email/subscription.
  */
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
-import StubBadge from "@/components/StubBadge";
 import ThemeToggle from "@/components/Theme/ThemeToggle";
 import SeasonalToggle from "@/components/Seasonal/SeasonalToggle";
 import EmailUpdatesToggle from "@/components/Email/EmailUpdatesToggle";
@@ -80,8 +78,7 @@ export default async function SettingsPage() {
           </div>
           <h1 className="text-3xl font-extrabold text-[var(--ink-primary)] tracking-[-0.02em] mb-2">Settings</h1>
           <p className="text-[14px] text-[var(--ink-muted)] mb-7">
-            Manage your identity, appearance, and reading preferences. Controls without a backend
-            yet are clearly marked — nothing here pretends to work when it can&apos;t.
+            Manage your appearance and email notification preferences.
           </p>
 
           {/* Section — Appearance (WS-2: the dark mode toggle) */}
@@ -108,26 +105,6 @@ export default async function SettingsPage() {
               Follows your device unless you pick a manual override. Saved to your account.
             </div>
             <SeasonalToggle variant="settings" />
-          </section>
-
-          {/* Section — Reading progress (real data exists, but clearing needs a new API) */}
-          <section
-            aria-labelledby="sec-reading"
-            className="bg-[var(--surface-card)] rounded-[20px] border border-[var(--border-default)] shadow-card p-6 mb-6"
-          >
-            <h2 id="sec-reading" className={kicker}>
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-              Reading progress
-            </h2>
-            <div className="flex items-center justify-between gap-4 py-3">
-              <div>
-                <div className="text-[14px] font-semibold text-[var(--ink-body)]">Clear reading history</div>
-                <div className="text-xs text-[var(--ink-faint)]">
-                  Wipes read/unread and quiz stats from your account.
-                </div>
-              </div>
-              <StubBadge />
-            </div>
           </section>
 
           {/* Section — Email updates */}
