@@ -34,6 +34,16 @@ export function isLessonPagePath(pathname: string | null): boolean {
   return Boolean(match && !RESERVED_COURSE_SUBPAGES.has(match[2]!));
 }
 
+/**
+ * True on `/field-notes/<slug>` article pages where the desktop (`xl+`)
+ * sticky right-pane outline already surfaces Back to Field Notes & Back to top.
+ */
+export function isArticlePagePath(pathname: string | null): boolean {
+  if (!pathname) return false;
+  const match = /^\/field-notes\/([^/]+)$/.exec(pathname);
+  return Boolean(match && match[1] !== "categories");
+}
+
 function shouldHideNav(pathname: string | null): boolean {
   if (!pathname) return true;
   return pathname.startsWith("/admin") || pathname.startsWith("/lab");
@@ -62,7 +72,8 @@ export default function FloatingNav() {
 
   const visible = scrolled;
   const courseHref = getCourseOverviewHref(pathname);
-  const hideOnDesktop = isLessonPagePath(pathname);
+  const hideOnDesktop =
+    isLessonPagePath(pathname) || isArticlePagePath(pathname);
 
   function handleBackToTop() {
     const prefersReducedMotion =

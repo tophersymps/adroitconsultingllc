@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({
 
 import FloatingNav, {
   getCourseOverviewHref,
+  isArticlePagePath,
   isLessonPagePath,
 } from "./FloatingNav";
 
@@ -42,6 +43,14 @@ describe("getCourseOverviewHref", () => {
     expect(isLessonPagePath("/atlas/agentic-ai")).toBe(false);
     expect(isLessonPagePath("/field-notes/some-post")).toBe(false);
     expect(isLessonPagePath(null)).toBe(false);
+  });
+
+  it("identifies Field Notes article pages separately from index and category pages", () => {
+    expect(isArticlePagePath("/field-notes/sample-post")).toBe(true);
+    expect(isArticlePagePath("/field-notes/categories")).toBe(false);
+    expect(isArticlePagePath("/field-notes")).toBe(false);
+    expect(isArticlePagePath("/atlas/agentic-ai/lesson-1")).toBe(false);
+    expect(isArticlePagePath(null)).toBe(false);
   });
 });
 
@@ -142,15 +151,15 @@ describe("FloatingNav", () => {
     ).toHaveClass("xl:hidden");
   });
 
-  it("omits Course overview link and desktop-hiding outside lesson pages", () => {
-    usePathnameMock.mockReturnValue("/field-notes/sample-post");
+  it("hides bottom pill on desktop on Field Notes article pages, but keeps it on index and checks", () => {
     Object.defineProperty(window, "scrollY", {
       writable: true,
       configurable: true,
       value: 500,
     });
 
-    render(<FloatingNav />);
+    usePathnameMock.mockReturnValue("/field-notes/sample-post");
+    const { rerender } = render(<FloatingNav />);
 
     expect(
       screen.queryByRole("link", { name: "Back to course overview" }),
@@ -158,6 +167,18 @@ describe("FloatingNav", () => {
     expect(
       screen.getByRole("button", { name: "Back to top" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Quick page navigation" }),
+    ).toHaveClass("xl:hidden");
+
+    usePathnameMock.mockReturnValue("/field-notes");
+    rerender(<FloatingNav />);
+    expect(
+      screen.getByRole("navigation", { name: "Quick page navigation" }),
+    ).not.toHaveClass("xl:hidden");
+
+    usePathnameMock.mockReturnValue("/atlas/agentic-ai/check/1");
+    rerender(<FloatingNav />);
     expect(
       screen.getByRole("navigation", { name: "Quick page navigation" }),
     ).not.toHaveClass("xl:hidden");
