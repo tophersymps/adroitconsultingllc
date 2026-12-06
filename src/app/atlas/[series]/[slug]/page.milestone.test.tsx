@@ -100,6 +100,7 @@ vi.mock("@/components/BlogPost/AudioPlayerLazy", () => ({
 }));
 vi.mock("@/components/Constellations/LessonCelebration", () => ({ default: () => <div /> }));
 vi.mock("@/components/Catalog/Paywall", () => ({ default: () => <div /> }));
+vi.mock("@/components/Learn/LessonKeyboardNav", () => ({ default: () => null }));
 
 import LessonPage from "./page";
 

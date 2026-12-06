@@ -113,6 +113,7 @@ vi.mock("@/components/BlogPost/ShareBar", () => ({ default: () => <div /> }));
 vi.mock("@/components/Learn/LessonNavigation", () => ({
   default: () => <nav data-testid="lesson-nav" />,
 }));
+vi.mock("@/components/Learn/LessonKeyboardNav", () => ({ default: () => null }));
 vi.mock("@/components/Progress/MarkComplete", () => ({ default: () => <div /> }));
 vi.mock("@/components/Progress/LessonCompleteProgress", () => ({
   default: () => <div />,
