@@ -9,6 +9,7 @@ import ReadingProgress from "@/components/BlogPost/ReadingProgress";
 import ShareBar from "@/components/BlogPost/ShareBar";
 import PostNavigation from "@/components/BlogPost/PostNavigation";
 import KeepLearning from "@/components/BlogPost/KeepLearning";
+import BlueprintCallout from "@/components/BlogPost/BlueprintCallout";
 import LessonOutline from "@/components/Learn/LessonOutline";
 import DigestSubscribeCard from "@/components/Email/DigestSubscribeCard";
 import BannerImage from "@/components/BlogListing/BannerImage";
@@ -229,6 +230,9 @@ export default async function BlogPostPage({ params }: Props) {
         ) : (
           articleBody
         )}
+
+        {/* Topic-matched Consulting Blueprint Callout */}
+        <BlueprintCallout post={post} />
 
         {/* Inline weekly digest CTA */}
         <DigestSubscribeCard />

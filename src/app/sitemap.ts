@@ -5,6 +5,7 @@ import { getCertExam, getKnowledgeChecks } from "@/lib/quiz";
 import { getCramSheet } from "@/lib/cram-sheets";
 import { getAllTags } from "@/lib/tags";
 import { siteConfig } from "@/lib/seo";
+import { BLUEPRINTS } from "@/lib/blueprints";
 import {
   getGuestVisibleSeries,
   getGuestVisibleSeriesSlugs,
@@ -61,6 +62,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.9,
     },
+    {
+      url: `${siteConfig.url}/blueprints`,
+      changeFrequency: "monthly",
+      priority: 0.85,
+    },
+    ...BLUEPRINTS.map((bp) => ({
+      url: `${siteConfig.url}/blueprints/${bp.slug}`,
+      changeFrequency: "monthly" as const,
+      priority: 0.85,
+    })),
     {
       url: `${siteConfig.url}/contact`,
       changeFrequency: "yearly",
