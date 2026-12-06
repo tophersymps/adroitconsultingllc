@@ -83,6 +83,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: `${s.name} | Adroit Learn`,
     description: s.description,
     path: `/atlas/${series}`,
+    ogImage: `/atlas/${series}/opengraph-image`,
   });
 }
 
@@ -409,25 +410,42 @@ export default async function SeriesPage({ params }: Props) {
           />
         )}
 
-        {/* Cram sheet — deliberately OUTSIDE the tier gate above: the sheet is
-            free and public, so it is a marketing surface rather than a tier. */}
-        {cramSheet && (
-          <div className="max-w-[1120px] mx-auto px-6 pb-8">
-            <Link
-              href={`/atlas/${series}/cram`}
-              className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-6 py-4 transition-colors hover:border-[var(--accent)]"
-            >
-              <span className="font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">
-                Cram sheet
-              </span>
-              <span className="font-bold text-[var(--ink-strong)]">
-                Every objective on one page
-              </span>
-              <span className="text-sm text-[var(--ink-muted)]">
-                The deciding rule and the trap for each of the {cramSheet.objectives.length}{" "}
-                objectives, for the night before the exam.
-              </span>
-            </Link>
+        {/* Cram sheet & Targeted Missed-Question Drill — quick review tools */}
+        {(cramSheet || hasTiers) && (
+          <div className="max-w-[1120px] mx-auto px-6 pb-8 grid gap-4 md:grid-cols-2">
+            {cramSheet && (
+              <Link
+                href={`/atlas/${series}/cram`}
+                className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-6 py-4 transition-colors hover:border-[var(--accent)] no-underline"
+              >
+                <span className="font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">
+                  Cram sheet
+                </span>
+                <span className="font-bold text-[var(--ink-strong)]">
+                  Every objective on one page
+                </span>
+                <span className="text-sm text-[var(--ink-muted)]">
+                  The deciding rule and the trap for each of the {cramSheet.objectives.length}{" "}
+                  objectives, for the night before the exam.
+                </span>
+              </Link>
+            )}
+            {hasTiers && (
+              <Link
+                href={`/atlas/${series}/review`}
+                className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-6 py-4 transition-colors hover:border-[var(--accent)] no-underline"
+              >
+                <span className="font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-[var(--accent)]">
+                  Practice Queue
+                </span>
+                <span className="font-bold text-[var(--ink-strong)]">
+                  Drill missed questions
+                </span>
+                <span className="text-sm text-[var(--ink-muted)]">
+                  Re-practice only the lesson and knowledge check questions you previously missed in this path.
+                </span>
+              </Link>
+            )}
           </div>
         )}
 
