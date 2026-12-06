@@ -5,11 +5,57 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { EMPTY_SEARCH_RESULTS, searchDocs } from "@/lib/search";
 import { trackSearch } from "@/lib/analytics";
+import { applyDarkClass, persistStoredMode } from "@/lib/hooks/useTheme";
 import type {
   SearchDoc,
   SearchIndexResponse,
   SearchResults,
 } from "@/shared/contracts-search";
+
+interface QuickAction {
+  id: string;
+  label: string;
+  description: string;
+  meta: string;
+  href?: string;
+}
+
+const QUICK_ACTIONS: readonly QuickAction[] = [
+  {
+    id: "qa-blueprints",
+    label: "Browse Executive Blueprints",
+    description: "Score Salesforce readiness, AI guardrails, and digital lead-flow",
+    meta: "BLUEPRINTS",
+    href: "/blueprints",
+  },
+  {
+    id: "qa-atlas",
+    label: "Explore Atlas Courses",
+    description: "Interactive practitioner lessons, quizzes, cram sheets, and exams",
+    meta: "ATLAS",
+    href: "/atlas",
+  },
+  {
+    id: "qa-field-notes",
+    label: "Read Field Notes",
+    description: "Field architecture notes across Salesforce, agents, and web systems",
+    meta: "ARTICLES",
+    href: "/field-notes",
+  },
+  {
+    id: "qa-theme",
+    label: "Toggle Dark / Light Theme",
+    description: "Switch visual contrast theme across all pages",
+    meta: "ACTION",
+  },
+  {
+    id: "qa-contact",
+    label: "Request a Discovery Session",
+    description: "Schedule a focused working call or 2-week architecture audit",
+    meta: "SERVICES",
+    href: "/contact",
+  },
+];
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -136,8 +182,13 @@ export default function SearchOverlay({
     [results],
   );
 
+  const showingQuickActions = loadState === "ready" && !query.trim();
+  const navItemCount = showingQuickActions
+    ? QUICK_ACTIONS.length
+    : flatHits.length;
+
   const boundedActiveIndex =
-    activeIndex >= 0 && activeIndex < flatHits.length ? activeIndex : -1;
+    activeIndex >= 0 && activeIndex < navItemCount ? activeIndex : -1;
 
   const groupStartIndex = useMemo(
     () => ({
@@ -284,21 +335,42 @@ export default function SearchOverlay({
     router.push(href);
   }
 
+  function runQuickAction(action: QuickAction) {
+    if (action.href) {
+      go(action.href);
+      return;
+    }
+    if (action.id === "qa-theme" && typeof document !== "undefined") {
+      const nextDark = !document.documentElement.classList.contains("dark");
+      applyDarkClass(nextDark);
+      persistStoredMode(nextDark ? "dark" : "light");
+      closeDialog();
+    }
+  }
+
   function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (flatHits.length === 0) return;
+    if (navItemCount === 0) return;
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      const next = (boundedActiveIndex + 1) % flatHits.length;
+      const next = (boundedActiveIndex + 1) % navItemCount;
       setActiveIndex(next);
       hitRefs.current[next]?.scrollIntoView?.({ block: "nearest" });
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       const next =
-        boundedActiveIndex <= 0 ? flatHits.length - 1 : boundedActiveIndex - 1;
+        boundedActiveIndex <= 0 ? navItemCount - 1 : boundedActiveIndex - 1;
       setActiveIndex(next);
       hitRefs.current[next]?.scrollIntoView?.({ block: "nearest" });
     } else if (e.key === "Enter" && boundedActiveIndex >= 0) {
+      if (showingQuickActions) {
+        const selectedAction = QUICK_ACTIONS[boundedActiveIndex];
+        if (selectedAction) {
+          e.preventDefault();
+          runQuickAction(selectedAction);
+        }
+        return;
+      }
       const selected = flatHits[boundedActiveIndex];
       if (selected) {
         e.preventDefault();
@@ -403,9 +475,47 @@ export default function SearchOverlay({
           )}
 
           {loadState === "ready" && !query.trim() && (
-            <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
-              Type to search across posts, series and lessons.
-            </p>
+            <div className="flex flex-col gap-1">
+              <p className="px-3 pt-2 pb-1 text-xs text-[var(--ink-muted)]">
+                Type to search across posts, series and lessons.
+              </p>
+              <div className="px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--ink-faint)]">
+                Quick Actions
+              </div>
+              {QUICK_ACTIONS.map((action, idx) => {
+                const isActive = boundedActiveIndex === idx;
+                return (
+                  <button
+                    key={action.id}
+                    id={`search-hit-${idx}`}
+                    ref={(el) => {
+                      hitRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    data-active={isActive ? "true" : undefined}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => runQuickAction(action)}
+                    className={`w-full text-left px-3 py-2 rounded-lg transition-colors duration-100 cursor-pointer bg-none border-none flex items-center justify-between gap-3 ${
+                      isActive
+                        ? "bg-[var(--surface-sunken)] ring-1 ring-[var(--accent)]/40"
+                        : "hover:bg-[var(--surface-sunken)]"
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[13.5px] font-semibold text-[var(--ink-primary)] truncate">
+                        {action.label}
+                      </span>
+                      <span className="block text-[11.5px] text-[var(--ink-muted)] truncate mt-0.5">
+                        {action.description}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-faint)] shrink-0">
+                      {action.meta}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           {loadState === "ready" && empty && (
@@ -480,7 +590,7 @@ export default function SearchOverlay({
         aria-label="Search site"
         title="Search site (/ or Ctrl+K)"
         aria-haspopup="dialog"
-        className="bg-none border-none cursor-pointer p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors duration-150"
+        className="bg-none border-none cursor-pointer p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors duration-150 inline-flex items-center gap-1.5"
       >
         <svg
           aria-hidden
@@ -496,6 +606,12 @@ export default function SearchOverlay({
           <circle cx="11" cy="11" r="7" />
           <line x1="21" y1="21" x2="16.65" y2="16.65" />
         </svg>
+        <kbd
+          aria-hidden="true"
+          className="hidden lg:inline-flex items-center rounded border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ink-faint)]"
+        >
+          &#8984;K
+        </kbd>
       </button>
 
       {dialogContent && typeof document !== "undefined"
