@@ -33,6 +33,7 @@ export interface WeeklyDigestSendOptions {
   siteUrl?: string;
   subjectPrefix?: string;
   replyTo?: string;
+  editorNote?: string | null;
 }
 
 export interface PostEmailSendResult {
@@ -76,6 +77,7 @@ export async function sendWeeklyDigestEmail(
   const templateOpts = {
     recipientName: options.recipientName,
     siteUrl: options.siteUrl,
+    ...(options.editorNote ? { editorNote: options.editorNote } : {}),
   };
   const baseSubject = buildWeeklyDigestSubject(options.posts);
   const subject = options.subjectPrefix

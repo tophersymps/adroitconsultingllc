@@ -180,4 +180,20 @@ describe("DigestSubscribeCard", () => {
       screen.getByRole("button", { name: "Subscribe to weekly digest" }),
     ).not.toBeDisabled();
   });
+
+  it("supports the wider hub container when variant='hub' is passed", () => {
+    vi.stubGlobal("fetch", vi.fn());
+    useAuthMock.mockReturnValue({
+      user: null,
+      isLoading: false,
+      unavailable: false,
+      refresh: vi.fn(),
+    });
+
+    render(<DigestSubscribeCard variant="hub" />);
+    const region = screen.getByRole("region", {
+      name: "Weekly Field Notes digest",
+    });
+    expect(region).toHaveClass("max-w-[1100px]");
+  });
 });

@@ -23,6 +23,7 @@ export interface WeeklyDigestTemplateOptions {
   siteUrl?: string;
   now?: Date;
   previewTheme?: "light" | "dark";
+  editorNote?: string | null;
 }
 
 export function resolveSiteUrl(siteUrl?: string): string;

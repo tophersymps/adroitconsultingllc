@@ -223,6 +223,20 @@ describe("post-notifications URL and weekly digest builders", () => {
       { siteUrl: "https://adroit.io" },
     );
     expect(htmlWithJavascriptUri).not.toContain("javascript:");
+
+    const htmlWithNote = buildWeeklyDigestHtml([POST_ONE], SAMPLE_TOKEN, {
+      siteUrl: "https://adroit.io",
+      editorNote: "Testing <script>note</script> here.",
+    });
+    expect(htmlWithNote).toContain("Editor&apos;s Note");
+    expect(htmlWithNote).not.toContain("<script>note</script>");
+    expect(htmlWithNote).toContain("Testing &lt;script&gt;note&lt;/script&gt; here.");
+
+    const textWithNote = buildWeeklyDigestText([POST_ONE], SAMPLE_TOKEN, {
+      siteUrl: "https://adroit.io",
+      editorNote: "Quick note for Monday readers.",
+    });
+    expect(textWithNote).toContain("Editor's note:\nQuick note for Monday readers.");
   });
 });
 
@@ -285,6 +299,7 @@ describe("sendWeeklyDigestEmail", () => {
       recipientName: "Chris",
       unsubscribeToken: SAMPLE_TOKEN,
       siteUrl: "https://adroit.io",
+      editorNote: "Special dispatch note",
     });
 
     expect(result).toEqual({ sent: true, resendId: "re_digest_123" });
@@ -300,6 +315,8 @@ describe("sendWeeklyDigestEmail", () => {
     const body = JSON.parse(String(init.body));
     expect(body.from).toBe("Field Notes <notes@adroit.io>");
     expect(body.reply_to).toBe("contact@adroit.io");
+    expect(body.html).toContain("Special dispatch note");
+    expect(body.text).toContain("Special dispatch note");
     expect(body.to).toEqual(["reader@example.com"]);
     expect(body.subject).toBe(
       'Building Reliable <Agents> & "Workflows" (+1 more Field Note)',

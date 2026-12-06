@@ -277,4 +277,44 @@ describe("SearchOverlay — lazy index transport (ADR-220)", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.queryByRole("dialog", { name: "Site search" })).toBeNull();
   });
+
+  it("navigates highlighted search hits with ArrowDown, ArrowUp, and Enter and resets on query change", async () => {
+    const user = userEvent.setup();
+    render(<SearchOverlay />);
+    await openDialog();
+
+    const input = screen.getByRole("textbox", { name: "Search query" });
+    // "2026" matches DOCS[0], empty/all? Let's search "Agent" / "e" or mock docs with 2 matches:
+    // Use "t" which matches both "AI Strategy 2026" and "Agentic Patterns Path" ("Agentic Patterns Path", "prototypes").
+    await user.type(input, "t");
+    const firstBtn = await screen.findByRole("button", { name: /AI Strategy 2026/ });
+    const secondBtn = await screen.findByRole("button", {
+      name: /Agentic Patterns Path/,
+    });
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(firstBtn).toHaveAttribute("data-active", "true");
+    expect(input).toHaveAttribute("aria-activedescendant", firstBtn.id);
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(secondBtn).toHaveAttribute("data-active", "true");
+    expect(firstBtn).not.toHaveAttribute("data-active");
+
+    // ArrowUp steps back to first hit; ArrowUp again wraps to last hit.
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(firstBtn).toHaveAttribute("data-active", "true");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(secondBtn).toHaveAttribute("data-active", "true");
+
+    // Typing resets active highlight before pressing Enter.
+    await user.type(input, "r");
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(push).toHaveBeenCalledWith("/field-notes/ai-strategy-2026");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Site search" })).toBeNull(),
+    );
+  });
 });

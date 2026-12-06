@@ -29,6 +29,7 @@ interface AdminDigestData {
   activeSubscribers: number;
   verifiedActiveSubscribers: number;
   totalDeliveries: number;
+  eligibleRecipientsCount?: number | null;
   subscribers: SubscriberRow[];
   recentDeliveries: DeliverySummaryRow[];
   upcomingPosts: QueuedPostRow[];
@@ -55,14 +56,18 @@ export default function AdminEmailDigestPage() {
 
   const [previewTo, setPreviewTo] = useState("");
   const [previewDays, setPreviewDays] = useState(7);
+  const [editorNote, setEditorNote] = useState("");
+  const [debouncedNote, setDebouncedNote] = useState("");
   const [sending, setSending] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<"desktop" | "mobile">("desktop");
   const [previewTheme, setPreviewTheme] = useState<"light" | "dark">("light");
+  const [copiedHtml, setCopiedHtml] = useState(false);
   const [renderedPreview, setRenderedPreview] = useState<{
     days: number;
     theme: "light" | "dark";
+    note: string;
     postsCount: number;
     subject: string | null;
     html: string | null;
@@ -104,8 +109,18 @@ export default function AdminEmailDigestPage() {
   }, [refreshTick]);
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedNote(editorNote);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [editorNote]);
+
+  useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/admin/email/preview?days=${previewDays}&theme=${previewTheme}`, {
+    const noteParam = debouncedNote.trim()
+      ? `&note=${encodeURIComponent(debouncedNote.trim())}`
+      : "";
+    fetch(`/api/admin/email/preview?days=${previewDays}&theme=${previewTheme}${noteParam}`, {
       credentials: "same-origin",
       signal: controller.signal,
     })
@@ -121,6 +136,7 @@ export default function AdminEmailDigestPage() {
           setRenderedPreview({
             days: previewDays,
             theme: previewTheme,
+            note: debouncedNote,
             postsCount: 0,
             subject: null,
             html: null,
@@ -131,6 +147,7 @@ export default function AdminEmailDigestPage() {
         setRenderedPreview({
           days: previewDays,
           theme: previewTheme,
+          note: debouncedNote,
           postsCount: json.postsCount ?? 0,
           subject: json.subject ?? null,
           html: json.html ?? null,
@@ -142,6 +159,7 @@ export default function AdminEmailDigestPage() {
           setRenderedPreview({
             days: previewDays,
             theme: previewTheme,
+            note: debouncedNote,
             postsCount: 0,
             subject: null,
             html: null,
@@ -151,18 +169,30 @@ export default function AdminEmailDigestPage() {
       });
 
     return () => controller.abort();
-  }, [previewDays, previewTheme, refreshTick]);
+  }, [previewDays, previewTheme, debouncedNote, refreshTick]);
 
   const previewLoading =
     renderedPreview === null ||
     renderedPreview.days !== previewDays ||
-    renderedPreview.theme !== previewTheme;
+    renderedPreview.theme !== previewTheme ||
+    renderedPreview.note !== debouncedNote;
 
   function handleRefresh() {
     setLoading(true);
     setLoadError(null);
     setRenderedPreview(null);
     setRefreshTick((t) => t + 1);
+  }
+
+  async function handleCopyHtml() {
+    if (!renderedPreview?.html) return;
+    try {
+      await navigator.clipboard.writeText(renderedPreview.html);
+      setCopiedHtml(true);
+      setTimeout(() => setCopiedHtml(false), 2000);
+    } catch {
+      setCopiedHtml(false);
+    }
   }
 
   async function handleSendPreview(e: FormEvent) {
@@ -179,6 +209,7 @@ export default function AdminEmailDigestPage() {
         body: JSON.stringify({
           to: previewTo.trim() || undefined,
           days: previewDays,
+          editorNote: editorNote.trim() || undefined,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -254,7 +285,15 @@ export default function AdminEmailDigestPage() {
             {data ? data.upcomingPosts.length : "—"}
           </div>
           <div className="text-xs text-[var(--ink-faint)] mt-1">
-            Published in last 7 UTC days
+            {data && typeof data.eligibleRecipientsCount === "number"
+              ? data.eligibleRecipientsCount === 0
+                ? "Last 7 UTC days · All subscribers caught up"
+                : `Last 7 UTC days · ${data.eligibleRecipientsCount} ${
+                    data.eligibleRecipientsCount === 1
+                      ? "subscriber has"
+                      : "subscribers have"
+                  } unsent posts`
+              : "Published in last 7 UTC days"}
           </div>
         </div>
 
@@ -286,50 +325,70 @@ export default function AdminEmailDigestPage() {
           Sends one un-tracked <code className="text-[11px]">[Preview]</code> digest email via Resend without writing to <code className="text-[11px]">email_post_deliveries</code>.
         </p>
 
-        <form onSubmit={handleSendPreview} className="flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[220px]">
+        <form onSubmit={handleSendPreview} className="space-y-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[220px]">
+              <label
+                htmlFor="digest-preview-to"
+                className="block text-xs font-semibold text-[var(--ink-body)] mb-1"
+              >
+                Recipient email (optional)
+              </label>
+              <input
+                id="digest-preview-to"
+                type="email"
+                value={previewTo}
+                onChange={(e) => setPreviewTo(e.target.value)}
+                placeholder="Leave blank to use your signed-in admin email"
+                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)]"
+              />
+            </div>
+
+            <div className="w-36">
+              <label
+                htmlFor="digest-preview-days"
+                className="block text-xs font-semibold text-[var(--ink-body)] mb-1"
+              >
+                Window
+              </label>
+              <select
+                id="digest-preview-days"
+                value={previewDays}
+                onChange={(e) => setPreviewDays(Number(e.target.value))}
+                className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] px-3 py-2 text-sm text-[var(--ink-primary)]"
+              >
+                <option value={7}>Last 7 days</option>
+                <option value={14}>Last 14 days</option>
+                <option value={30}>Last 30 days</option>
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={sending}
+              className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
+            >
+              {sending ? "Sending..." : "Send Preview Email"}
+            </button>
+          </div>
+
+          <div>
             <label
-              htmlFor="digest-preview-to"
+              htmlFor="digest-preview-note"
               className="block text-xs font-semibold text-[var(--ink-body)] mb-1"
             >
-              Recipient email (optional)
+              Editor&apos;s note (optional, updates live preview below)
             </label>
-            <input
-              id="digest-preview-to"
-              type="email"
-              value={previewTo}
-              onChange={(e) => setPreviewTo(e.target.value)}
-              placeholder="Leave blank to use your signed-in admin email"
-              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)]"
+            <textarea
+              id="digest-preview-note"
+              rows={2}
+              maxLength={600}
+              value={editorNote}
+              onChange={(e) => setEditorNote(e.target.value)}
+              placeholder="Add an optional intro callout for this preview send..."
+              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] resize-y"
             />
           </div>
-
-          <div className="w-36">
-            <label
-              htmlFor="digest-preview-days"
-              className="block text-xs font-semibold text-[var(--ink-body)] mb-1"
-            >
-              Window
-            </label>
-            <select
-              id="digest-preview-days"
-              value={previewDays}
-              onChange={(e) => setPreviewDays(Number(e.target.value))}
-              className="w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-            >
-              <option value={7}>Last 7 days</option>
-              <option value={14}>Last 14 days</option>
-              <option value={30}>Last 30 days</option>
-            </select>
-          </div>
-
-          <button
-            type="submit"
-            disabled={sending}
-            className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
-          >
-            {sending ? "Sending..." : "Send Preview Email"}
-          </button>
         </form>
 
         {previewStatus ? (
@@ -369,6 +428,14 @@ export default function AdminEmailDigestPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyHtml}
+              disabled={!renderedPreview?.html || previewLoading}
+              className="px-3 py-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-card-soft)] disabled:opacity-50 cursor-pointer"
+            >
+              {copiedHtml ? "Copied HTML" : "Copy HTML"}
+            </button>
             <div
               role="group"
               aria-label="Preview color theme"

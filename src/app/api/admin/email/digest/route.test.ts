@@ -6,6 +6,7 @@ const { mocks } = vi.hoisted(() => ({
   mocks: {
     requireAdminApi: vi.fn(),
     getEmailDigestAdminSummary: vi.fn(),
+    listDigestRecipientsForPosts: vi.fn(),
     selectRecentPublishedPosts: vi.fn(),
   },
 }));
@@ -16,6 +17,7 @@ vi.mock("@/lib/admin", () => ({
 
 vi.mock("@/lib/db/service", () => ({
   getEmailDigestAdminSummary: mocks.getEmailDigestAdminSummary,
+  listDigestRecipientsForPosts: mocks.listDigestRecipientsForPosts,
 }));
 
 vi.mock("@/lib/post-notifications", () => ({
@@ -56,6 +58,10 @@ describe("GET /api/admin/email/digest", () => {
       },
       error: null,
     });
+    mocks.listDigestRecipientsForPosts.mockResolvedValue({
+      data: [{ user_id: "u1" }],
+      error: null,
+    });
     mocks.selectRecentPublishedPosts.mockReturnValue([
       {
         slug: "ai-strategy-2026",
@@ -76,6 +82,7 @@ describe("GET /api/admin/email/digest", () => {
         totalDeliveries: 6,
         subscribers: [],
         recentDeliveries: [],
+        eligibleRecipientsCount: 1,
         upcomingPosts: [
           {
             slug: "ai-strategy-2026",
@@ -87,6 +94,9 @@ describe("GET /api/admin/email/digest", () => {
         ],
       },
     });
+    expect(mocks.listDigestRecipientsForPosts).toHaveBeenCalledWith([
+      "ai-strategy-2026",
+    ]);
   });
 
   it("returns 500 when summary query fails", async () => {

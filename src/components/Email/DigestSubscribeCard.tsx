@@ -6,7 +6,17 @@ import { useAuth } from "@/lib/hooks/useAuth";
 
 type SubState = "loading" | "subscribed" | "unsubscribed";
 
-export default function DigestSubscribeCard() {
+export interface DigestSubscribeCardProps {
+  variant?: "article" | "hub";
+}
+
+export default function DigestSubscribeCard({
+  variant = "article",
+}: DigestSubscribeCardProps = {}) {
+  const wrapperClass =
+    variant === "hub"
+      ? "max-w-[1100px] mx-auto px-6 pb-12 print:hidden"
+      : "max-w-[720px] mx-auto px-6 pb-8 print:hidden";
   const { user, isLoading, unavailable } = useAuth();
   const [subState, setSubState] = useState<SubState>("loading");
   const [saving, setSaving] = useState(false);
@@ -82,7 +92,7 @@ export default function DigestSubscribeCard() {
     return (
       <section
         aria-label="Weekly Field Notes digest"
-        className="max-w-[720px] mx-auto px-6 pb-8 print:hidden"
+        className={wrapperClass}
       >
         <div className="bg-[var(--surface-card)] rounded-[20px] border border-[var(--border-default)] shadow-card p-6">
           <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[var(--accent)] uppercase tracking-[0.08em] mb-2">
@@ -115,7 +125,7 @@ export default function DigestSubscribeCard() {
     return (
       <section
         aria-label="Weekly Field Notes digest"
-        className="max-w-[720px] mx-auto px-6 pb-8 print:hidden"
+        className={wrapperClass}
       >
         <div className="bg-[var(--surface-card)] rounded-2xl border border-[var(--border-default)] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
           <div
@@ -152,7 +162,7 @@ export default function DigestSubscribeCard() {
   return (
     <section
       aria-label="Weekly Field Notes digest"
-      className="max-w-[720px] mx-auto px-6 pb-8 print:hidden"
+      className={wrapperClass}
     >
       <div className="bg-[var(--surface-card)] rounded-[20px] border border-[var(--border-default)] shadow-card p-6">
         <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[var(--accent)] uppercase tracking-[0.08em] mb-2">

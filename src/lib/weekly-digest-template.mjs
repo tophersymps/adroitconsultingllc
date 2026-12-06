@@ -373,10 +373,16 @@ function buildMetaRightHtml(post) {
   return `<span class="email-muted" style="font-family: SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace; font-size: 11px; color: #6B7280; vertical-align: middle;">${escapeHtml(parts.join(" · "))}</span>`;
 }
 
+function normalizeEditorNote(rawNote) {
+  if (typeof rawNote !== "string") return "";
+  return rawNote.trim().slice(0, 600);
+}
+
 export function buildWeeklyDigestText(posts, unsubscribeToken, opts) {
   const base = resolveSiteUrl(opts?.siteUrl);
   const issueDate = formatDigestIssueDate(posts, opts?.now);
   const totalMinutes = computeTotalReadMinutes(posts);
+  const cleanNote = normalizeEditorNote(opts?.editorNote);
   const unsubscribeUrl = buildUnsubscribeUrl(unsubscribeToken, base);
   const fieldNotesUrl = appendUtmParams(`${base}/field-notes`, issueDate.iso);
   const spotlight = resolveDigestAtlasSpotlight(posts);
@@ -399,6 +405,10 @@ export function buildWeeklyDigestText(posts, unsubscribeToken, opts) {
     intro,
     "",
   ];
+
+  if (cleanNote) {
+    lines.push("Editor's note:", cleanNote, "");
+  }
 
   posts.forEach((post, index) => {
     const postUrl = buildPostUrl(post.slug, base, issueDate.iso);
@@ -439,6 +449,33 @@ export function buildWeeklyDigestHtml(posts, unsubscribeToken, opts) {
   const settingsUrl = `${base}/settings`;
   const logoUrl = `${base}/adroit-logo-fullcolor-128.png`;
   const previewDark = opts?.previewTheme === "dark";
+  const cleanNote = normalizeEditorNote(opts?.editorNote);
+  const noteHtml = cleanNote
+    ? `
+          <!-- Editor's Note -->
+          <tr>
+            <td class="email-body-bg email-inner-pad" style="background-color: #FFFFFF; padding: 20px 32px 0 32px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="email-spotlight" style="border-collapse: separate; background-color: #FAFBFD; border: 1px solid #E5E7EB; border-left: 3px solid #C8102E; border-radius: 4px;">
+                <tr>
+                  <td style="padding: 14px 16px;">
+                    <div style="font-family: SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #C8102E; margin-bottom: 6px;">
+                      Editor&apos;s Note
+                    </div>
+                    ${cleanNote
+                      .split(/\r?\n+/)
+                      .map((p) => p.trim())
+                      .filter(Boolean)
+                      .map(
+                        (paragraph, pIdx, arr) =>
+                          `<p class="email-prose" style="margin: ${pIdx === arr.length - 1 ? "0" : "0 0 8px 0"}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.58; color: #374151;">${escapeHtml(paragraph)}</p>`,
+                      )
+                      .join("")}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>`
+    : "";
 
   const firstName = formatGreetingName(opts?.recipientName);
   const greeting = firstName ? `Hi ${escapeHtml(firstName)},` : "Hi there,";
@@ -669,6 +706,7 @@ export function buildWeeklyDigestHtml(posts, unsubscribeToken, opts) {
               </table>
             </td>
           </tr>
+          ${noteHtml}
           <!-- Stories -->
           <tr>
             <td class="email-body-bg email-inner-pad" style="background-color: #FFFFFF; padding: 0 32px;">
