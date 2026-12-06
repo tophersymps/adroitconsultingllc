@@ -59,8 +59,10 @@ export default function AdminEmailDigestPage() {
   const [previewStatus, setPreviewStatus] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<"desktop" | "mobile">("desktop");
+  const [previewTheme, setPreviewTheme] = useState<"light" | "dark">("light");
   const [renderedPreview, setRenderedPreview] = useState<{
     days: number;
+    theme: "light" | "dark";
     postsCount: number;
     subject: string | null;
     html: string | null;
@@ -103,7 +105,7 @@ export default function AdminEmailDigestPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/admin/email/preview?days=${previewDays}`, {
+    fetch(`/api/admin/email/preview?days=${previewDays}&theme=${previewTheme}`, {
       credentials: "same-origin",
       signal: controller.signal,
     })
@@ -118,6 +120,7 @@ export default function AdminEmailDigestPage() {
         if (!res.ok || !json.ok) {
           setRenderedPreview({
             days: previewDays,
+            theme: previewTheme,
             postsCount: 0,
             subject: null,
             html: null,
@@ -127,6 +130,7 @@ export default function AdminEmailDigestPage() {
         }
         setRenderedPreview({
           days: previewDays,
+          theme: previewTheme,
           postsCount: json.postsCount ?? 0,
           subject: json.subject ?? null,
           html: json.html ?? null,
@@ -137,6 +141,7 @@ export default function AdminEmailDigestPage() {
         if (!controller.signal.aborted) {
           setRenderedPreview({
             days: previewDays,
+            theme: previewTheme,
             postsCount: 0,
             subject: null,
             html: null,
@@ -146,10 +151,12 @@ export default function AdminEmailDigestPage() {
       });
 
     return () => controller.abort();
-  }, [previewDays, refreshTick]);
+  }, [previewDays, previewTheme, refreshTick]);
 
   const previewLoading =
-    renderedPreview === null || renderedPreview.days !== previewDays;
+    renderedPreview === null ||
+    renderedPreview.days !== previewDays ||
+    renderedPreview.theme !== previewTheme;
 
   function handleRefresh() {
     setLoading(true);
@@ -361,35 +368,67 @@ export default function AdminEmailDigestPage() {
                   : `Showing posts from the last ${previewDays} UTC days`}
             </p>
           </div>
-          <div
-            role="group"
-            aria-label="Preview viewport width"
-            className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] p-0.5"
-          >
-            <button
-              type="button"
-              onClick={() => setPreviewWidth("desktop")}
-              aria-pressed={previewWidth === "desktop"}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                previewWidth === "desktop"
-                  ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
-                  : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Preview color theme"
+              className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] p-0.5"
             >
-              Desktop (600px)
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewWidth("mobile")}
-              aria-pressed={previewWidth === "mobile"}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                previewWidth === "mobile"
-                  ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
-                  : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-              }`}
+              <button
+                type="button"
+                onClick={() => setPreviewTheme("light")}
+                aria-pressed={previewTheme === "light"}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  previewTheme === "light"
+                    ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                Light
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewTheme("dark")}
+                aria-pressed={previewTheme === "dark"}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  previewTheme === "dark"
+                    ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                Dark
+              </button>
+            </div>
+            <div
+              role="group"
+              aria-label="Preview viewport width"
+              className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] p-0.5"
             >
-              Mobile (375px)
-            </button>
+              <button
+                type="button"
+                onClick={() => setPreviewWidth("desktop")}
+                aria-pressed={previewWidth === "desktop"}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  previewWidth === "desktop"
+                    ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                Desktop (600px)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewWidth("mobile")}
+                aria-pressed={previewWidth === "mobile"}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  previewWidth === "mobile"
+                    ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
+                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                Mobile (375px)
+              </button>
+            </div>
           </div>
         </div>
 
@@ -413,9 +452,11 @@ export default function AdminEmailDigestPage() {
               style={{
                 width: previewWidth === "mobile" ? "375px" : "640px",
                 maxWidth: "100%",
-                height: "760px",
+                height: "820px",
               }}
-              className="rounded-lg border border-[var(--border-default)] bg-white transition-all duration-200"
+              className={`rounded-lg border border-[var(--border-default)] transition-all duration-200 ${
+                previewTheme === "dark" ? "bg-[#090F1A]" : "bg-white"
+              }`}
             />
           </div>
         ) : (

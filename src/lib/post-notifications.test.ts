@@ -8,6 +8,7 @@ import {
   buildWeeklyDigestSubject,
   buildWeeklyDigestText,
   buildWeeklyDigestHtml,
+  resolveDigestAtlasSpotlight,
   sendWeeklyDigestEmail,
   type PostNotificationPayload,
 } from "./post-notifications";
@@ -77,31 +78,57 @@ describe("post-notifications URL and weekly digest builders", () => {
     );
   });
 
-  it("formats singular and plural weekly digest subjects", () => {
+  it("formats lead-story single, multi-post, and truncated weekly digest subjects", () => {
     expect(buildWeeklyDigestSubject([POST_ONE])).toBe(
-      'Adroit Field Notes Weekly: Building Reliable <Agents> & "Workflows"',
+      'Adroit Field Notes: Building Reliable <Agents> & "Workflows"',
     );
     expect(buildWeeklyDigestSubject([POST_ONE, POST_TWO])).toBe(
-      "Adroit Field Notes Weekly (2 new posts)",
+      'Building Reliable <Agents> & "Workflows" (+1 more Field Note)',
     );
+    expect(buildWeeklyDigestSubject([POST_ONE, POST_TWO, POST_ONE])).toBe(
+      'Building Reliable <Agents> & "Workflows" (+2 more Field Notes)',
+    );
+    const longPost: PostNotificationPayload = {
+      ...POST_ONE,
+      title:
+        "Architecture Decisions for Multi-Agent Control Planes Across Distributed Enterprise Workloads",
+    };
+    const longSubject = buildWeeklyDigestSubject([longPost, POST_TWO]);
+    expect(longSubject).toMatch(/^.+\.\.\. \(\+1 more Field Note\)$/);
+    expect(longSubject.length).toBeLessThan(95);
   });
 
-  it("builds plain text digest with greeting, numbered posts, and unsubscribe link", () => {
+  it("matches lead post topic to a publicly launched Atlas course spotlight (never stealth courses)", () => {
+    expect(resolveDigestAtlasSpotlight([POST_TWO]).slug).toBe("salesforce-architect");
+    expect(
+      resolveDigestAtlasSpotlight([
+        { ...POST_TWO, category: "Salesforce", tags: ["Agentforce"] },
+      ]).slug,
+    ).toBe("sf-agentforce-specialist");
+    expect(resolveDigestAtlasSpotlight([POST_ONE]).slug).toBe("agentic-ai");
+  });
+
+  it("builds plain text digest with issue date, reading time, UTMs, Atlas spotlight, and reply prompt", () => {
     const text = buildWeeklyDigestText([POST_ONE, POST_TWO], SAMPLE_TOKEN, {
       recipientName: "Ada Lovelace",
       siteUrl: "https://adroit.io",
+      now: new Date("2026-12-06T14:00:00Z"),
     });
 
+    expect(text).toContain("DEC 6, 2026");
     expect(text).toContain("Hi Ada,");
     expect(text).toContain("2 new Field Notes published this week");
+    expect(text).toContain("~15 min total read");
     expect(text).toContain(`1. ${POST_ONE.title}`);
     expect(text).toContain(
-      "Read: https://adroit.io/field-notes/agentic-architecture-2026",
+      "Read: https://adroit.io/field-notes/agentic-architecture-2026?utm_source=weekly-digest&utm_medium=email&utm_campaign=2026-12-06",
     );
     expect(text).toContain(`2. ${POST_TWO.title}`);
     expect(text).toContain(
-      "Read: https://adroit.io/field-notes/salesforce-write-api-failure-modes-2026",
+      "Read: https://adroit.io/field-notes/salesforce-write-api-failure-modes-2026?utm_source=weekly-digest&utm_medium=email&utm_campaign=2026-12-06",
     );
+    expect(text).toContain("From Adroit Atlas (90 lessons): Agentic AI Implementation Path");
+    expect(text).toContain("Have a question on any of these? Hit reply");
     expect(text).toContain(
       `Unsubscribe from weekly digest emails: https://adroit.io/unsubscribe?token=${SAMPLE_TOKEN}`,
     );
@@ -122,43 +149,64 @@ describe("post-notifications URL and weekly digest builders", () => {
       "How to design deterministic gates &lt;without&gt; blocking velocity.",
     );
     expect(html).toContain(
-      'href="https://adroit.io/field-notes/agentic-architecture-2026"',
+      'href="https://adroit.io/field-notes/agentic-architecture-2026?utm_source=weekly-digest&amp;utm_medium=email&amp;utm_campaign=2026-12-04"',
     );
     expect(html).toContain(
-      'href="https://adroit.io/field-notes/salesforce-write-api-failure-modes-2026"',
+      'href="https://adroit.io/field-notes/salesforce-write-api-failure-modes-2026?utm_source=weekly-digest&amp;utm_medium=email&amp;utm_campaign=2026-12-04"',
     );
     expect(html).toContain(
       `href="https://adroit.io/unsubscribe?token=${SAMPLE_TOKEN}"`,
     );
   });
 
-  it("renders editorial Adroit brand styling, logo, dark-mode CSS, preheader, and safe lead cover image", () => {
+  it("renders editorial Adroit brand styling, MSO hardening, UTMs, Atlas spotlight, thumbnails, and dark preview mode", () => {
     const htmlWithCover = buildWeeklyDigestHtml(
       [
         { ...POST_ONE, ogImage: "/banners/state-of-the-stack-december-2026-og.jpg" },
-        POST_TWO,
+        { ...POST_TWO, ogImage: "/banners/write-api-og.png" },
       ],
       SAMPLE_TOKEN,
       {
         recipientName: "Ada Lovelace",
         siteUrl: "https://adroit.io",
+        now: new Date("2026-12-06T14:00:00Z"),
       },
     );
 
     expect(htmlWithCover).toContain("<!DOCTYPE html>");
+    expect(htmlWithCover).toContain("<!--[if mso]>");
+    expect(htmlWithCover).toContain('bgcolor="#0B1D3A"');
     expect(htmlWithCover).toContain("#0B1D3A");
     expect(htmlWithCover).toContain("#C8102E");
     expect(htmlWithCover).not.toContain("#2563eb");
     expect(htmlWithCover).toContain(
       'src="https://adroit.io/adroit-logo-fullcolor-128.png"',
     );
+    expect(htmlWithCover).toContain("DEC 6, 2026 &middot; 2 NOTES");
+    expect(htmlWithCover).toContain("~15 min total read.");
     expect(htmlWithCover).toContain("prefers-color-scheme: dark");
+    expect(htmlWithCover).toContain("email-masthead-meta");
     expect(htmlWithCover).toContain("01 &middot; Lead");
     expect(htmlWithCover).toContain("02");
-    expect(htmlWithCover).toContain("Explore Adroit Atlas");
+    expect(htmlWithCover).toContain("From Adroit Atlas &middot; Recommended Path");
+    expect(htmlWithCover).toContain("Agentic AI Implementation Path");
+    expect(htmlWithCover).toContain(
+      "https://adroit.io/atlas/agentic-ai?utm_source=weekly-digest&amp;utm_medium=email&amp;utm_campaign=2026-12-06",
+    );
     expect(htmlWithCover).toContain(
       'src="https://adroit.io/banners/state-of-the-stack-december-2026-og.jpg"',
     );
+    expect(htmlWithCover).toContain(
+      'src="https://adroit.io/banners/write-api-og.png"',
+    );
+    expect(htmlWithCover).toContain("Have a question on any of these? Hit reply");
+
+    const darkPreviewHtml = buildWeeklyDigestHtml([POST_ONE], SAMPLE_TOKEN, {
+      siteUrl: "https://adroit.io",
+      previewTheme: "dark",
+    });
+    expect(darkPreviewHtml).toContain('<meta name="color-scheme" content="dark" />');
+    expect(darkPreviewHtml).toContain('background-color: #090F1A;');
 
     const htmlWithUnsafeOrWebpCover = buildWeeklyDigestHtml(
       [
@@ -251,8 +299,11 @@ describe("sendWeeklyDigestEmail", () => {
 
     const body = JSON.parse(String(init.body));
     expect(body.from).toBe("Field Notes <notes@adroit.io>");
+    expect(body.reply_to).toBe("contact@adroit.io");
     expect(body.to).toEqual(["reader@example.com"]);
-    expect(body.subject).toBe("Adroit Field Notes Weekly (2 new posts)");
+    expect(body.subject).toBe(
+      'Building Reliable <Agents> & "Workflows" (+1 more Field Note)',
+    );
     expect(body.headers).toEqual({
       "List-Unsubscribe": `<https://adroit.io/api/email/unsubscribe?token=${SAMPLE_TOKEN}>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
