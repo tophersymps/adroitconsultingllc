@@ -187,8 +187,21 @@ describe("Header disclosure Escape-close + focus management (t_befe5aac F1)", ()
     // Tab from the open trigger moves focus forward onto the first disclosure link.
     await user.tab();
     expect(screen.getByRole("link", { name: "Salesforce Platform Strategy" })).toHaveFocus();
+    expect(
+      screen.getByRole("link", { name: "Architecture Blueprints" }),
+    ).toHaveAttribute("href", "/blueprints");
     // Toggling the trigger again keeps aria-expanded accurate.
     await user.click(services);
     expect(services).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("includes Architecture Blueprints in the mobile drawer navigation", async () => {
+    const user = userEvent.setup();
+    renderHeader();
+    await user.click(screen.getByRole("button", { name: "Toggle menu" }));
+    const drawer = screen.getByRole("navigation", { name: "Mobile" });
+    expect(
+      within(drawer).getByRole("link", { name: "Architecture Blueprints" }),
+    ).toHaveAttribute("href", "/blueprints");
   });
 });

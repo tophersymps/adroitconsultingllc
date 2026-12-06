@@ -2,6 +2,10 @@
 
 import { useState, type FormEvent } from "react";
 import type { BlueprintDefinition } from "@/lib/blueprints";
+import {
+  trackBlueprintDownload,
+  trackBlueprintEmailRequest,
+} from "@/lib/analytics";
 
 type Props = {
   blueprint: BlueprintDefinition;
@@ -45,6 +49,7 @@ export default function BlueprintDownloadCard({ blueprint }: Props) {
         );
         return;
       }
+      trackBlueprintEmailRequest({ slug: blueprint.slug });
       setResult({
         emailed: json.emailed === true,
         downloadUrl: json.downloadUrl || blueprint.pdfPath,
@@ -84,6 +89,12 @@ export default function BlueprintDownloadCard({ blueprint }: Props) {
               target="_blank"
               rel="noopener noreferrer"
               download
+              onClick={() =>
+                trackBlueprintDownload({
+                  slug: blueprint.slug,
+                  source: "email-confirm",
+                })
+              }
               className="inline-flex items-center justify-center rounded-lg bg-[var(--accent-band)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-band-on)] hover:bg-[var(--accent-band-hover)] transition-colors no-underline"
             >
               Download PDF ({blueprint.pages} pages) &rarr;
@@ -154,6 +165,12 @@ export default function BlueprintDownloadCard({ blueprint }: Props) {
             target="_blank"
             rel="noopener noreferrer"
             download
+            onClick={() =>
+              trackBlueprintDownload({
+                slug: blueprint.slug,
+                source: "direct",
+              })
+            }
             className="font-semibold text-[var(--ink-icon-chip)] underline underline-offset-2 hover:text-[var(--accent-band)]"
           >
             download the PDF directly

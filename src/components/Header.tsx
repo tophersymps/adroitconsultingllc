@@ -45,7 +45,9 @@ export default function Header() {
   }
 
   const serviceActive = (href: string) =>
-    pathname === href || (pathname === "/platform-strategy" && href === "/platform-strategy");
+    pathname === href ||
+    (pathname === "/platform-strategy" && href === "/platform-strategy") ||
+    (href === "/blueprints" && pathname.startsWith("/blueprints/"));
 
   const isActive = (href: SiteRoute) =>
     href === "/" ? isHome : href === "/atlas" ? isLearnActive : pathname === href;
@@ -133,6 +135,15 @@ export default function Header() {
                           {s.label}
                         </Link>
                       ))}
+                      <div className="my-1 border-t border-[var(--border-subtle)]" />
+                      <Link
+                        href="/blueprints"
+                        aria-current={serviceActive("/blueprints") ? "page" : undefined}
+                        onClick={() => setServicesOpen(false)}
+                        className="rounded-md px-3 py-2 text-sm font-medium text-[var(--ink-body)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                      >
+                        Architecture Blueprints
+                      </Link>
                     </div>
                   </div>
                 )}
@@ -222,6 +233,14 @@ export default function Header() {
                     {s.label}
                   </Link>
                 ))}
+                <Link
+                  href="/blueprints"
+                  aria-current={serviceActive("/blueprints") ? "page" : undefined}
+                  className="pl-3 text-[var(--ink-muted)] text-sm font-medium py-1 no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                  onClick={() => setMobileOpen(false)}
+                >
+                  Architecture Blueprints
+                </Link>
               </div>
             ) : (
               <Link

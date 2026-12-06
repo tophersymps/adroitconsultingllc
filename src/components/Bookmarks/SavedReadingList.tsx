@@ -1,10 +1,11 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   getBookmarksSnapshot,
   getServerBookmarksSnapshot,
+  hydrateBookmarksFromServer,
   removeBookmark,
   subscribeBookmarks,
 } from "@/lib/bookmarks";
@@ -16,10 +17,14 @@ export default function SavedReadingList() {
     getServerBookmarksSnapshot,
   );
 
+  useEffect(() => {
+    void hydrateBookmarksFromServer();
+  }, []);
+
   if (items.length === 0) {
     return (
       <p className="text-sm text-[var(--ink-muted)]">
-        No saved Field Notes or Atlas lessons yet. Click <strong>Save</strong> on any article or lesson to build a review queue in this browser.
+        No saved Field Notes or Atlas lessons yet. Click <strong>Save</strong> on any article or lesson to build a reading queue synced across devices when signed in.
       </p>
     );
   }
