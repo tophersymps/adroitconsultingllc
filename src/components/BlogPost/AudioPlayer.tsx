@@ -25,10 +25,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link";
 import { useAuth } from "@/lib/hooks/useAuth";
 import {
-  alignSegmentsToBlocks,
+  activeChapterIndex,
   activeSegmentIndex,
+  alignSegmentsToBlocks,
+  extractAudioChapters,
+  formatChapterTime,
   targetScrollYForBlock,
   type AlignedBlock,
+  type AudioChapter,
   type SegmentTiming,
 } from "@/lib/audio-scroll";
 
@@ -105,6 +109,9 @@ export default function AudioPlayer({ slug, hasAudio, label = "article", trailin
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [speed, setSpeed] = useState<number>(1);
   const [timings, setTimings] = useState<SegmentTiming[] | null>(null);
+  const [chapters, setChapters] = useState<Array<AudioChapter & { el: HTMLElement }>>([]);
+  const [chaptersOpen, setChaptersOpen] = useState<boolean>(false);
+  const [activeChapterIdx, setActiveChapterIdx] = useState<number>(-1);
   const [following, setFollowing] = useState<boolean>(false);
   const [pinned, setPinned] = useState<boolean>(false);
   const lastScrollBlockRef = useRef<number | null>(null);
@@ -260,6 +267,30 @@ export default function AudioPlayer({ slug, hasAudio, label = "article", trailin
     };
   }, [user, slug]);
 
+  // Derive H2/H3 audio chapters once timings load for jump navigation & section sync.
+  useEffect(() => {
+    if (!timings || timings.length === 0) {
+      const reset = setTimeout(() => {
+        setChapters([]);
+        setActiveChapterIdx(-1);
+      }, 0);
+      return () => clearTimeout(reset);
+    }
+    const timer = setTimeout(() => {
+      const blocks = articleBlocks();
+      const derived = extractAudioChapters(
+        timings,
+        blocks.map((b) => ({ text: b.text, tagName: b.el.tagName })),
+      ).map((ch) => ({
+        ...ch,
+        el: blocks[ch.blockIndex].el,
+      }));
+      setChapters(derived);
+      setActiveChapterIdx(derived.length > 0 ? 0 : -1);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [timings, slug]);
+
   // Sync playbackRate whenever the selected speed changes.
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = speed;
@@ -405,17 +436,57 @@ export default function AudioPlayer({ slug, hasAudio, label = "article", trailin
     return out;
   }
 
+  function jumpToChapter(chapter: AudioChapter & { el: HTMLElement }) {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = chapter.startSec;
+    setActiveChapterIdx(chapter.index);
+    const playPromise = audio.play?.();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {});
+    }
+    try {
+      const rect = chapter.el.getBoundingClientRect();
+      const blockDocTop = rect.top + (window.scrollY ?? 0);
+      const { playerH, headerH } = measureBand();
+      const top = targetScrollYForBlock(
+        Math.max(0, blockDocTop),
+        playerH,
+        headerH,
+        12,
+      );
+      lastScrollBlockRef.current = chapter.blockIndex;
+      lastProgrammaticTargetRef.current = top;
+      beginProgrammaticScroll();
+      let reduce = false;
+      try {
+        reduce = window.matchMedia?.(REDUCED_MOTION_QUERY)?.matches ?? false;
+      } catch {
+        reduce = false;
+      }
+      window.scrollTo?.({ top, behavior: reduce ? "auto" : "smooth" });
+    } catch {
+      // non-fatal
+    }
+  }
+
   function handleTimeUpdate() {
     // `timeupdate` only fires while the media is actually advancing during
     // playback, so there is no need for a paused check here (and jsdom's
     // readonly `paused` is always true, which would silently break tests).
     const audio = audioRef.current;
-    if (!audio || !following) return;
-    if (!timings || timings.length === 0) return;
+    if (!audio || !timings || timings.length === 0) return;
+
+    const currentTime = Number(audio.currentTime || 0);
+    if (chapters.length > 0) {
+      const nextChapter = activeChapterIndex(chapters, currentTime);
+      setActiveChapterIdx((prev) => (prev === nextChapter ? prev : nextChapter));
+    }
+
+    if (!following) return;
 
     let top = 0;
     try {
-      const currentTime = Number(audio.currentTime || 0);
       const segIdx = activeSegmentIndex(timings, currentTime);
       if (segIdx < 0) return;
 
@@ -528,6 +599,16 @@ export default function AudioPlayer({ slug, hasAudio, label = "article", trailin
             <span>Follow along</span>
           </label>
         )}
+        {chapters.length >= 2 && (
+          <button
+            type="button"
+            onClick={() => setChaptersOpen((o) => !o)}
+            aria-expanded={chaptersOpen}
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-700 hover:border-navy hover:text-navy dark:border-[var(--border-default)] dark:bg-[var(--surface-sunken)] dark:text-[var(--ink-primary)] cursor-pointer transition-colors"
+          >
+            <span>Chapters ({chapters.length})</span>
+          </button>
+        )}
         <label className="ab-speed flex items-center gap-2 text-xs text-gray-500 dark:text-[var(--ink-muted)]">
           <span className="sfl">Speed</span>
           <select
@@ -554,6 +635,34 @@ export default function AudioPlayer({ slug, hasAudio, label = "article", trailin
         src={`/api/audio/${slug}`}
         onTimeUpdate={handleTimeUpdate}
       />
+      {chaptersOpen && chapters.length >= 2 && (
+        <nav
+          aria-label="Audio chapters"
+          className="mt-3 border-t border-gray-100 dark:border-[var(--border-subtle)] pt-3 max-h-56 overflow-y-auto flex flex-col gap-1"
+        >
+          {chapters.map((ch) => {
+            const isActive = activeChapterIdx === ch.index;
+            return (
+              <button
+                key={`${ch.blockIndex}-${ch.segmentIndex}`}
+                type="button"
+                aria-current={isActive ? "true" : undefined}
+                onClick={() => jumpToChapter(ch)}
+                className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                  isActive
+                    ? "bg-navy/10 font-semibold text-navy dark:bg-[var(--accent)]/15 dark:text-[var(--ink-primary)]"
+                    : "text-gray-600 hover:bg-gray-50 hover:text-navy dark:text-[var(--ink-muted)] dark:hover:bg-[var(--surface-sunken)] dark:hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                <span className="truncate">{ch.heading}</span>
+                <span className="flex-shrink-0 font-mono text-[11px] opacity-75">
+                  {formatChapterTime(ch.startSec)}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }

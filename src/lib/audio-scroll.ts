@@ -156,3 +156,80 @@ export function targetScrollYForBlock(
   const band = playerHeightPx + headerHeightPx + gapPx;
   return Math.max(0, blockTopPx - band);
 }
+
+/** Input block descriptor for pure chapter extraction (`tagName` = "H2" | "H3" | etc.). */
+export interface ChapterBlockInput {
+  text: string;
+  tagName: string;
+}
+
+/** Navigational audio chapter bound to an article H2/H3 section heading. */
+export interface AudioChapter {
+  index: number;
+  heading: string;
+  startSec: number;
+  segmentIndex: number;
+  blockIndex: number;
+}
+
+/** Format seconds into `m:ss` (clamping negative inputs to `0:00`). */
+export function formatChapterTime(sec: number): string {
+  const safe = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 0;
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${mins}:${String(rem).padStart(2, "0")}`;
+}
+
+/**
+ * Derive clickable H2/H3 audio chapters by aligning spoken segments to article
+ * blocks and keeping the earliest segment matching each unique heading block.
+ */
+export function extractAudioChapters(
+  segments: readonly SegmentTiming[],
+  blocks: readonly ChapterBlockInput[],
+): AudioChapter[] {
+  if (segments.length === 0 || blocks.length === 0) return [];
+  const aligned = alignSegmentsToBlocks(
+    segments,
+    blocks.map((b) => b.text),
+  );
+  const seenBlocks = new Set<number>();
+  const chapters: AudioChapter[] = [];
+
+  for (let segIdx = 0; segIdx < aligned.length; segIdx++) {
+    const match = aligned[segIdx];
+    if (!match || seenBlocks.has(match.blockIndex)) continue;
+    const block = blocks[match.blockIndex];
+    if (!block) continue;
+    const tag = block.tagName.toUpperCase();
+    if (tag !== "H2" && tag !== "H3") continue;
+    seenBlocks.add(match.blockIndex);
+    chapters.push({
+      index: chapters.length,
+      heading: block.text,
+      startSec: segments[segIdx].startSec,
+      segmentIndex: segIdx,
+      blockIndex: match.blockIndex,
+    });
+  }
+
+  return chapters;
+}
+
+/**
+ * Return the active chapter index for `currentTimeSec`, defined as the last
+ * chapter whose `startSec <= currentTimeSec` (or `-1` if no chapters exist).
+ */
+export function activeChapterIndex(
+  chapters: readonly Pick<AudioChapter, "startSec">[],
+  currentTimeSec: number,
+): number {
+  if (chapters.length === 0) return -1;
+  const t = Math.max(0, currentTimeSec);
+  let active = 0;
+  for (let i = 0; i < chapters.length; i++) {
+    if (t >= chapters[i].startSec) active = i;
+    else break;
+  }
+  return active;
+}

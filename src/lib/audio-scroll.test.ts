@@ -12,6 +12,9 @@ import {
   alignSegmentsToBlocks,
   activeSegmentIndex,
   targetScrollYForBlock,
+  formatChapterTime,
+  extractAudioChapters,
+  activeChapterIndex,
   type SegmentTiming,
 } from "./audio-scroll";
 
@@ -89,5 +92,43 @@ describe("targetScrollYForBlock", () => {
     // is scrolled to (blockTop - playerBottom), aligning the block under it.
     expect(targetScrollYForBlock(300, 120, 64, 12)).toBe(300 - (120 + 64 + 12));
     expect(targetScrollYForBlock(64, 120, 64, 12)).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("audio chapter helpers", () => {
+  it("formats seconds cleanly into m:ss timestamps", () => {
+    expect(formatChapterTime(-5)).toBe("0:00");
+    expect(formatChapterTime(9)).toBe("0:09");
+    expect(formatChapterTime(125.9)).toBe("2:05");
+  });
+
+  it("extracts H2 and H3 chapters with earliest aligned start timestamps", () => {
+    const segs: SegmentTiming[] = [
+      { text: "Section: Overview.", startSec: 0, endSec: 4 },
+      { text: "First body sentence.", startSec: 4, endSec: 9 },
+      { text: "Deep Dive Architecture", startSec: 9, endSec: 12 },
+      { text: "More details under deep dive.", startSec: 12, endSec: 18 },
+      { text: "Next Steps", startSec: 18, endSec: 22 },
+    ];
+    const blocks = [
+      { text: "Overview", tagName: "H2" },
+      { text: "First body sentence.", tagName: "P" },
+      { text: "Deep Dive Architecture", tagName: "H3" },
+      { text: "More details under deep dive.", tagName: "P" },
+      { text: "Next Steps", tagName: "H2" },
+    ];
+
+    const chapters = extractAudioChapters(segs, blocks);
+    expect(chapters).toEqual([
+      { index: 0, heading: "Overview", startSec: 0, segmentIndex: 0, blockIndex: 0 },
+      { index: 1, heading: "Deep Dive Architecture", startSec: 9, segmentIndex: 2, blockIndex: 2 },
+      { index: 2, heading: "Next Steps", startSec: 18, segmentIndex: 4, blockIndex: 4 },
+    ]);
+
+    expect(activeChapterIndex(chapters, 0)).toBe(0);
+    expect(activeChapterIndex(chapters, 8.9)).toBe(0);
+    expect(activeChapterIndex(chapters, 12)).toBe(1);
+    expect(activeChapterIndex(chapters, 99)).toBe(2);
+    expect(activeChapterIndex([], 5)).toBe(-1);
   });
 });
