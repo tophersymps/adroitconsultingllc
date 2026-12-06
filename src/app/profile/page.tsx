@@ -13,6 +13,7 @@ import Footer from "@/components/Footer";
 import ChangePasswordSection from "@/components/Profile/ChangePasswordSection";
 import ProfileForm from "@/components/Profile/ProfileForm";
 import CertificateSection from "@/components/Profile/CertificateSection";
+import SavedReadingList from "@/components/Bookmarks/SavedReadingList";
 import LockedSkyTeaser from "@/components/Constellations/LockedSkyTeaser";
 import FullSkySection from "@/components/Constellations/FullSkySection";
 import { getSupabaseServerClient } from "@/lib/db/server";
@@ -135,6 +136,16 @@ export default async function ProfilePage() {
               </div>
               <ProfileForm />
             </div>
+          </div>
+
+          {/* Saved for review (Bookmarks) */}
+          <div className="bg-[var(--surface-card)] rounded-[20px] border border-[var(--border-default)] shadow-card p-8 mb-6">
+            <div className="flex items-center justify-between mb-4">
+              <div className="font-mono text-[11px] font-bold text-[var(--accent)] uppercase tracking-[0.08em]">
+                Saved for review
+              </div>
+            </div>
+            <SavedReadingList />
           </div>
 
           {/* My certificates (WS-5) */}

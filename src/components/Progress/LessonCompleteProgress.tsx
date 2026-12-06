@@ -8,6 +8,7 @@
 
 import { useLessonProgress } from "@/lib/hooks/useLessonProgress";
 import ProgressIndicator from "@/components/Progress/ProgressIndicator";
+import BookmarkButton from "@/components/Bookmarks/BookmarkButton";
 
 interface LessonCompleteProgressProps {
   lessonSlug: string;
@@ -28,11 +29,16 @@ export default function LessonCompleteProgress({
   }
 
   return (
-    <ProgressIndicator
-      current={isCompleted ? 1 : 0}
-      total={1}
-      label={isCompleted ? "Complete" : uncompleteLabel}
-      showPercent={false}
-    />
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex-1 min-w-[200px]">
+        <ProgressIndicator
+          current={isCompleted ? 1 : 0}
+          total={1}
+          label={isCompleted ? "Complete" : uncompleteLabel}
+          showPercent={false}
+        />
+      </div>
+      <BookmarkButton id={`lesson/${lessonSlug}`} kind="lesson" compact />
+    </div>
   );
 }

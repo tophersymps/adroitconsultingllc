@@ -6,6 +6,7 @@
 "use client";
 
 import { useReadProgress } from "@/lib/hooks/useReadProgress";
+import BookmarkButton from "@/components/Bookmarks/BookmarkButton";
 
 interface MarkAsReadProps {
   slug: string;
@@ -26,7 +27,7 @@ export default function MarkAsRead({
 
   const actionText = isRead ? "Marked as read" : "Mark as read";
 
-  return (
+  const button = (
     <button
       onClick={markAsRead}
       disabled={isLoading}
@@ -65,5 +66,19 @@ export default function MarkAsRead({
       </svg>
       {showLabel && <span>{isRead ? "Read" : "Mark as read"}</span>}
     </button>
+  );
+
+  if (!showLabel) {
+    return button;
+  }
+
+  return (
+    <div className="inline-flex flex-wrap items-center gap-2">
+      {button}
+      <BookmarkButton
+        id={slug}
+        kind={contentType === "lesson" ? "lesson" : "post"}
+      />
+    </div>
   );
 }
