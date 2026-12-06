@@ -2,6 +2,68 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### Overhaul company marketing pages and launch executive blueprint PDFs (feat/company-pages-client-conversion)
+
+**What** - Upgraded the public company conversion funnel across `/` (`src/app/page.tsx`), `/platform-strategy`, `/operational-intelligence`, `/digital-experience`, and `/contact`, and added `/blueprints/[slug]` plus `/api/blueprints/request` backed by three 3-page PDF playbooks in `public/resources/`. Added a 3-step `How We Work` progression and `Field Notes & Architecture Playbooks` proof section to the homepage while removing the `Principal-Led Delivery` card, added `<TriggersSection />`, `<StarterEngagementCard />`, `<ProofOfCraftSection />`, and `<ServiceFaqSection />` across all three service pages, wired `?service=` pre-selection into `/contact`, built `BlueprintDownloadCard` with an optional 1-field work-email gate alongside an ungated direct PDF download option, and authored `scripts/generate-blueprints.mjs` to produce executive 3-page PDFs with inline SVG architecture diagrams, scoring worksheets, failure-mode mitigations, and 2-week diagnostic scopes.
+
+**Why** - Early prospective clients visiting the company pages lacked concrete triggers, bounded starter engagements, domain-matched technical proof from Field Notes and public Atlas courses, buyer FAQs, and download-ready architectural artifacts. Giving visitors an optional 1-field email option with an honest ungated window-shopping path captures high-intent leads without forcing artificial friction.
+
+**Verified** - Ran `npx vitest run src/app/contact/page.test.tsx src/lib/marketing-proof.test.ts src/app/api/blueprints/request/route.test.ts src/components/Marketing/BlueprintDownloadCard.test.tsx` (4 files, 14 tests passed), `npx tsc --noEmit` (passed), `npm run lint` (passed), `npm run build` (compiled and generated 1442 static pages with `/`, `/platform-strategy`, `/operational-intelligence`, `/digital-experience`, and `/contact` static and `/blueprints/[slug]` statically generated for all 3 slugs), and `node scripts/generate-blueprints.mjs` (generated all three 3-page `%PDF-` artifacts, visually inspected page by page).
+
+**Known Issues** - None.
+
+### Field Notes Hub Digest Signup, Search Arrow-Key Navigation, and Admin Email Tools
+
+**What** - Added `variant="hub"` on `DigestSubscribeCard` and mounted it on the `/field-notes` listing page, added `ArrowDown`, `ArrowUp`, and `Enter` result selection with `aria-activedescendant` and a shortcut footer in `SearchOverlay`, added optional `editorNote` support to `weekly-digest-template.mjs`, `post-notifications.ts`, and `/api/admin/email/preview`, and surfaced `eligibleRecipientsCount` plus **Copy HTML** and live **Editor's note** controls on `/admin/email`.
+
+**Why** - Increases weekly digest discovery from the main `/field-notes` hub, finishes end-to-end keyboard search navigation, and gives admins full pre-send inspection (eligible Monday recipients, custom editorial note, and clipboard HTML copy).
+
+**Verified** - Full Vitest suite, `npx tsc --noEmit`, `npm run lint`, and `npm run build` passed with `/field-notes` remaining statically prerendered (`○ (Static)`).
+
+**Known Issues** - None.
+
+### Override `minimatch` to `>=11.0.10` (Dependabot #97)
+
+**What** - Bumped the `minimatch` override in `package.json` from `^11.0.1` to `^11.0.10` and updated the locked `node_modules/minimatch` entry in `package-lock.json` to `11.0.10`.
+
+**Why** - Resolves Dependabot low-severity alert #97 without pruning cross-platform optional lockfile entries.
+
+**Verified** - `git diff origin/main -- package-lock.json` changed only `node_modules/minimatch`, `npm ci` exited 0, `npm ls minimatch` resolved `11.0.10`, `npm audit` reported 0 vulnerabilities, and `npm run lint` plus `npx tsc --noEmit` passed.
+
+**Known Issues** - None.
+
+### Add Blueprints hub, interactive diagnostics, Field Notes blueprint callouts, and branded OG cards (feat/phase1-blueprints-diagnostics-og)
+
+**What** - Added the `/blueprints` hub (`src/app/blueprints/page.tsx`), interactive 60-second self-assessment diagnostics (`BlueprintDiagnosticWidget`) on `/blueprints/[slug]` with live SVG 2x2 priority quadrant and score-band readouts that pass pre-filled `?service=` and `?context=` query strings into `/contact`, dynamic `next/og` `opengraph-image.tsx` cards for `/blueprints` and `/blueprints/[slug]`, topic-matched consulting blueprint callouts (`BlueprintCallout`) inside `/field-notes/[slug]`, and blueprint entries in `/sitemap.xml`.
+
+**Why** - Visiting `/blueprints` previously returned 404, social links shared flat default cards instead of Adroit Navy/Crimson blueprint previews, and Field Notes articles lacked contextual paths into the interactive blueprint diagnostics and consulting discovery flow.
+
+**Verified** - Ran `npx vitest run src/components/Marketing/BlueprintDiagnosticWidget.test.tsx src/components/BlogPost/BlueprintCallout.test.tsx src/app/contact/page.test.tsx src/app/sitemap.degraded.test.ts src/components/Marketing/BlueprintDownloadCard.test.tsx src/app/api/blueprints/request/route.test.ts` (6 files, 21 tests passed), `npx tsc --noEmit` (passed), `npm run lint` (0 errors, 0 warnings), and `npm run build` (1447 static pages built including `/blueprints`, `/blueprints/[slug]`, and OG image routes).
+
+**Known Issues** - None.
+
+### Add click-to-zoom diagram lightbox, reader display controls, print polish, and command palette quick actions (feat/phase2-reading-ux-command-palette)
+
+**What** - Upgraded `Figure` (`src/components/BlogPost/Figure.tsx`) with an accessible click-to-zoom lightbox dialog (`Escape` and backdrop close, focus restoration, and full-width preview), added `ReaderControls` (`src/components/Reader/ReaderControls.tsx`) inside `ShareBar` for persisted text sizing (`A-` / `A+`), Focus Mode (hides desktop side rails on Field Notes and Atlas lessons), and one-click print export, extended `.article-page` / `.lesson-page` `@media print` and focus rules in `src/app/globals.css`, and upgraded `SearchOverlay` with a `Cmd+K` shortcut badge plus keyboard-navigable Quick Actions when the search query is empty.
+
+**Why** - Dense teaching diagrams in Field Notes and Atlas courses benefited from full-viewport zoom, readers had no font-size or distraction-free rail toggle, and the site search modal only surfaced typed search matches instead of high-frequency navigation actions.
+
+**Verified** - Ran `npx vitest run src/components/BlogPost/Figure.test.tsx src/components/Reader/ReaderControls.test.tsx src/components/BlogPost/ShareBar.test.tsx src/components/SearchOverlay.test.tsx src/components/SearchOverlay.tracking.test.tsx` (5 files passed), `npx tsc --noEmit` (passed), `npm run lint` (passed), and `npm run build` (passed).
+
+**Known Issues** - None.
+
+### Add personal reading bookmarks, Atlas missed-questions drill, and dynamic Atlas OG cards (feat/phase3-bookmarks-missed-drill-og)
+
+**What** - Added client-persisted reading bookmarks (`src/lib/bookmarks.ts`, `BookmarkButton`, and `SavedReadingList`) surfaced on Field Notes (`MarkAsRead`), Atlas lessons (`LessonCompleteProgress`), and `/profile`, added the authenticated targeted practice route `/atlas/[series]/review` with `buildMissedQuestionDrill` and `MissedDrillWidget` plus a launch card on `/atlas/[series]`, and added dynamic `next/og` `opengraph-image.tsx` cards for `/atlas/[series]` gated by `mayDiscloseSeriesLive`.
+
+**Why** - Readers and certification candidates lacked a lightweight queue to bookmark specific articles/lessons for later review, a targeted way to re-drill only missed quiz questions instead of retaking full tiers, and custom social preview cards for Atlas courses.
+
+**Verified** - Ran `npx vitest run src/lib/bookmarks.test.ts src/components/Bookmarks/BookmarkButton.test.tsx src/components/Bookmarks/SavedReadingList.test.tsx src/lib/missed-questions.test.ts src/components/Progress/MissedDrillWidget.test.tsx src/app/atlas/[series]/page.metadata.test.tsx src/app/profile/page.test.tsx` (7 files passed), `npx next typegen && npx tsc --noEmit` (passed), `npm run lint` (passed), and `npm run build` (passed).
+
+**Known Issues** - None.
+
+
+
 ### Editorial Weekly Digest Overhaul, Admin HTML Preview, Course Progress, and Keyboard Shortcuts
 
 **What** - Replaced the weekly Field Notes digest template in `src/lib/post-notifications.ts` and `scripts/send-weekly-digest.mjs` with an editorial table-based Adroit Consulting HTML design (navy masthead, crimson accent rule, PNG brand mark, dark-mode support, safe lead cover image, hairline-divided numbered items), added `GET /api/admin/email/preview` plus a Desktop/Mobile HTML preview iframe on `/admin/email`, added course progress + keyboard hints to the Atlas desktop `LessonOutline`, added `[` / `]` lesson navigation via `LessonKeyboardNav`, and added `/` / `Ctrl+K` global search shortcuts to `SearchOverlay`.
