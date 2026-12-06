@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Script from "next/script";
 import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
@@ -56,10 +56,41 @@ const inputClass =
 
 type Status = "idle" | "submitting" | "success" | "error";
 
+function subscribeLocation(callback: () => void): () => void {
+  window.addEventListener("popstate", callback);
+  return () => window.removeEventListener("popstate", callback);
+}
+
+function getSearchSnapshot(): string {
+  return typeof window === "undefined" ? "" : window.location.search;
+}
+
+function getServerSearchSnapshot(): string {
+  return "";
+}
+
+function matchServiceOption(raw: string | null): string {
+  const clean = raw?.trim().toLowerCase();
+  if (!clean) return "";
+  return (
+    SERVICE_OPTIONS.find((opt) => opt.toLowerCase() === clean) ?? ""
+  );
+}
+
 export default function Contact() {
   const [status, setStatus] = useState<Status>("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  const [selectedServiceOverride, setSelectedServiceOverride] = useState<string | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  const search = useSyncExternalStore(
+    subscribeLocation,
+    getSearchSnapshot,
+    getServerSearchSnapshot,
+  );
+  const serviceValue =
+    selectedServiceOverride ??
+    matchServiceOption(new URLSearchParams(search).get("service"));
 
   // When a submit succeeds the form is swapped for the success panel. Move
   // focus to the success heading so a screen-reader + keyboard user lands on
@@ -271,6 +302,8 @@ export default function Contact() {
                       id="service"
                       name="service"
                       required
+                      value={serviceValue}
+                      onChange={(e) => setSelectedServiceOverride(e.target.value)}
                       aria-invalid={status === "error" || undefined}
                       aria-describedby={status === "error" ? "contact-form-error" : undefined}
                       disabled={isSubmitting}

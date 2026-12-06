@@ -3,10 +3,19 @@ import { buildMetadata } from "@/lib/seo";
 import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
 import ServiceModule from "@/components/Marketing/sections/ServiceModule";
+import TriggersSection from "@/components/Marketing/sections/TriggersSection";
+import StarterEngagementCard from "@/components/Marketing/sections/StarterEngagementCard";
+import ProofOfCraftSection from "@/components/Marketing/sections/ProofOfCraftSection";
+import ServiceFaqSection from "@/components/Marketing/sections/ServiceFaqSection";
 import CTABlock from "@/components/Marketing/sections/CTABlock";
 import ScrollReveal from "@/components/Marketing/effects/ScrollReveal";
 import StaggerChildren from "@/components/Marketing/effects/StaggerChildren";
 import MarketingPage from "@/components/Marketing/MarketingPage";
+import {
+  OPERATIONAL_INTELLIGENCE_PROOF_SLUGS,
+  PUBLIC_ATLAS_SPOTLIGHTS,
+  resolveProofPosts,
+} from "@/lib/marketing-proof";
 
 const pageSEO = buildMetadata({
   title: "Operational Intelligence",
@@ -25,6 +34,31 @@ export const metadata: Metadata = {
       "Workflow automation, AI-augmented processes, and operational analytics for teams running operations at scale.",
   },
 };
+
+const CONTACT_HREF = "/contact?service=Operational+Intelligence";
+
+const TRIGGERS = [
+  {
+    title: "Manual Spreadsheet Swivel-Chair Work",
+    description:
+      "Operations staff copy data between CRM, billing, ERP, and ticketing tools every week just to keep statuses in sync.",
+  },
+  {
+    title: "Silent Sync Failures and Split State",
+    description:
+      "A record updates in one system and drops before the webhook or batch job lands, forcing engineers to reconcile mismatches by hand.",
+  },
+  {
+    title: "Approval Queues With Zero SLA Visibility",
+    description:
+      "Deals, onboarding requests, and exceptions stall in inboxes because routing rules and escalation thresholds live in people's heads.",
+  },
+  {
+    title: "Fragile AI Prototypes Without Guardrails",
+    description:
+      "Teams experiment with LLM prompts for triage or document extraction, but lack deterministic fallbacks, timeout budgets, and audit logs.",
+  },
+];
 
 const MODULES = [
   {
@@ -77,15 +111,44 @@ const OUTCOMES = [
   "Systems that resolve routine work automatically and escalate what needs a person",
 ];
 
+const FAQS = [
+  {
+    question: "How do you decide what is worth automating first?",
+    answer:
+      "We score each candidate workflow by volume, manual rework cost, failure blast radius, and integration readiness—shipping the highest-leverage bottlenecks before touching edge cases.",
+  },
+  {
+    question: "Where should AI sit inside an operational workflow vs. deterministic rules?",
+    answer:
+      "Use deterministic code and Flow for financial calculations, permissions, and state transitions, and confine AI to classification, extraction, and summarization behind explicit validation gates.",
+  },
+  {
+    question: "Do you replace our ERP or ticketing system?",
+    answer:
+      "No. We treat Salesforce, your ERP, and service desk tools as a coordinated system, designing event-driven boundaries, outbox/retry safeguards, and clear ownership for every record.",
+  },
+  {
+    question: "How do we monitor automations once they are live?",
+    answer:
+      "Every automated flow ships with explicit error paths, idempotency checks, SLA thresholds, and exception views so your ops team sees issues immediately instead of discovering them weeks later.",
+  },
+];
+
 export default function OperationalIntelligence() {
+  const proofPosts = resolveProofPosts(OPERATIONAL_INTELLIGENCE_PROOF_SLUGS);
+  const atlasPaths = [
+    PUBLIC_ATLAS_SPOTLIGHTS["agentic-ai"],
+    PUBLIC_ATLAS_SPOTLIGHTS["sf-data360-consultant"],
+  ];
+
   return (
     <MarketingPage>
       <HeroSection
         title="Turn Process Complexity into Operational Advantage"
         subtitle="We design and implement intelligent automation programs that eliminate repetitive effort, embed AI where it matters, and give your teams real-time visibility into what's working."
         primaryCta={{
-          label: "Start an Operations Review",
-          href: "/contact",
+          label: "Request an Operations Review",
+          href: CONTACT_HREF,
         }}
         compact
       />
@@ -105,6 +168,44 @@ export default function OperationalIntelligence() {
               act.
             </p>
           </div>
+        </ScrollReveal>
+      </SectionContainer>
+
+      <SectionContainer bg="gray">
+        <ScrollReveal>
+          <TriggersSection
+            heading="Bottlenecks Worth Fixing First"
+            subtitle="If your operations team spends more time chasing status and reconciling exports than serving customers, start here."
+            triggers={TRIGGERS}
+          />
+        </ScrollReveal>
+      </SectionContainer>
+
+      <SectionContainer>
+        <ScrollReveal>
+          <StarterEngagementCard
+            title="2-Week Workflow Bottleneck & Automation Blueprint"
+            duration="2 Weeks · Fixed Scope"
+            summary="An end-to-end mapping of your highest-friction operational workflow across CRM, service desk, and back-office tools—identifying exactly where deterministic automation and AI earn their keep."
+            examines={[
+              "End-to-end handoffs, approval queues, and manual reconciliation steps across core teams",
+              "Existing Flow triggers, API sync patterns, and failure recovery behavior",
+              "Candidate steps for AI triage or document extraction alongside strict human escalation bounds",
+              "Core KPI baselines, SLA gaps, and alert visibility requirements",
+            ]}
+            deliverables={[
+              "Prioritized automation opportunity matrix ranked by effort vs. operational payback",
+              "Target workflow & integration architecture specifying failure handling and retries",
+              "AI guardrail specification separating deterministic business rules from model steps",
+              "Implementation sprint plan with defined milestones and acceptance criteria",
+            ]}
+            ctaLabel="Request Operations Blueprint"
+            ctaHref={CONTACT_HREF}
+            secondaryCta={{
+              label: "Get the Automation Blueprint (PDF)",
+              href: "/blueprints/workflow-automation-ai-guardrails",
+            }}
+          />
         </ScrollReveal>
       </SectionContainer>
 
@@ -143,11 +244,28 @@ export default function OperationalIntelligence() {
         </StaggerChildren>
       </SectionContainer>
 
+      <SectionContainer bg="gray">
+        <ScrollReveal>
+          <ProofOfCraftSection
+            heading="Related Automation & AI Playbooks"
+            subtitle="See how we design deterministic failure recovery, Salesforce Flow execution boundaries, and deadline budgets for reliable AI workflows."
+            posts={proofPosts}
+            atlasPaths={atlasPaths}
+          />
+        </ScrollReveal>
+      </SectionContainer>
+
+      <SectionContainer>
+        <ScrollReveal>
+          <ServiceFaqSection items={FAQS} />
+        </ScrollReveal>
+      </SectionContainer>
+
       <ScrollReveal direction="none">
         <CTABlock
           headline="Complexity is the job. We'll help you run it."
-          ctaLabel="Book an Operational Intelligence Workshop"
-          ctaHref="/contact"
+          ctaLabel="Request an Operational Intelligence Workshop"
+          ctaHref={CONTACT_HREF}
         />
       </ScrollReveal>
     </MarketingPage>
