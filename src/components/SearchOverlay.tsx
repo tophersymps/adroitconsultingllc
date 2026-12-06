@@ -81,12 +81,14 @@ export default function SearchOverlay({
 }: SearchOverlayProps = {}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
   // Seeded from the module cache so a remount within the TTL never refetches.
   const [docs, setDocs] = useState<SearchDoc[] | null>(freshCachedDocs);
   const [failed, setFailed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const hitRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const hasOpenedRef = useRef(false);
   /** Terms already reported this mount, so refining/reopening never double counts. */
   const searchedTermsRef = useRef<Set<string>>(new Set());
@@ -127,6 +129,23 @@ export default function SearchOverlay({
     () =>
       query.trim() && docs ? searchDocs(docs, query) : EMPTY_SEARCH_RESULTS,
     [query, docs],
+  );
+
+  const flatHits = useMemo(
+    () => [...results.posts, ...results.series, ...results.lessons],
+    [results],
+  );
+
+  const boundedActiveIndex =
+    activeIndex >= 0 && activeIndex < flatHits.length ? activeIndex : -1;
+
+  const groupStartIndex = useMemo(
+    () => ({
+      posts: 0,
+      series: results.posts.length,
+      lessons: results.posts.length + results.series.length,
+    }),
+    [results.posts.length, results.series.length],
   );
 
   // One `search` event per distinct settled query. GA4's built-in site search
@@ -195,11 +214,19 @@ export default function SearchOverlay({
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
   }, [enableGlobalShortcut, open]);
 
+  function closeDialog() {
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
   // Close on Escape; restore focus to the trigger once the dialog unmounts.
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        setActiveIndex(-1);
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -253,7 +280,31 @@ export default function SearchOverlay({
   function go(href: string) {
     setOpen(false);
     setQuery("");
+    setActiveIndex(-1);
     router.push(href);
+  }
+
+  function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (flatHits.length === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = (boundedActiveIndex + 1) % flatHits.length;
+      setActiveIndex(next);
+      hitRefs.current[next]?.scrollIntoView?.({ block: "nearest" });
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const next =
+        boundedActiveIndex <= 0 ? flatHits.length - 1 : boundedActiveIndex - 1;
+      setActiveIndex(next);
+      hitRefs.current[next]?.scrollIntoView?.({ block: "nearest" });
+    } else if (e.key === "Enter" && boundedActiveIndex >= 0) {
+      const selected = flatHits[boundedActiveIndex];
+      if (selected) {
+        e.preventDefault();
+        go(selected.href);
+      }
+    }
   }
 
   const empty = results.total === 0 && query.trim().length > 0;
@@ -278,7 +329,7 @@ export default function SearchOverlay({
       aria-label="Site search"
       onKeyDown={onDialogKeyDown}
       className="fixed inset-0 z-[80] bg-navy/50 dark:bg-black/60 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
-      onClick={() => setOpen(false)}
+      onClick={closeDialog}
     >
       <div
         className="w-full max-w-[560px] bg-[var(--surface-card)] rounded-xl shadow-2xl ring-1 ring-[var(--border-default)] overflow-hidden"
@@ -304,7 +355,14 @@ export default function SearchOverlay({
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(-1);
+            }}
+            onKeyDown={onInputKeyDown}
+            aria-activedescendant={
+              boundedActiveIndex >= 0 ? `search-hit-${boundedActiveIndex}` : undefined
+            }
             placeholder="Search posts, series & lessons…"
             aria-label="Search query"
             className="flex-1 h-[52px] bg-transparent border-none text-[15px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--focus-ring)] rounded-md"
@@ -312,7 +370,10 @@ export default function SearchOverlay({
           {query && (
             <button
               type="button"
-              onClick={() => setQuery("")}
+              onClick={() => {
+                setQuery("");
+                setActiveIndex(-1);
+              }}
               className="bg-none border-none cursor-pointer text-[var(--ink-faint)] hover:text-[var(--ink-primary)] text-sm shrink-0"
               aria-label="Clear search"
             >
@@ -361,31 +422,50 @@ export default function SearchOverlay({
                     <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--ink-faint)]">
                       {results[key][0].group}
                     </div>
-                    {results[key].map((hit) => (
-                      <button
-                        key={`${key}-${hit.href}`}
-                        type="button"
-                        onClick={() => go(hit.href)}
-                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--surface-sunken)] transition-colors duration-100 cursor-pointer bg-none border-none"
-                      >
-                        <span className="block text-[14px] font-semibold text-[var(--ink-primary)] truncate">
-                          {hit.title}
-                        </span>
-                        <span className="block text-[12px] text-[var(--ink-muted)] truncate mt-0.5">
-                          {hit.snippet}
-                        </span>
-                        {hit.meta && (
-                          <span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ink-faint)] mt-1">
-                            {hit.meta}
+                    {results[key].map((hit, idx) => {
+                      const hitIndex = groupStartIndex[key] + idx;
+                      const isActive = boundedActiveIndex === hitIndex;
+                      return (
+                        <button
+                          key={`${key}-${hit.href}`}
+                          id={`search-hit-${hitIndex}`}
+                          ref={(el) => {
+                            hitRefs.current[hitIndex] = el;
+                          }}
+                          type="button"
+                          data-active={isActive ? "true" : undefined}
+                          onMouseEnter={() => setActiveIndex(hitIndex)}
+                          onClick={() => go(hit.href)}
+                          className={`w-full text-left px-3 py-2 rounded-lg transition-colors duration-100 cursor-pointer bg-none border-none ${
+                            isActive
+                              ? "bg-[var(--surface-sunken)] ring-1 ring-[var(--accent)]/40"
+                              : "hover:bg-[var(--surface-sunken)]"
+                          }`}
+                        >
+                          <span className="block text-[14px] font-semibold text-[var(--ink-primary)] truncate">
+                            {hit.title}
                           </span>
-                        )}
-                      </button>
-                    ))}
+                          <span className="block text-[12px] text-[var(--ink-muted)] truncate mt-0.5">
+                            {hit.snippet}
+                          </span>
+                          {hit.meta && (
+                            <span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ink-faint)] mt-1">
+                              {hit.meta}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : null,
               )}
             </div>
           )}
+        </div>
+
+        <div className="px-4 py-2 border-t border-[var(--border-default)] bg-[var(--surface-page)] flex items-center justify-between font-mono text-[10.5px] text-[var(--ink-faint)]">
+          <span>&#8593;&#8595; navigate &middot; &#8629; open</span>
+          <span>esc close</span>
         </div>
       </div>
     </div>

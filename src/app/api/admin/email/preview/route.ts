@@ -30,6 +30,11 @@ export async function GET(req: NextRequest) {
 
   const days = clampDays(req.nextUrl.searchParams.get("days"));
   const theme = req.nextUrl.searchParams.get("theme") === "dark" ? "dark" : "light";
+  const rawNote = req.nextUrl.searchParams.get("note");
+  const editorNote =
+    typeof rawNote === "string" && rawNote.trim()
+      ? rawNote.trim().slice(0, 600)
+      : undefined;
   const recentPosts = selectRecentPublishedPosts(posts, { days });
   if (recentPosts.length === 0) {
     return NextResponse.json({
@@ -60,6 +65,7 @@ export async function GET(req: NextRequest) {
     recipientName,
     siteUrl: req.nextUrl.origin,
     previewTheme: theme,
+    ...(editorNote ? { editorNote } : {}),
   });
 
   return NextResponse.json({
@@ -89,6 +95,7 @@ export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as {
     to?: unknown;
     days?: unknown;
+    editorNote?: unknown;
   } | null;
 
   let targetEmail = "";
@@ -130,11 +137,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const editorNote =
+    body && typeof body.editorNote === "string" && body.editorNote.trim()
+      ? body.editorNote.trim().slice(0, 600)
+      : undefined;
+
   const result = await sendWeeklyDigestEmail({
     posts: recentPosts,
     to: targetEmail,
     unsubscribeToken: "preview-token",
     subjectPrefix: "[Preview]",
+    ...(editorNote ? { editorNote } : {}),
   });
 
   if (!result.sent) {

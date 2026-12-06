@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { posts } from "@/data/posts";
 import { requireAdminApi } from "@/lib/admin";
-import { getEmailDigestAdminSummary } from "@/lib/db/service";
+import {
+  getEmailDigestAdminSummary,
+  listDigestRecipientsForPosts,
+} from "@/lib/db/service";
 import { selectRecentPublishedPosts } from "@/lib/post-notifications";
 
 export const dynamic = "force-dynamic";
@@ -29,12 +32,28 @@ export async function GET() {
     }),
   );
 
+  let eligibleRecipientsCount: number | null = 0;
+  if (upcomingPosts.length > 0) {
+    const { data: recipients, error: recipientsError } =
+      await listDigestRecipientsForPosts(upcomingPosts.map((p) => p.slug));
+    if (recipientsError) {
+      console.warn(
+        "[admin-email-digest] Failed to count eligible recipients:",
+        recipientsError.message,
+      );
+      eligibleRecipientsCount = null;
+    } else {
+      eligibleRecipientsCount = recipients.length;
+    }
+  }
+
   return NextResponse.json(
     {
       ok: true,
       data: {
         ...summary,
         upcomingPosts,
+        eligibleRecipientsCount,
       },
     },
     { headers: { "Cache-Control": "private, no-store" } },

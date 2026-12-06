@@ -99,14 +99,19 @@ describe("GET /api/admin/email/preview", () => {
     );
 
     const darkReq = new NextRequest(
-      "https://adroit.io/api/admin/email/preview?days=7&theme=dark",
+      "https://adroit.io/api/admin/email/preview?days=7&theme=dark&note=Monday%20focus",
     );
     const darkRes = await GET(darkReq);
     expect(darkRes.status).toBe(200);
     expect(mocks.buildWeeklyDigestHtml).toHaveBeenLastCalledWith(
       [{ slug: "post-1", title: "Post 1", excerpt: "Excerpt" }],
       "preview-token",
-      { recipientName: "Ada", siteUrl: "https://adroit.io", previewTheme: "dark" },
+      {
+        recipientName: "Ada",
+        siteUrl: "https://adroit.io",
+        previewTheme: "dark",
+        editorNote: "Monday focus",
+      },
     );
   });
 });
@@ -188,7 +193,7 @@ describe("POST /api/admin/email/preview", () => {
     const req = new NextRequest("https://adroit.io/api/admin/email/preview", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ days: 14 }),
+      body: JSON.stringify({ days: 14, editorNote: "Welcome to issue 12" }),
     });
     const res = await POST(req);
     expect(res.status).toBe(200);
@@ -203,6 +208,7 @@ describe("POST /api/admin/email/preview", () => {
       to: "admin@adroit.io",
       unsubscribeToken: "preview-token",
       subjectPrefix: "[Preview]",
+      editorNote: "Welcome to issue 12",
     });
   });
 });

@@ -35,6 +35,7 @@ import { posts } from "@/data/posts";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import BlogListingClient from "@/components/BlogListing/BlogListingClient";
+import DigestSubscribeCard from "@/components/Email/DigestSubscribeCard";
 
 /**
  * Prerender + CDN cache. Explicit because it is load-bearing, exactly like
@@ -60,6 +61,7 @@ export default function BlogListing() {
 
       <main id="main" className="flex-1">
         <BlogListingClient posts={posts} />
+        <DigestSubscribeCard variant="hub" />
       </main>
 
       <Footer />
