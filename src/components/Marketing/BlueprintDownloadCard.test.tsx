@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { getBlueprintBySlug } from "@/lib/blueprints";
+import * as analytics from "@/lib/analytics";
 import BlueprintDownloadCard from "./BlueprintDownloadCard";
 
 describe("BlueprintDownloadCard", () => {
@@ -15,6 +16,10 @@ describe("BlueprintDownloadCard", () => {
   });
 
   it("renders the 1-field email option alongside the ungated window-shopping download link", () => {
+    const downloadSpy = vi
+      .spyOn(analytics, "trackBlueprintDownload")
+      .mockImplementation(() => {});
+
     render(<BlueprintDownloadCard blueprint={blueprint} />);
 
     expect(screen.getByLabelText("Work Email")).toBeInTheDocument();
@@ -30,9 +35,21 @@ describe("BlueprintDownloadCard", () => {
       "href",
       "/resources/adroit-salesforce-agentforce-readiness-checklist.pdf",
     );
+
+    fireEvent.click(directLink);
+    expect(downloadSpy).toHaveBeenCalledWith({
+      slug: "salesforce-agentforce-readiness",
+      source: "direct",
+    });
   });
 
   it("submits email to /api/blueprints/request and displays confirmation with PDF download link", async () => {
+    const emailReqSpy = vi
+      .spyOn(analytics, "trackBlueprintEmailRequest")
+      .mockImplementation(() => {});
+    const downloadSpy = vi
+      .spyOn(analytics, "trackBlueprintDownload")
+      .mockImplementation(() => {});
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -58,6 +75,9 @@ describe("BlueprintDownloadCard", () => {
       );
     });
 
+    expect(emailReqSpy).toHaveBeenCalledWith({
+      slug: "salesforce-agentforce-readiness",
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/blueprints/request",
       expect.objectContaining({
@@ -70,8 +90,14 @@ describe("BlueprintDownloadCard", () => {
       }),
     );
 
-    expect(
-      screen.getByRole("link", { name: /Download PDF \(3 pages\)/i }),
-    ).toHaveAttribute("href", blueprint.pdfPath);
+    const confirmDownloadLink = screen.getByRole("link", {
+      name: /Download PDF \(3 pages\)/i,
+    });
+    expect(confirmDownloadLink).toHaveAttribute("href", blueprint.pdfPath);
+    fireEvent.click(confirmDownloadLink);
+    expect(downloadSpy).toHaveBeenCalledWith({
+      slug: "salesforce-agentforce-readiness",
+      source: "email-confirm",
+    });
   });
 });

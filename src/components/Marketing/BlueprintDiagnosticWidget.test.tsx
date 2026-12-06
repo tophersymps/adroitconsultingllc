@@ -1,10 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { getBlueprintBySlug } from "@/lib/blueprints";
+import * as analytics from "@/lib/analytics";
 import BlueprintDiagnosticWidget from "./BlueprintDiagnosticWidget";
 
 describe("BlueprintDiagnosticWidget", () => {
-  it("updates workflow quadrant score and carries encoded context into /contact link", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("updates workflow quadrant score, carries encoded context, and tracks CTA click", () => {
+    const diagSpy = vi
+      .spyOn(analytics, "trackBlueprintDiagnosticClick")
+      .mockImplementation(() => {});
     const bp = getBlueprintBySlug("workflow-automation-ai-guardrails")!;
     render(<BlueprintDiagnosticWidget blueprint={bp} />);
 
@@ -21,6 +29,14 @@ describe("BlueprintDiagnosticWidget", () => {
     const href = cta.getAttribute("href") ?? "";
     expect(href).toContain("/contact?service=Operational+Intelligence");
     expect(decodeURIComponent(href)).toContain("17/20");
+
+    fireEvent.click(cta);
+    expect(diagSpy).toHaveBeenCalledWith({
+      slug: "workflow-automation-ai-guardrails",
+      score: 17,
+      max: 20,
+      tier: "Automate First (Bounded AI + Deterministic Commit)",
+    });
   });
 
   it("toggles readiness checks on Salesforce checklist and updates stage band", () => {
