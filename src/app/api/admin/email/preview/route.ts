@@ -29,6 +29,7 @@ export async function GET(req: NextRequest) {
   if (!gate.ok) return gate.response;
 
   const days = clampDays(req.nextUrl.searchParams.get("days"));
+  const theme = req.nextUrl.searchParams.get("theme") === "dark" ? "dark" : "light";
   const recentPosts = selectRecentPublishedPosts(posts, { days });
   if (recentPosts.length === 0) {
     return NextResponse.json({
@@ -58,6 +59,7 @@ export async function GET(req: NextRequest) {
   const html = buildWeeklyDigestHtml(recentPosts, "preview-token", {
     recipientName,
     siteUrl: req.nextUrl.origin,
+    previewTheme: theme,
   });
 
   return NextResponse.json({

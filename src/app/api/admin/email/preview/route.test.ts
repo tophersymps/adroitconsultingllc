@@ -82,7 +82,7 @@ describe("GET /api/admin/email/preview", () => {
     });
   });
 
-  it("returns rendered subject and HTML without requiring RESEND_API_KEY", async () => {
+  it("returns rendered subject and HTML without requiring RESEND_API_KEY, and forwards theme toggle", async () => {
     const req = new NextRequest("https://adroit.io/api/admin/email/preview?days=14");
     const res = await GET(req);
     expect(res.status).toBe(200);
@@ -95,7 +95,18 @@ describe("GET /api/admin/email/preview", () => {
     expect(mocks.buildWeeklyDigestHtml).toHaveBeenCalledWith(
       [{ slug: "post-1", title: "Post 1", excerpt: "Excerpt" }],
       "preview-token",
-      { recipientName: "Ada", siteUrl: "https://adroit.io" },
+      { recipientName: "Ada", siteUrl: "https://adroit.io", previewTheme: "light" },
+    );
+
+    const darkReq = new NextRequest(
+      "https://adroit.io/api/admin/email/preview?days=7&theme=dark",
+    );
+    const darkRes = await GET(darkReq);
+    expect(darkRes.status).toBe(200);
+    expect(mocks.buildWeeklyDigestHtml).toHaveBeenLastCalledWith(
+      [{ slug: "post-1", title: "Post 1", excerpt: "Excerpt" }],
+      "preview-token",
+      { recipientName: "Ada", siteUrl: "https://adroit.io", previewTheme: "dark" },
     );
   });
 });
