@@ -13,6 +13,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { BlogPost } from "@/data/types";
 import BlogListingClient from "./BlogListingClient";
+import {
+  __resetBookmarksHydrationForTest,
+  toggleBookmark,
+} from "@/lib/bookmarks";
 
 type SearchParams = { [key: string]: string | string[] | undefined };
 
@@ -263,5 +267,29 @@ describe("BlogListingClient — URL-driven filters (t_dc2f7d85)", () => {
     expect(replaceMock).toHaveBeenLastCalledWith("/field-notes?sort=oldest", {
       scroll: false,
     });
+  });
+
+  it("filters to bookmarked posts when Saved is clicked", async () => {
+    window.localStorage.clear();
+    __resetBookmarksHydrationForTest();
+    toggleBookmark({
+      id: "blog/post-3",
+      kind: "post",
+      href: "/field-notes/post-3",
+      title: "Post title 3",
+    });
+
+    const user = userEvent.setup();
+    renderListing();
+
+    const savedBtn = screen.getByRole("button", { name: /Saved/ });
+    await user.click(savedBtn);
+
+    expect(replaceMock).toHaveBeenLastCalledWith("/field-notes?read=saved", {
+      scroll: false,
+    });
+    expect(cardLinks().map((a) => a.textContent)).toEqual([
+      expect.stringContaining("Post title 3"),
+    ]);
   });
 });

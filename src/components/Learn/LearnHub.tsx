@@ -10,11 +10,18 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import PathCard from "./PathCard";
 import LearnFilters from "./LearnFilters";
 import ContinueLearning from "./ContinueLearning";
 import EmptyState from "./EmptyState";
+import {
+  getBookmarksSnapshot,
+  getServerBookmarksSnapshot,
+  hydrateBookmarksFromServer,
+  savedAtlasSeriesSlugs,
+  subscribeBookmarks,
+} from "@/lib/bookmarks";
 import { useCardGateUpgrade } from "@/lib/hooks/useCardGateUpgrade";
 import type { LearnCardSeries } from "@/data/types";
 import type { CardGateState } from "@/shared/contracts-account";
@@ -50,6 +57,14 @@ export default function LearnHub({
   const [sectionSlug, setSectionSlug] = useState<string | null>(null);
   const [groupSlug, setGroupSlug] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [savedOnly, setSavedOnly] = useState(false);
+
+  const bookmarks = useSyncExternalStore(
+    subscribeBookmarks,
+    getBookmarksSnapshot,
+    getServerBookmarksSnapshot,
+  );
+  const savedSlugs = useMemo(() => savedAtlasSeriesSlugs(bookmarks), [bookmarks]);
 
   // A11Y-M1 (t_dd870a3a): the page ships the guest projection (it must stay
   // static). This island upgrades it for a signed-in visitor AFTER hydration,
@@ -70,6 +85,7 @@ export default function LearnHub({
 
   const visible = useMemo(() => {
     let list = cardCourses;
+    if (savedOnly) list = list.filter((c) => savedSlugs.has(c.slug));
     if (sectionSlug) list = list.filter((c) => c.section?.slug === sectionSlug);
     if (groupSlug) list = list.filter((c) => c.group?.slug === groupSlug);
     const q = query.trim().toLowerCase();
@@ -83,7 +99,7 @@ export default function LearnHub({
       );
     }
     return list;
-  }, [cardCourses, sectionSlug, groupSlug, query]);
+  }, [cardCourses, savedOnly, savedSlugs, sectionSlug, groupSlug, query]);
 
   return (
     <>
@@ -93,6 +109,12 @@ export default function LearnHub({
         sectionSlug={sectionSlug}
         groupSlug={groupSlug}
         query={query}
+        savedOnly={savedOnly}
+        savedCount={savedSlugs.size}
+        onSavedOnlyChange={(next) => {
+          setSavedOnly(next);
+          if (next) void hydrateBookmarksFromServer();
+        }}
         onSectionChange={(s) => {
           setSectionSlug(s);
           setGroupSlug(null); // group scope resets when the section changes

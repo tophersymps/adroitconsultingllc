@@ -537,3 +537,78 @@ export async function getEmailDigestAdminSummary(): Promise<{
     return { data: null, error: err as Error };
   }
 }
+
+export interface UserBookmarkRow {
+  bookmark_id: string;
+  kind: "post" | "lesson";
+  href: string;
+  title: string;
+  saved_at: string;
+}
+
+/** Return the authenticated user's persisted bookmarks ordered newest first. */
+export async function listUserBookmarks(
+  userId: string,
+): Promise<{ data: UserBookmarkRow[]; error: Error | null }> {
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `SELECT bookmark_id, kind, href, title, saved_at::text AS saved_at
+       FROM public.user_bookmarks
+       WHERE user_id = $1
+       ORDER BY saved_at DESC
+       LIMIT 200`,
+      [userId],
+    )) as UserBookmarkRow[];
+    return { data: rows, error: null };
+  } catch (err) {
+    return { data: [], error: err as Error };
+  }
+}
+
+/** Upsert a saved bookmark for the authenticated user. */
+export async function upsertUserBookmark(
+  userId: string,
+  row: {
+    id: string;
+    kind: "post" | "lesson";
+    href: string;
+    title: string;
+    savedAt?: string;
+  },
+): Promise<WriteResult> {
+  try {
+    const sql = sqlClient();
+    await sql.query(
+      `INSERT INTO public.user_bookmarks (user_id, bookmark_id, kind, href, title, saved_at)
+       VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now()))
+       ON CONFLICT (user_id, bookmark_id) DO UPDATE SET
+         kind = EXCLUDED.kind,
+         href = EXCLUDED.href,
+         title = EXCLUDED.title,
+         saved_at = EXCLUDED.saved_at`,
+      [userId, row.id, row.kind, row.href, row.title, row.savedAt ?? null],
+    );
+    return { error: null };
+  } catch (err) {
+    return { error: err as Error };
+  }
+}
+
+/** Remove one saved bookmark owned by the authenticated user. */
+export async function deleteUserBookmark(
+  userId: string,
+  bookmarkId: string,
+): Promise<WriteResult> {
+  try {
+    const sql = sqlClient();
+    await sql.query(
+      `DELETE FROM public.user_bookmarks
+       WHERE user_id = $1 AND bookmark_id = $2`,
+      [userId, bookmarkId],
+    );
+    return { error: null };
+  } catch (err) {
+    return { error: err as Error };
+  }
+}
