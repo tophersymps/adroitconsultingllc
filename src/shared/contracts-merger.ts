@@ -25,6 +25,7 @@ export type ServiceSlug =
 export type SiteRoute =
   | "/"
   | ServiceSlug
+  | "/blueprints"
   | "/contact"
   | "/privacy"
   | "/field-notes"

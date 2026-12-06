@@ -6,6 +6,7 @@ import MarketingPage from "@/components/Marketing/MarketingPage";
 import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
 import CTABlock from "@/components/Marketing/sections/CTABlock";
+import TrackedBlueprintLink from "@/components/Marketing/TrackedBlueprintLink";
 
 export const dynamic = "force-static";
 
@@ -91,13 +92,14 @@ export default function BlueprintsHubPage() {
                 >
                   Open Diagnostic &amp; Preview &rarr;
                 </Link>
-                <a
+                <TrackedBlueprintLink
+                  slug={bp.slug}
                   href={bp.pdfPath}
-                  download
+                  source="hub"
                   className="inline-flex items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-4 py-2 text-xs font-semibold text-[var(--ink-strong)] hover:border-[var(--ink-strong)] transition-colors no-underline"
                 >
                   Download PDF Directly
-                </a>
+                </TrackedBlueprintLink>
               </div>
             </article>
           ))}

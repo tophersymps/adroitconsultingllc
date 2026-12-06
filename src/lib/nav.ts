@@ -50,6 +50,7 @@ export const NAV: SiteNavModel = {
       { label: "Salesforce Platform Strategy", href: "platform-strategy" },
       { label: "Operational Intelligence", href: "operational-intelligence" },
       { label: "Digital Experience", href: "digital-experience" },
+      { label: "Architecture Blueprints", href: "/blueprints" },
     ],
     company: [
       { label: "Home", href: "/" },
