@@ -133,4 +133,20 @@ describe("/contact submit status announcement (t_befe5aac F2)", () => {
     ).toBe("Salesforce Platform Strategy");
     window.history.replaceState(null, "", "/contact");
   });
+
+  it("pre-fills Message / Business Context from ?context= query parameter", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/contact?service=Operational+Intelligence&context=Score+18%2F20+Automate+First",
+    );
+    render(<Contact />);
+    expect(
+      (screen.getByLabelText(/Service Interest/i) as HTMLSelectElement).value,
+    ).toBe("Operational Intelligence");
+    expect(
+      (screen.getByLabelText(/Message \/ Business Context/i) as HTMLTextAreaElement).value,
+    ).toBe("Score 18/20 Automate First");
+    window.history.replaceState(null, "", "/contact");
+  });
 });
