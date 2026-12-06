@@ -2,6 +2,38 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### Admin email digest dashboard, code block copy buttons, and clean print mode
+
+**What** - Added `getEmailDigestAdminSummary` (`src/lib/db/service.ts`), `subjectPrefix` support (`src/lib/post-notifications.ts`), admin routes `GET /api/admin/email/digest` and `POST /api/admin/email/preview`, and the `/admin/email` dashboard (`src/app/admin/email/page.tsx`, linked under System in `AdminShell`) for subscriber counts, queued Monday posts, delivery history, and 1-click `[Preview]` Resend sends; added `PreBlock` (`src/components/MDX/PreBlock.tsx`, wired when `headingIds` is enabled in `MDXArticle`) with one-click code copying; added clean `@media print` paper styles (`src/app/globals.css`) and `print:hidden` chrome classes on lessons and Field Notes articles; added unit tests across DB helpers, admin API routes, and `PreBlock`.
+
+**Why** - Lets the admin inspect subscribers and test the live Weekly Digest email directly from `/admin`, while giving readers one-click code copying and clean PDF/paper exports on lessons and articles.
+
+**Verified** - `npx vitest run src/lib/db/service.email-subscriptions.test.ts src/lib/db/server-only-guard.test.ts src/app/api/admin/email/ src/components/MDX/PreBlock.test.tsx src/components/MDX/MDXArticle.test.tsx src/proxy.matcher.test.ts`, `npx tsc --noEmit`, `npm run lint`, and `npm run build` (confirming `/field-notes/[slug]` stays SSG).
+
+**Known Issues** - None.
+
+### Field Notes: inline weekly digest subscribe CTA and StubBadge removal
+
+**What** - Added `DigestSubscribeCard` (`src/components/Email/DigestSubscribeCard.tsx`) and rendered it below Field Notes articles in `src/app/field-notes/[slug]/page.tsx` so guests see a sign-in prompt and signed-in readers can subscribe to the Monday digest in one click via `/api/email/subscription`; removed the unused `src/components/StubBadge.tsx` component; added unit tests in `src/components/Email/DigestSubscribeCard.test.tsx`.
+
+**Why** - Surfaces weekly digest opt-in where readers finish articles rather than hiding it inside `/settings`, and cleans up dead code now that zero `COMING SOON` stubs remain.
+
+**Verified** - `npx vitest run src/components/Email/DigestSubscribeCard.test.tsx src/proxy.matcher.test.ts`, `npx tsc --noEmit`, `npm run lint`, and `npm run build` (confirming `/field-notes/[slug]` stays SSG).
+
+**Known Issues** - None.
+
+### MDX: heading copy-link buttons and weekly digest preview mode
+
+**What** - Added `HeadingAnchor` (`HeadingH2`, `HeadingH3`) in `src/components/MDX/HeadingAnchor.tsx` to render a hover/focus-visible `#` button on anchored headings that copies the direct `#section` deep link and updates the URL hash; wired `HeadingH2`/`HeadingH3` into `src/components/MDX/MDXArticle.tsx` when `headingIds` is enabled and into `Check your understanding` in `src/components/Progress/LessonQuiz.tsx`; added `--preview-to <email>` to `scripts/send-weekly-digest.mjs` so one-off `[Preview]` digest emails can be tested without touching Neon; added unit tests in `src/components/MDX/HeadingAnchor.test.tsx`.
+
+**Why** - Pairs the Table of Contents with one-click shareable section links and enables safe end-to-end inbox testing of the Weekly Field Notes digest before Monday's scheduled cron run.
+
+**Verified** - `npx vitest run src/components/MDX/HeadingAnchor.test.tsx src/components/MDX/MDXArticle.test.tsx src/components/MDX/heading-slug-plugins.test.ts src/components/Learn/LessonOutline.test.tsx src/components/Progress/GuestCTA.test.tsx`, `node scripts/send-weekly-digest.mjs --days 7 --dry-run`, `node scripts/send-weekly-digest.mjs --days 7 --preview-to preview@example.com --dry-run`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
+
+**Known Issues** - None.
+
+
+
 ### Add Phase 1 schema and server helpers for blog email subscriptions (email-subscriptions-phase1)
 
 **What** - added `supabase/migrations/neon/010_email_subscriptions.sql` (creating `public.email_subscriptions` and `public.email_post_deliveries` with default-deny RLS, zero client policies, and `REVOKE ALL` from `PUBLIC`, `authenticated`, and `anonymous`), applied and verified it idempotently on Neon branch `dev-admin-ux`, and added five server-only parameterized helpers in `src/lib/db/service.ts` (`getEmailSubscription`, `setEmailSubscription`, `unsubscribeByToken`, `listSubscribedRecipientsForPost`, `recordPostEmailDelivery`) with unit tests in `src/lib/db/service.email-subscriptions.test.ts`.
