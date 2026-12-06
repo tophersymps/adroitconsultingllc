@@ -317,4 +317,20 @@ describe("SearchOverlay — lazy index transport (ADR-220)", () => {
       expect(screen.queryByRole("dialog", { name: "Site search" })).toBeNull(),
     );
   });
+
+  it("renders Quick Actions when empty and executes keyboard selection cleanly", async () => {
+    render(<SearchOverlay />);
+    await openDialog();
+
+    const blueprintsBtn = await screen.findByRole("button", {
+      name: /Browse Executive Blueprints/i,
+    });
+    const input = screen.getByRole("textbox", { name: "Search query" });
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(blueprintsBtn).toHaveAttribute("data-active", "true");
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(push).toHaveBeenCalledWith("/blueprints");
+  });
 });
