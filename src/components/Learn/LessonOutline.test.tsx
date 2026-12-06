@@ -183,4 +183,40 @@ describe("LessonOutline", () => {
       screen.getByRole("navigation", { name: "Article outline" }),
     ).toBeInTheDocument();
   });
+
+  it("renders course progress indicator (guest position and signed-in completed count) and keyboard hints on desktop rail", () => {
+    const { rerender } = render(
+      <LessonOutline
+        items={ITEMS}
+        variant="rail"
+        progress={{ lessonNumber: 4, totalLessons: 20, completedCount: null }}
+        keyboardHint
+      />,
+    );
+
+    expect(screen.getByText("Lesson 4 of 20")).toBeInTheDocument();
+    expect(screen.getByText("20%")).toBeInTheDocument();
+    const guestBar = screen.getByRole("progressbar", {
+      name: "Course lesson progress",
+    });
+    expect(guestBar).toHaveAttribute("aria-valuenow", "20");
+    expect(screen.getByText(/prev \/ next/i)).toBeInTheDocument();
+    expect(screen.getByText(/search/i)).toBeInTheDocument();
+
+    rerender(
+      <LessonOutline
+        items={ITEMS}
+        variant="rail"
+        progress={{ lessonNumber: 4, totalLessons: 20, completedCount: 10 }}
+        keyboardHint
+      />,
+    );
+
+    const authedBar = screen.getByRole("progressbar", {
+      name: "Course completion progress",
+    });
+    expect(authedBar).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.getByText("50%")).toBeInTheDocument();
+    expect(screen.getByText("10 of 20 completed")).toBeInTheDocument();
+  });
 });

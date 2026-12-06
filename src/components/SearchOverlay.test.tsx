@@ -243,4 +243,38 @@ describe("SearchOverlay — lazy index transport (ADR-220)", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("opens on `/` or `Ctrl+K` outside editable inputs and ignores shortcuts when disabled or inside an input", async () => {
+    const { rerender } = render(
+      <>
+        <input aria-label="Page filter" />
+        <SearchOverlay />
+      </>,
+    );
+
+    const pageInput = screen.getByLabelText("Page filter");
+    fireEvent.keyDown(pageInput, { key: "/" });
+    expect(screen.queryByRole("dialog", { name: "Site search" })).toBeNull();
+
+    fireEvent.keyDown(window, { key: "/" });
+    await screen.findByRole("dialog", { name: "Site search" });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Site search" })).toBeNull(),
+    );
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await screen.findByRole("dialog", { name: "Site search" });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Site search" })).toBeNull(),
+    );
+
+    rerender(<SearchOverlay enableGlobalShortcut={false} />);
+    fireEvent.keyDown(window, { key: "/" });
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.queryByRole("dialog", { name: "Site search" })).toBeNull();
+  });
 });

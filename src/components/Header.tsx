@@ -236,7 +236,7 @@ export default function Header() {
             ),
           )}
           <div className="py-2 border-b border-[var(--border-subtle)] flex items-center gap-3">
-            <SearchOverlay />
+            <SearchOverlay enableGlobalShortcut={false} />
             <ThemeToggle authed={!!user} compact />
           </div>
           {!isLoading && !user && !unavailable && (

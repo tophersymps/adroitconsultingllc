@@ -58,6 +58,14 @@ export default function AdminEmailDigestPage() {
   const [sending, setSending] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewWidth, setPreviewWidth] = useState<"desktop" | "mobile">("desktop");
+  const [renderedPreview, setRenderedPreview] = useState<{
+    days: number;
+    postsCount: number;
+    subject: string | null;
+    html: string | null;
+    error: string | null;
+  } | null>(null);
 
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -93,9 +101,60 @@ export default function AdminEmailDigestPage() {
     return () => controller.abort();
   }, [refreshTick]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/admin/email/preview?days=${previewDays}`, {
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          postsCount?: number;
+          subject?: string | null;
+          html?: string | null;
+          error?: string;
+        };
+        if (!res.ok || !json.ok) {
+          setRenderedPreview({
+            days: previewDays,
+            postsCount: 0,
+            subject: null,
+            html: null,
+            error: json.error || "Unable to render HTML preview.",
+          });
+          return;
+        }
+        setRenderedPreview({
+          days: previewDays,
+          postsCount: json.postsCount ?? 0,
+          subject: json.subject ?? null,
+          html: json.html ?? null,
+          error: null,
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setRenderedPreview({
+            days: previewDays,
+            postsCount: 0,
+            subject: null,
+            html: null,
+            error: "Network error while loading HTML preview.",
+          });
+        }
+      });
+
+    return () => controller.abort();
+  }, [previewDays, refreshTick]);
+
+  const previewLoading =
+    renderedPreview === null || renderedPreview.days !== previewDays;
+
   function handleRefresh() {
     setLoading(true);
     setLoadError(null);
+    setRenderedPreview(null);
     setRefreshTick((t) => t + 1);
   }
 
@@ -279,6 +338,91 @@ export default function AdminEmailDigestPage() {
             {previewError}
           </div>
         ) : null}
+      </section>
+
+      {/* Live HTML Email Preview */}
+      <section
+        aria-labelledby="admin-digest-html-preview-heading"
+        className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2
+              id="admin-digest-html-preview-heading"
+              className="text-base font-bold text-[var(--ink-strong)]"
+            >
+              Live Digest Email Preview
+            </h2>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+              {previewLoading
+                ? "Rendering preview..."
+                : renderedPreview?.subject
+                  ? `Subject: ${renderedPreview.subject}`
+                  : `Showing posts from the last ${previewDays} UTC days`}
+            </p>
+          </div>
+          <div
+            role="group"
+            aria-label="Preview viewport width"
+            className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--surface-page)] p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewWidth("desktop")}
+              aria-pressed={previewWidth === "desktop"}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                previewWidth === "desktop"
+                  ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
+                  : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              Desktop (600px)
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewWidth("mobile")}
+              aria-pressed={previewWidth === "mobile"}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                previewWidth === "mobile"
+                  ? "bg-[var(--surface-card)] text-[var(--ink-strong)] shadow-xs"
+                  : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              Mobile (375px)
+            </button>
+          </div>
+        </div>
+
+        {renderedPreview?.error ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400"
+          >
+            {renderedPreview.error}
+          </div>
+        ) : !previewLoading && (!renderedPreview?.html || renderedPreview.postsCount === 0) ? (
+          <p className="text-sm text-[var(--ink-muted)]">
+            No published Field Notes in the last {previewDays} UTC days to preview. Try widening the Window selector above.
+          </p>
+        ) : renderedPreview?.html ? (
+          <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-page)] p-4 overflow-x-auto flex justify-center">
+            <iframe
+              title="Weekly digest HTML preview"
+              sandbox=""
+              srcDoc={renderedPreview.html}
+              style={{
+                width: previewWidth === "mobile" ? "375px" : "640px",
+                maxWidth: "100%",
+                height: "760px",
+              }}
+              className="rounded-lg border border-[var(--border-default)] bg-white transition-all duration-200"
+            />
+          </div>
+        ) : (
+          <div className="h-48 rounded-xl border border-[var(--border-default)] bg-[var(--surface-page)] flex items-center justify-center text-xs text-[var(--ink-muted)]">
+            Loading rendered email preview...
+          </div>
+        )}
       </section>
 
       {/* Queued Posts */}

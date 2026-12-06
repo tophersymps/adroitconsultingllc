@@ -131,6 +131,51 @@ describe("post-notifications URL and weekly digest builders", () => {
       `href="https://adroit.io/unsubscribe?token=${SAMPLE_TOKEN}"`,
     );
   });
+
+  it("renders editorial Adroit brand styling, logo, dark-mode CSS, preheader, and safe lead cover image", () => {
+    const htmlWithCover = buildWeeklyDigestHtml(
+      [
+        { ...POST_ONE, ogImage: "/banners/state-of-the-stack-december-2026-og.jpg" },
+        POST_TWO,
+      ],
+      SAMPLE_TOKEN,
+      {
+        recipientName: "Ada Lovelace",
+        siteUrl: "https://adroit.io",
+      },
+    );
+
+    expect(htmlWithCover).toContain("<!DOCTYPE html>");
+    expect(htmlWithCover).toContain("#0B1D3A");
+    expect(htmlWithCover).toContain("#C8102E");
+    expect(htmlWithCover).not.toContain("#2563eb");
+    expect(htmlWithCover).toContain(
+      'src="https://adroit.io/adroit-logo-fullcolor-128.png"',
+    );
+    expect(htmlWithCover).toContain("prefers-color-scheme: dark");
+    expect(htmlWithCover).toContain("01 &middot; Lead");
+    expect(htmlWithCover).toContain("02");
+    expect(htmlWithCover).toContain("Explore Adroit Atlas");
+    expect(htmlWithCover).toContain(
+      'src="https://adroit.io/banners/state-of-the-stack-december-2026-og.jpg"',
+    );
+
+    const htmlWithUnsafeOrWebpCover = buildWeeklyDigestHtml(
+      [
+        { ...POST_ONE, ogImage: "/banners/state-of-the-stack-december-2026.webp" },
+      ],
+      SAMPLE_TOKEN,
+      { siteUrl: "https://adroit.io" },
+    );
+    expect(htmlWithUnsafeOrWebpCover).not.toContain(".webp");
+
+    const htmlWithJavascriptUri = buildWeeklyDigestHtml(
+      [{ ...POST_ONE, ogImage: "javascript:alert(1).png" }],
+      SAMPLE_TOKEN,
+      { siteUrl: "https://adroit.io" },
+    );
+    expect(htmlWithJavascriptUri).not.toContain("javascript:");
+  });
 });
 
 describe("sendWeeklyDigestEmail", () => {
