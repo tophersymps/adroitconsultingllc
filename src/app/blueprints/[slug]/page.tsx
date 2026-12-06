@@ -8,6 +8,7 @@ import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
 import CTABlock from "@/components/Marketing/sections/CTABlock";
 import BlueprintDownloadCard from "@/components/Marketing/BlueprintDownloadCard";
+import BlueprintDiagnosticWidget from "@/components/Marketing/BlueprintDiagnosticWidget";
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -27,6 +28,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: blueprint.title,
     description: blueprint.summary,
     path: `/blueprints/${blueprint.slug}`,
+    ogImage: `/blueprints/${blueprint.slug}/opengraph-image`,
   });
 }
 
@@ -44,12 +46,20 @@ export default async function BlueprintPage({ params }: Props) {
       />
 
       <SectionContainer>
-        <Link
-          href={blueprint.serviceHref}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink-strong)] transition-colors no-underline mb-8"
-        >
-          &larr; Back to {blueprint.serviceName}
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+          <Link
+            href={blueprint.serviceHref}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink-strong)] transition-colors no-underline"
+          >
+            &larr; Back to {blueprint.serviceName}
+          </Link>
+          <Link
+            href="/blueprints"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink-strong)] transition-colors no-underline"
+          >
+            View all blueprints &rarr;
+          </Link>
+        </div>
 
         <div className="grid gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:items-start">
           <div>
@@ -105,6 +115,8 @@ export default async function BlueprintPage({ params }: Props) {
 
           <BlueprintDownloadCard blueprint={blueprint} />
         </div>
+
+        <BlueprintDiagnosticWidget blueprint={blueprint} />
       </SectionContainer>
 
       <CTABlock

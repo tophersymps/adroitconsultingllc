@@ -77,10 +77,18 @@ function matchServiceOption(raw: string | null): string {
   );
 }
 
+const MAX_CONTEXT_LENGTH = 500;
+
+function readInitialContext(raw: string | null): string {
+  const clean = raw?.trim() ?? "";
+  return clean.slice(0, MAX_CONTEXT_LENGTH);
+}
+
 export default function Contact() {
   const [status, setStatus] = useState<Status>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedServiceOverride, setSelectedServiceOverride] = useState<string | null>(null);
+  const [messageOverride, setMessageOverride] = useState<string | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const search = useSyncExternalStore(
@@ -88,9 +96,13 @@ export default function Contact() {
     getSearchSnapshot,
     getServerSearchSnapshot,
   );
+  const searchParams = new URLSearchParams(search);
   const serviceValue =
     selectedServiceOverride ??
-    matchServiceOption(new URLSearchParams(search).get("service"));
+    matchServiceOption(searchParams.get("service"));
+  const messageValue =
+    messageOverride ??
+    readInitialContext(searchParams.get("context"));
 
   // When a submit succeeds the form is swapped for the success panel. Move
   // focus to the success heading so a screen-reader + keyboard user lands on
@@ -332,6 +344,8 @@ export default function Contact() {
                     id="message"
                     name="message"
                     rows={5}
+                    value={messageValue}
+                    onChange={(e) => setMessageOverride(e.target.value)}
                     disabled={isSubmitting}
                     className={inputClass}
                     placeholder="Describe your goals, current platform stack, and any constraints..."
