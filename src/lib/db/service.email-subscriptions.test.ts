@@ -9,6 +9,7 @@ vi.mock("@neondatabase/serverless", () => ({
 }));
 
 import {
+  getEmailDigestAdminSummary,
   getEmailSubscription,
   listDigestRecipientsForPosts,
   listSubscribedRecipientsForPost,
@@ -179,5 +180,53 @@ describe("email subscription helpers in db/service", () => {
       { post_slug: "post-1", user_id: USER_ID },
     ]);
     expect(fail).toEqual({ error: boom });
+  });
+
+  it("aggregates subscriber counts and delivery history for the admin dashboard", async () => {
+    queryMock
+      .mockResolvedValueOnce([
+        { active_subscribers: 4, verified_active_subscribers: 3 },
+      ])
+      .mockResolvedValueOnce([
+        {
+          user_id: USER_ID,
+          email: "reader@example.com",
+          name: "Reader",
+          email_verified: true,
+          updated_at: "2026-12-05T12:00:00Z",
+        },
+      ])
+      .mockResolvedValueOnce([{ total_deliveries: 9 }])
+      .mockResolvedValueOnce([
+        {
+          post_slug: "ai-strategy-2026",
+          recipient_count: 3,
+          last_sent_at: "2026-12-05T14:00:00Z",
+        },
+      ]);
+
+    const res = await getEmailDigestAdminSummary();
+    expect(res.error).toBeNull();
+    expect(res.data).toEqual({
+      activeSubscribers: 4,
+      verifiedActiveSubscribers: 3,
+      totalDeliveries: 9,
+      subscribers: [
+        {
+          user_id: USER_ID,
+          email: "reader@example.com",
+          name: "Reader",
+          email_verified: true,
+          updated_at: "2026-12-05T12:00:00Z",
+        },
+      ],
+      recentDeliveries: [
+        {
+          post_slug: "ai-strategy-2026",
+          recipient_count: 3,
+          last_sent_at: "2026-12-05T14:00:00Z",
+        },
+      ],
+    });
   });
 });

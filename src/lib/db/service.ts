@@ -106,6 +106,28 @@ export interface PostEmailDeliveryWrite {
   resend_id?: string | null;
 }
 
+export interface AdminEmailSubscriberRow {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  email_verified: boolean;
+  updated_at: string;
+}
+
+export interface AdminEmailDeliverySummaryRow {
+  post_slug: string;
+  recipient_count: number;
+  last_sent_at: string;
+}
+
+export interface AdminEmailDigestSummary {
+  activeSubscribers: number;
+  verifiedActiveSubscribers: number;
+  totalDeliveries: number;
+  subscribers: AdminEmailSubscriberRow[];
+  recentDeliveries: AdminEmailDeliverySummaryRow[];
+}
+
 export interface WriteResult {
   error: Error | null;
 }
@@ -426,5 +448,92 @@ export async function recordPostEmailDeliveries(
     return { error: null };
   } catch (err) {
     return { error: err as Error };
+  }
+}
+
+/** Aggregate opt-in subscriber counts and recent weekly digest delivery history for /admin/email. */
+export async function getEmailDigestAdminSummary(): Promise<{
+  data: AdminEmailDigestSummary | null;
+  error: Error | null;
+}> {
+  try {
+    const sql = sqlClient();
+    const [rawCountRows, rawSubscriberRows, rawTotalDeliveryRows, rawRecentDeliveryRows] =
+      await Promise.all([
+        sql.query(
+          `SELECT
+             COUNT(*)::int AS active_subscribers,
+             COUNT(*) FILTER (
+               WHERE u.email IS NOT NULL
+                 AND u.emailverified = true
+                 AND u.deleted_at IS NULL
+                 AND u.frozen_at IS NULL
+             )::int AS verified_active_subscribers
+           FROM public.email_subscriptions s
+           LEFT JOIN public."user" u ON u.id = s.user_id
+           WHERE s.email_new_posts = true`,
+        ),
+        sql.query(
+          `SELECT
+             s.user_id,
+             u.email,
+             u.name,
+             COALESCE(u.emailverified, false) AS email_verified,
+             s.updated_at
+           FROM public.email_subscriptions s
+           LEFT JOIN public."user" u ON u.id = s.user_id
+           WHERE s.email_new_posts = true
+             AND u.deleted_at IS NULL
+             AND u.frozen_at IS NULL
+           ORDER BY s.updated_at DESC
+           LIMIT 50`,
+        ),
+        sql.query(
+          `SELECT COUNT(*)::int AS total_deliveries
+           FROM public.email_post_deliveries`,
+        ),
+        sql.query(
+          `SELECT
+             post_slug,
+             COUNT(*)::int AS recipient_count,
+             MAX(sent_at) AS last_sent_at
+           FROM public.email_post_deliveries
+           GROUP BY post_slug
+           ORDER BY MAX(sent_at) DESC
+           LIMIT 25`,
+        ),
+      ]);
+
+    const countRows = rawCountRows as Array<{
+      active_subscribers: number;
+      verified_active_subscribers: number;
+    }>;
+    const subscriberRows = rawSubscriberRows as AdminEmailSubscriberRow[];
+    const totalDeliveryRows = rawTotalDeliveryRows as Array<{
+      total_deliveries: number;
+    }>;
+    const recentDeliveryRows =
+      rawRecentDeliveryRows as AdminEmailDeliverySummaryRow[];
+
+    const counts = countRows[0] ?? {
+      active_subscribers: 0,
+      verified_active_subscribers: 0,
+    };
+    const totalDeliveries = totalDeliveryRows[0]?.total_deliveries ?? 0;
+
+    return {
+      data: {
+        activeSubscribers: Number(counts.active_subscribers ?? 0),
+        verifiedActiveSubscribers: Number(
+          counts.verified_active_subscribers ?? 0,
+        ),
+        totalDeliveries: Number(totalDeliveries ?? 0),
+        subscribers: subscriberRows,
+        recentDeliveries: recentDeliveryRows,
+      },
+      error: null,
+    };
+  } catch (err) {
+    return { data: null, error: err as Error };
   }
 }

@@ -25,6 +25,7 @@ import {
 import { addHeadingIds } from "@/components/MDX/heading-slug-plugins";
 import { unwrapImageParagraphs } from "@/components/MDX/image-paragraph-plugins";
 import { HeadingH2, HeadingH3 } from "@/components/MDX/HeadingAnchor";
+import PreBlock from "@/components/MDX/PreBlock";
 
 export type MDXArticleProps = {
   /** MDX body (frontmatter already stripped + citations linkified). */
@@ -98,7 +99,7 @@ export default async function MDXArticle({
       source={mdx}
       components={
         headingIds
-          ? { ...baseComponents, h2: HeadingH2, h3: HeadingH3 }
+          ? { ...baseComponents, h2: HeadingH2, h3: HeadingH3, pre: PreBlock }
           : baseComponents
       }
       options={options}

@@ -15,6 +15,7 @@ export interface WeeklyDigestSendOptions {
   recipientName?: string | null;
   unsubscribeToken: string;
   siteUrl?: string;
+  subjectPrefix?: string;
 }
 
 export interface PostEmailSendResult {
@@ -315,6 +316,10 @@ export async function sendWeeklyDigestEmail(
     recipientName: options.recipientName,
     siteUrl: options.siteUrl,
   };
+  const baseSubject = buildWeeklyDigestSubject(options.posts);
+  const subject = options.subjectPrefix
+    ? `${options.subjectPrefix} ${baseSubject}`
+    : baseSubject;
 
   try {
     const response = await fetch("https://api.resend.com/emails", {
@@ -326,7 +331,7 @@ export async function sendWeeklyDigestEmail(
       body: JSON.stringify({
         from,
         to: [options.to],
-        subject: buildWeeklyDigestSubject(options.posts),
+        subject,
         text: buildWeeklyDigestText(options.posts, options.unsubscribeToken, templateOpts),
         html: buildWeeklyDigestHtml(options.posts, options.unsubscribeToken, templateOpts),
         headers: {
