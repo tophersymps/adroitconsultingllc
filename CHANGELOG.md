@@ -2,6 +2,22 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### Added
+- Added `AudioChapter`, `formatChapterTime`, `extractAudioChapters`, and `activeChapterIndex` helpers in `src/lib/audio-scroll.ts`.
+- Added collapsible `Chapters (N)` navigation inside `AudioPlayer` that syncs the highlighted section during playback and jumps audio + smooth-scrolls to any H2/H3 section on click.
+
+### Added
+- Surfaced `/blueprints` ("Architecture Blueprints") in the header Services dropdown, mobile navigation drawer, and footer Services column.
+- Indexed the three architecture blueprints inside `/api/search` and rendered a dedicated `Blueprints` result group in `SearchOverlay`.
+- Added Vercel Analytics and GA4 conversion funnel tracking (`blueprint_download`, `blueprint_email_request`, `blueprint_diagnostic_click`) across blueprint cards, diagnostics, and the `/blueprints` hub.
+
+### Added
+- Added Neon table `public.user_bookmarks` (`011_user_bookmarks.sql`, RLS enabled with zero client policies) and server helpers (`listUserBookmarks`, `upsertUserBookmark`, `deleteUserBookmark`) in `src/lib/db/service.ts`.
+- Added authenticated `/api/bookmarks` (`GET`, `POST`, `DELETE`) route and cross-device hydration/sync inside `src/lib/bookmarks.ts`, `BookmarkButton`, and `SavedReadingList`.
+- Added `Saved` filter chips to `/field-notes` (`ReadFilter` + `BlogListingClient`) and `/atlas` (`LearnFilters` + `LearnHub`).
+
+
+
 ### Overhaul company marketing pages and launch executive blueprint PDFs (feat/company-pages-client-conversion)
 
 **What** - Upgraded the public company conversion funnel across `/` (`src/app/page.tsx`), `/platform-strategy`, `/operational-intelligence`, `/digital-experience`, and `/contact`, and added `/blueprints/[slug]` plus `/api/blueprints/request` backed by three 3-page PDF playbooks in `public/resources/`. Added a 3-step `How We Work` progression and `Field Notes & Architecture Playbooks` proof section to the homepage while removing the `Principal-Led Delivery` card, added `<TriggersSection />`, `<StarterEngagementCard />`, `<ProofOfCraftSection />`, and `<ServiceFaqSection />` across all three service pages, wired `?service=` pre-selection into `/contact`, built `BlueprintDownloadCard` with an optional 1-field work-email gate alongside an ungated direct PDF download option, and authored `scripts/generate-blueprints.mjs` to produce executive 3-page PDFs with inline SVG architecture diagrams, scoring worksheets, failure-mode mitigations, and 2-week diagnostic scopes.
