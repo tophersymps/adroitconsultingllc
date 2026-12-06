@@ -7,6 +7,7 @@ import ReadingProgress from "@/components/BlogPost/ReadingProgress";
 import ShareBar from "@/components/BlogPost/ShareBar";
 import LessonNavigation from "@/components/Learn/LessonNavigation";
 import LessonOutline from "@/components/Learn/LessonOutline";
+import LessonKeyboardNav from "@/components/Learn/LessonKeyboardNav";
 import { learnSeries } from "@/data/learn";
 import {
   getAuthorInitials,
@@ -211,6 +212,7 @@ export default async function LessonPage({ params }: Props) {
   // post-write value (current lesson counted) so the pop reads correctly the
   // moment the user marks complete.
   let constellationState: ConstellationState | null = null;
+  let seriesCompletedCount: number | null = null;
   if (isAuthed) {
     const completedRows = await supabase
       .from("lesson_completion")
@@ -219,6 +221,7 @@ export default async function LessonPage({ params }: Props) {
     const completed = new Set(
       (completedRows.data ?? []).map((r) => r.lesson_slug as string),
     );
+    seriesCompletedCount = lessons.filter((l) => completed.has(l.slug)).length;
     completed.add(slug); // this lesson just completed in the client flow
     constellationState = await loadSeriesConstellation({
       seriesSlug: series,
@@ -228,6 +231,31 @@ export default async function LessonPage({ params }: Props) {
       completedSlugs: completed,
     });
   }
+
+  const orderedLessons = [...lessons].sort((a, b) => a.lesson - b.lesson);
+  const currentLessonIdx = orderedLessons.findIndex((l) => l.slug === slug);
+  const prevLesson =
+    currentLessonIdx > 0 ? orderedLessons[currentLessonIdx - 1] : undefined;
+  const nextLesson =
+    currentLessonIdx >= 0 && currentLessonIdx < orderedLessons.length - 1
+      ? orderedLessons[currentLessonIdx + 1]
+      : undefined;
+  const nextOverride =
+    milestone && !milestonePassed
+      ? {
+          href: `/atlas/${series}/check/${milestone.n}`,
+          label: `Knowledge Check ${milestone.n}`,
+          sublabel: `Lessons ${milestone.lessons[0]}–${milestone.lessons[1]}`,
+        }
+      : undefined;
+  const prevHref = prevLesson
+    ? `/atlas/${prevLesson.series}/${prevLesson.slug}`
+    : null;
+  const nextHref = nextOverride
+    ? nextOverride.href
+    : nextLesson
+      ? `/atlas/${nextLesson.series}/${nextLesson.slug}`
+      : null;
 
 
   const jsonLd = {
@@ -414,11 +442,19 @@ export default async function LessonPage({ params }: Props) {
               courseHref={`/atlas/${series}`}
               courseName={seriesInfo.name}
               hasAudio={Boolean(audio)}
+              progress={{
+                lessonNumber: lesson.lesson,
+                totalLessons: seriesInfo.totalLessons,
+                completedCount: seriesCompletedCount,
+              }}
+              keyboardHint
             />
           </div>
         ) : (
           articleBody
         )}
+
+        <LessonKeyboardNav prevHref={prevHref} nextHref={nextHref} />
 
         {/* Prev/Next within series (authored sequence). On a range-end lesson
             the "next" slot routes into the check until it is passed. */}
@@ -428,15 +464,7 @@ export default async function LessonPage({ params }: Props) {
             currentSlug={slug}
             courseHref={`/atlas/${series}`}
             courseName={seriesInfo.name}
-            nextOverride={
-              milestone && !milestonePassed
-                ? {
-                    href: `/atlas/${series}/check/${milestone.n}`,
-                    label: `Knowledge Check ${milestone.n}`,
-                    sublabel: `Lessons ${milestone.lessons[0]}–${milestone.lessons[1]}`,
-                  }
-                : undefined
-            }
+            nextOverride={nextOverride}
           />
         </div>
 

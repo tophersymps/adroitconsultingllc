@@ -12,6 +12,12 @@ export interface LessonOutlineProps {
   courseHref?: string;
   courseName?: string;
   hasAudio?: boolean;
+  progress?: {
+    lessonNumber: number;
+    totalLessons: number;
+    completedCount?: number | null;
+  };
+  keyboardHint?: boolean;
 }
 
 /**
@@ -47,6 +53,8 @@ export default function LessonOutline({
   courseHref,
   courseName,
   hasAudio = false,
+  progress,
+  keyboardHint = false,
 }: LessonOutlineProps) {
   const [activeId, setActiveId] = useState<string | null>(items[0]?.id ?? null);
   const [open, setOpen] = useState(false);
@@ -225,6 +233,25 @@ export default function LessonOutline({
     );
   }
 
+  const hasValidProgress =
+    Boolean(progress) && (progress?.totalLessons ?? 0) > 0;
+  const isCompletedProgress =
+    hasValidProgress && typeof progress?.completedCount === "number";
+  const progressNumerator = hasValidProgress
+    ? Math.min(
+        Math.max(
+          isCompletedProgress
+            ? (progress!.completedCount as number)
+            : progress!.lessonNumber,
+          0,
+        ),
+        progress!.totalLessons,
+      )
+    : 0;
+  const progressPercent = hasValidProgress
+    ? Math.round((progressNumerator / progress!.totalLessons) * 100)
+    : 0;
+
   return (
     <aside
       aria-label={ariaLabel}
@@ -234,6 +261,41 @@ export default function LessonOutline({
           : "top-24 max-h-[calc(100vh-7.5rem)]"
       }`}
     >
+      {hasValidProgress && progress ? (
+        <div className="mb-4 pb-4 border-b border-[var(--border-default)]">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="font-mono text-[11px] font-semibold text-[var(--ink-primary)]">
+              Lesson {progress.lessonNumber} of {progress.totalLessons}
+            </span>
+            <span className="font-mono text-[11px] font-bold text-[var(--accent)]">
+              {progressPercent}%
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuenow={progressPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={
+              isCompletedProgress
+                ? "Course completion progress"
+                : "Course lesson progress"
+            }
+            className="h-1.5 w-full rounded-full bg-[var(--border-default)] overflow-hidden"
+          >
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+          {isCompletedProgress ? (
+            <p className="text-[11px] text-[var(--ink-muted)] mt-1.5 mb-0">
+              {progress.completedCount} of {progress.totalLessons} completed
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="font-mono text-[10.5px] font-bold uppercase tracking-[0.08em] text-[var(--ink-muted)] mb-3">
         {title}
       </div>
@@ -279,6 +341,25 @@ export default function LessonOutline({
           <span aria-hidden="true">&uarr;</span>
           <span>Back to top</span>
         </button>
+        {keyboardHint ? (
+          <div className="pt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[var(--ink-faint)]">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                [
+              </kbd>
+              <kbd className="rounded border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                ]
+              </kbd>
+              <span>prev / next</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-[var(--border-default)] bg-[var(--surface-card-soft)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                /
+              </kbd>
+              <span>search</span>
+            </span>
+          </div>
+        ) : null}
       </div>
     </aside>
   );

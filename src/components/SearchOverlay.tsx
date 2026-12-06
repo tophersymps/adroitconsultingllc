@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { EMPTY_SEARCH_RESULTS, searchDocs } from "@/lib/search";
 import { trackSearch } from "@/lib/analytics";
@@ -71,7 +72,13 @@ type LoadState = "idle" | "loading" | "ready" | "error";
  *    announced (WCAG 4.1.3). On failure the overlay stays usable — the input
  *    and the message remain — never a blank panel.
  */
-export default function SearchOverlay() {
+export interface SearchOverlayProps {
+  enableGlobalShortcut?: boolean;
+}
+
+export default function SearchOverlay({
+  enableGlobalShortcut = true,
+}: SearchOverlayProps = {}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Seeded from the module cache so a remount within the TTL never refetches.
@@ -154,6 +161,40 @@ export default function SearchOverlay() {
     }
   }, [open]);
 
+  // Global shortcut: press `/` (outside text inputs) or `Cmd/Ctrl+K` to open search.
+  useEffect(() => {
+    if (!enableGlobalShortcut || open) return;
+    function onGlobalKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen(true);
+        return;
+      }
+
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable ||
+          target.closest('[contenteditable="true"], [role="textbox"]')
+        ) {
+          return;
+        }
+      }
+      e.preventDefault();
+      setOpen(true);
+    }
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, [enableGlobalShortcut, open]);
+
   // Close on Escape; restore focus to the trigger once the dialog unmounts.
   useEffect(() => {
     if (!open) return;
@@ -229,6 +270,127 @@ export default function SearchOverlay() {
             ? `${results.total} result${results.total === 1 ? "" : "s"} for ${query}`
             : `No results for ${query}`;
 
+  const dialogContent = open ? (
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Site search"
+      onKeyDown={onDialogKeyDown}
+      className="fixed inset-0 z-[80] bg-navy/50 dark:bg-black/60 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
+      onClick={() => setOpen(false)}
+    >
+      <div
+        className="w-full max-w-[560px] bg-[var(--surface-card)] rounded-xl shadow-2xl ring-1 ring-[var(--border-default)] overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Input row */}
+        <div className="flex items-center gap-3 px-4 border-b border-[var(--border-default)]">
+          <svg
+            aria-hidden
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="text-[var(--ink-faint)] shrink-0"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search posts, series & lessons…"
+            aria-label="Search query"
+            className="flex-1 h-[52px] bg-transparent border-none text-[15px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--focus-ring)] rounded-md"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="bg-none border-none cursor-pointer text-[var(--ink-faint)] hover:text-[var(--ink-primary)] text-sm shrink-0"
+              aria-label="Clear search"
+            >
+              &times;
+            </button>
+          )}
+        </div>
+
+        {/* Results — live region announces load state, count and no-results */}
+        <div
+          role="status"
+          aria-live="polite"
+          className="max-h-[52vh] overflow-y-auto p-2"
+        >
+          <span className="sr-only">{liveStatus}</span>
+
+          {loadState === "loading" && (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
+              Loading search…
+            </p>
+          )}
+
+          {loadState === "error" && (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
+              Search is unavailable — try again.
+            </p>
+          )}
+
+          {loadState === "ready" && !query.trim() && (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
+              Type to search across posts, series and lessons.
+            </p>
+          )}
+
+          {loadState === "ready" && empty && (
+            <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
+              No results for “{query}”.
+            </p>
+          )}
+
+          {results.total > 0 && (
+            <div className="flex flex-col gap-1">
+              {(["posts", "series", "lessons"] as const).map((key) =>
+                results[key].length > 0 ? (
+                  <div key={key}>
+                    <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--ink-faint)]">
+                      {results[key][0].group}
+                    </div>
+                    {results[key].map((hit) => (
+                      <button
+                        key={`${key}-${hit.href}`}
+                        type="button"
+                        onClick={() => go(hit.href)}
+                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--surface-sunken)] transition-colors duration-100 cursor-pointer bg-none border-none"
+                      >
+                        <span className="block text-[14px] font-semibold text-[var(--ink-primary)] truncate">
+                          {hit.title}
+                        </span>
+                        <span className="block text-[12px] text-[var(--ink-muted)] truncate mt-0.5">
+                          {hit.snippet}
+                        </span>
+                        {hit.meta && (
+                          <span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ink-faint)] mt-1">
+                            {hit.meta}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                ) : null,
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <>
       <button
@@ -236,6 +398,7 @@ export default function SearchOverlay() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Search site"
+        title="Search site (/ or Ctrl+K)"
         aria-haspopup="dialog"
         className="bg-none border-none cursor-pointer p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors duration-150"
       >
@@ -255,126 +418,9 @@ export default function SearchOverlay() {
         </svg>
       </button>
 
-      {open && (
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Site search"
-          onKeyDown={onDialogKeyDown}
-          className="fixed inset-0 z-[80] bg-navy/50 dark:bg-black/60 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
-          onClick={() => setOpen(false)}
-        >
-          <div
-            className="w-full max-w-[560px] bg-[var(--surface-card)] rounded-xl shadow-2xl ring-1 ring-[var(--border-default)] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Input row */}
-            <div className="flex items-center gap-3 px-4 border-b border-[var(--border-default)]">
-              <svg
-                aria-hidden
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="text-[var(--ink-faint)] shrink-0"
-              >
-                <circle cx="11" cy="11" r="7" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                ref={inputRef}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search posts, series & lessons…"
-                aria-label="Search query"
-                className="flex-1 h-[52px] bg-transparent border-none text-[15px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--focus-ring)] rounded-md"
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => setQuery("")}
-                  className="bg-none border-none cursor-pointer text-[var(--ink-faint)] hover:text-[var(--ink-primary)] text-sm shrink-0"
-                  aria-label="Clear search"
-                >
-                  &times;
-                </button>
-              )}
-            </div>
-
-            {/* Results — live region announces load state, count and no-results */}
-            <div
-              role="status"
-              aria-live="polite"
-              className="max-h-[52vh] overflow-y-auto p-2"
-            >
-              <span className="sr-only">{liveStatus}</span>
-
-              {loadState === "loading" && (
-                <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
-                  Loading search…
-                </p>
-              )}
-
-              {loadState === "error" && (
-                <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
-                  Search is unavailable — try again.
-                </p>
-              )}
-
-              {loadState === "ready" && !query.trim() && (
-                <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
-                  Type to search across posts, series and lessons.
-                </p>
-              )}
-
-              {loadState === "ready" && empty && (
-                <p className="px-3 py-6 text-center text-sm text-[var(--ink-muted)]">
-                  No results for “{query}”.
-                </p>
-              )}
-
-              {results.total > 0 && (
-                <div className="flex flex-col gap-1">
-                  {(["posts", "series", "lessons"] as const).map((key) =>
-                    results[key].length > 0 ? (
-                      <div key={key}>
-                        <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--ink-faint)]">
-                          {results[key][0].group}
-                        </div>
-                        {results[key].map((hit) => (
-                          <button
-                            key={`${key}-${hit.href}`}
-                            type="button"
-                            onClick={() => go(hit.href)}
-                            className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--surface-sunken)] transition-colors duration-100 cursor-pointer bg-none border-none"
-                          >
-                            <span className="block text-[14px] font-semibold text-[var(--ink-primary)] truncate">
-                              {hit.title}
-                            </span>
-                            <span className="block text-[12px] text-[var(--ink-muted)] truncate mt-0.5">
-                              {hit.snippet}
-                            </span>
-                            {hit.meta && (
-                              <span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--ink-faint)] mt-1">
-                                {hit.meta}
-                              </span>
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    ) : null,
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {dialogContent && typeof document !== "undefined"
+        ? createPortal(dialogContent, document.body)
+        : null}
     </>
   );
 }

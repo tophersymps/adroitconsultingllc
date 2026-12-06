@@ -4,6 +4,8 @@ import { requireAdminApi } from "@/lib/admin";
 import { checkOrigin, checkRateLimit, getClientIp } from "@/lib/api-security";
 import { getSupabaseServerClient } from "@/lib/db/server";
 import {
+  buildWeeklyDigestHtml,
+  buildWeeklyDigestSubject,
   selectRecentPublishedPosts,
   sendWeeklyDigestEmail,
 } from "@/lib/post-notifications";
@@ -13,8 +15,57 @@ export const dynamic = "force-dynamic";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function clampDays(value: unknown): number {
+  if (typeof value === "string") {
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isFinite(parsed)) return 7;
+    return Math.min(Math.max(parsed, 1), 31);
+  }
   if (typeof value !== "number" || !Number.isFinite(value)) return 7;
   return Math.min(Math.max(Math.trunc(value), 1), 31);
+}
+
+export async function GET(req: NextRequest) {
+  const gate = await requireAdminApi();
+  if (!gate.ok) return gate.response;
+
+  const days = clampDays(req.nextUrl.searchParams.get("days"));
+  const recentPosts = selectRecentPublishedPosts(posts, { days });
+  if (recentPosts.length === 0) {
+    return NextResponse.json({
+      ok: true,
+      postsCount: 0,
+      subject: null,
+      html: null,
+    });
+  }
+
+  let recipientName: string | null = null;
+  try {
+    const supabase = await getSupabaseServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    const rawName = (user as { user_metadata?: { name?: unknown } } | null)
+      ?.user_metadata?.name;
+    if (typeof rawName === "string" && rawName.trim()) {
+      recipientName = rawName.trim();
+    }
+  } catch {
+    recipientName = null;
+  }
+
+  const subject = `[Preview] ${buildWeeklyDigestSubject(recentPosts)}`;
+  const html = buildWeeklyDigestHtml(recentPosts, "preview-token", {
+    recipientName,
+    siteUrl: req.nextUrl.origin,
+  });
+
+  return NextResponse.json({
+    ok: true,
+    postsCount: recentPosts.length,
+    subject,
+    html,
+  });
 }
 
 export async function POST(req: NextRequest) {
