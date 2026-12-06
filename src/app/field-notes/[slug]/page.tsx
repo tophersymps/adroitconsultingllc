@@ -143,13 +143,15 @@ export default async function BlogPostPage({ params }: Props) {
             </div>
           )}
 
-          <ShareBar />
+          <div className="print:hidden">
+            <ShareBar />
 
-          {/* Read progress */}
-          <div className="mt-4 pt-4 border-t border-gray-100 dark:border-[var(--border-subtle)]">
-            <PostReadProgress slug={`blog/${post.slug}`} contentType="blog" unreadLabel="Not read yet" />
-            <div className="mt-3">
-              <MarkAsRead slug={`blog/${post.slug}`} contentType="blog" />
+            {/* Read progress */}
+            <div className="mt-4 pt-4 border-t border-gray-100 dark:border-[var(--border-subtle)]">
+              <PostReadProgress slug={`blog/${post.slug}`} contentType="blog" unreadLabel="Not read yet" />
+              <div className="mt-3">
+                <MarkAsRead slug={`blog/${post.slug}`} contentType="blog" />
+              </div>
             </div>
           </div>
         </div>
@@ -195,7 +197,7 @@ export default async function BlogPostPage({ params }: Props) {
             preserved on this same element — the width card is not duplicated
             or replaced, and the player stays nested inside it. */}
         {audio && (
-          <div className="sticky top-16 z-40 max-w-[920px] mx-auto px-6 my-6">
+          <div className="sticky top-16 z-40 max-w-[920px] mx-auto px-6 my-6 print:hidden">
             <AudioPlayerLazy slug={post.slug} hasAudio />
           </div>
         )}
@@ -232,10 +234,12 @@ export default async function BlogPostPage({ params }: Props) {
         <DigestSubscribeCard />
 
         {/* Next/Prev */}
-        <PostNavigation prev={prev} next={next} />
+        <div className="print:hidden">
+          <PostNavigation prev={prev} next={next} />
 
-        {/* B-20 — Post → Learn funnel + related posts */}
-        <KeepLearning post={post} allPosts={posts} />
+          {/* B-20 — Post → Learn funnel + related posts */}
+          <KeepLearning post={post} allPosts={posts} />
+        </div>
       </main>
 
       <Footer />

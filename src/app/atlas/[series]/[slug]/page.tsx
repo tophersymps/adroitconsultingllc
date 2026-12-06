@@ -366,13 +366,15 @@ export default async function LessonPage({ params }: Props) {
             </div>
           )}
 
-          <ShareBar />
+          <div className="print:hidden">
+            <ShareBar />
 
-          {/* Lesson completion progress */}
-          <div className="mt-4 pt-4 border-t border-gray-100">
-            <LessonCompleteProgress lessonSlug={lesson.slug} />
-            <div className="mt-3">
-              <MarkComplete lessonSlug={lesson.slug} label={`lesson ${lesson.slug}`} />
+            {/* Lesson completion progress */}
+            <div className="mt-4 pt-4 border-t border-gray-100">
+              <LessonCompleteProgress lessonSlug={lesson.slug} />
+              <div className="mt-3">
+                <MarkComplete lessonSlug={lesson.slug} label={`lesson ${lesson.slug}`} />
+              </div>
             </div>
           </div>
         </div>
@@ -384,7 +386,7 @@ export default async function LessonPage({ params }: Props) {
             docked just below the site header). The lesson slug is unique
             across the catalogue, so the player fetches /api/audio/<slug>. */}
         {audio && (
-          <div className="sticky top-16 z-40 max-w-[920px] mx-auto px-6 my-6">
+          <div className="sticky top-16 z-40 max-w-[920px] mx-auto px-6 my-6 print:hidden">
             <AudioPlayerLazy
               slug={slug}
               hasAudio
@@ -420,21 +422,23 @@ export default async function LessonPage({ params }: Props) {
 
         {/* Prev/Next within series (authored sequence). On a range-end lesson
             the "next" slot routes into the check until it is passed. */}
-        <LessonNavigation
-          lessons={lessons}
-          currentSlug={slug}
-          courseHref={`/atlas/${series}`}
-          courseName={seriesInfo.name}
-          nextOverride={
-            milestone && !milestonePassed
-              ? {
-                  href: `/atlas/${series}/check/${milestone.n}`,
-                  label: `Knowledge Check ${milestone.n}`,
-                  sublabel: `Lessons ${milestone.lessons[0]}–${milestone.lessons[1]}`,
-                }
-              : undefined
-          }
-        />
+        <div className="print:hidden">
+          <LessonNavigation
+            lessons={lessons}
+            currentSlug={slug}
+            courseHref={`/atlas/${series}`}
+            courseName={seriesInfo.name}
+            nextOverride={
+              milestone && !milestonePassed
+                ? {
+                    href: `/atlas/${series}/check/${milestone.n}`,
+                    label: `Knowledge Check ${milestone.n}`,
+                    sublabel: `Lessons ${milestone.lessons[0]}–${milestone.lessons[1]}`,
+                  }
+                : undefined
+            }
+          />
+        </div>
 
         {/* Constellation + Chronicle (B-18): star-ignition celebration on
             lesson completion. Authed only (guests have no persistent
