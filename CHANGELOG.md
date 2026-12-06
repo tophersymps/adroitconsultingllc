@@ -2,6 +2,38 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### Editorial Weekly Digest Overhaul, Admin HTML Preview, Course Progress, and Keyboard Shortcuts
+
+**What** - Replaced the weekly Field Notes digest template in `src/lib/post-notifications.ts` and `scripts/send-weekly-digest.mjs` with an editorial table-based Adroit Consulting HTML design (navy masthead, crimson accent rule, PNG brand mark, dark-mode support, safe lead cover image, hairline-divided numbered items), added `GET /api/admin/email/preview` plus a Desktop/Mobile HTML preview iframe on `/admin/email`, added course progress + keyboard hints to the Atlas desktop `LessonOutline`, added `[` / `]` lesson navigation via `LessonKeyboardNav`, and added `/` / `Ctrl+K` global search shortcuts to `SearchOverlay`.
+
+**Why** - Elevates the weekly email digest to match Adroit Consulting branding, lets admins visually verify email rendering in both viewport widths without requiring a Resend send, and gives learners instant course completion context plus keyboard navigation.
+
+**Verified** - Targeted Vitest suites (`post-notifications`, `/api/admin/email/preview`, `/api/cron/weekly-digest`, `LessonOutline`, `LessonKeyboardNav`, `SearchOverlay`, `MDXArticle`, `server-only-guard`), `npx tsc --noEmit`, `npm run lint`, and `npm run build` passed.
+
+**Known Issues** - None.
+
+### Override `cross-spawn` to `>=7.1.0` (Dependabot #96)
+
+**What** - Added `"cross-spawn": "^7.1.0"` to `overrides` in `package.json` and updated `package-lock.json` so `eslint` resolves `cross-spawn@7.1.2`.
+
+**Why** - Resolves Dependabot high-severity alert #96 (`cross-spawn@7.0.6` Windows argument injection).
+
+**Verified** - `npm ls cross-spawn` resolves `7.1.2`, `npm audit` reports no `cross-spawn` advisory, and `npm run lint`, `npx tsc --noEmit`, and `npm run build` pass.
+
+**Known Issues** - None.
+
+### Weekly Digest Editorial Polish, Atlas Spotlight, MSO Hardening, and Dark Preview
+
+**What** - Consolidated weekly Field Notes email generation into shared `src/lib/weekly-digest-template.mjs` (used by both `src/lib/post-notifications.ts` and `scripts/send-weekly-digest.mjs`), switched multi-post subject lines to lead with the top story, added `reply_to` headers and a reply prompt, added issue date and reading-time rollup, matched lead posts to a public Adroit Atlas spotlight card, added optional compact thumbnails on secondary stories, hardened Outlook MSO table wrappers and mobile masthead stacking, appended weekly digest UTM parameters on outbound content links, and added a Light / Dark toggle to `/admin/email` and `GET /api/admin/email/preview`.
+
+**Why** - Improves open-rate clarity, reader reply conversion, cross-navigation to Atlas courses, Outlook/iPhone Mail layout reliability, campaign attribution, and eliminates template duplication between Next.js routes and the CLI script.
+
+**Verified** - `node scripts/send-weekly-digest.mjs --preview-to preview@example.com --dry-run`, Vitest (`post-notifications`, `/api/admin/email/preview`, `/api/cron/weekly-digest`, `atlas-launch`, `server-only-guard`), `npx tsc --noEmit`, `npm run lint`, and `npm run build` passed.
+
+**Known Issues** - None.
+
+
+
 ### Admin email digest dashboard, code block copy buttons, and clean print mode
 
 **What** - Added `getEmailDigestAdminSummary` (`src/lib/db/service.ts`), `subjectPrefix` support (`src/lib/post-notifications.ts`), admin routes `GET /api/admin/email/digest` and `POST /api/admin/email/preview`, and the `/admin/email` dashboard (`src/app/admin/email/page.tsx`, linked under System in `AdminShell`) for subscriber counts, queued Monday posts, delivery history, and 1-click `[Preview]` Resend sends; added `PreBlock` (`src/components/MDX/PreBlock.tsx`, wired when `headingIds` is enabled in `MDXArticle`) with one-click code copying; added clean `@media print` paper styles (`src/app/globals.css`) and `print:hidden` chrome classes on lessons and Field Notes articles; added unit tests across DB helpers, admin API routes, and `PreBlock`.
