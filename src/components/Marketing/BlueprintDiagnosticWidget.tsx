@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { BlueprintDefinition } from "@/lib/blueprints";
+import { trackBlueprintDiagnosticClick } from "@/lib/analytics";
 
 interface Props {
   blueprint: BlueprintDefinition;
@@ -298,6 +299,14 @@ export default function BlueprintDiagnosticWidget({ blueprint }: Props) {
         </p>
         <Link
           href={contactHrefWithContext}
+          onClick={() =>
+            trackBlueprintDiagnosticClick({
+              slug: blueprint.slug,
+              score: assessment.total,
+              max: assessment.max,
+              tier: assessment.tier,
+            })
+          }
           className="inline-flex flex-shrink-0 items-center justify-center rounded-lg bg-[var(--accent-band)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-band-on)] hover:bg-[var(--accent-band-hover)] transition-colors no-underline"
         >
           Bring results to a discovery call &rarr;

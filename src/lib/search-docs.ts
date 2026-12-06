@@ -16,6 +16,7 @@
 
 import { posts } from "@/data/posts";
 import type { LearningSeries } from "@/data/types";
+import { BLUEPRINTS } from "@/lib/blueprints";
 import type { SearchDoc } from "@/shared/contracts-search";
 
 /**
@@ -78,5 +79,15 @@ export function buildSearchDocs(
     })),
   );
 
-  return [...postDocs, ...seriesDocs, ...lessonDocs];
+  const blueprintDocs: SearchDoc[] = BLUEPRINTS.map((bp) => ({
+    type: "blueprint",
+    title: bp.title,
+    href: `/blueprints/${bp.slug}`,
+    group: "Blueprints",
+    snippet: snippet(bp.summary),
+    meta: bp.serviceName,
+    terms: terms("blueprint", "checklist", "pdf", bp.slug, bp.serviceName),
+  }));
+
+  return [...blueprintDocs, ...postDocs, ...seriesDocs, ...lessonDocs];
 }

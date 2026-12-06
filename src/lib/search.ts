@@ -60,30 +60,35 @@ export function searchDocs(
   query: string,
 ): SearchResults {
   const q = normalize(query);
-  if (!q) return { posts: [], series: [], lessons: [], total: 0 };
+  if (!q) return { blueprints: [], posts: [], series: [], lessons: [], total: 0 };
 
+  const blueprints: SearchHit[] = [];
   const posts: SearchHit[] = [];
   const series: SearchHit[] = [];
   const lessons: SearchHit[] = [];
 
   for (const doc of docs) {
     if (!docMatches(q, doc)) continue;
-    if (doc.type === "post" && posts.length < 8) posts.push(toHit(doc));
+    if (doc.type === "blueprint" && blueprints.length < 5)
+      blueprints.push(toHit(doc));
+    else if (doc.type === "post" && posts.length < 8) posts.push(toHit(doc));
     else if (doc.type === "series" && series.length < 5) series.push(toHit(doc));
     else if (doc.type === "lesson" && lessons.length < 10)
       lessons.push(toHit(doc));
   }
 
   return {
+    blueprints,
     posts,
     series,
     lessons,
-    total: posts.length + series.length + lessons.length,
+    total: blueprints.length + posts.length + series.length + lessons.length,
   };
 }
 
 /** Empty result set (shared constant shape for the overlay's initial state). */
 export const EMPTY_SEARCH_RESULTS: SearchResults = {
+  blueprints: [],
   posts: [],
   series: [],
   lessons: [],

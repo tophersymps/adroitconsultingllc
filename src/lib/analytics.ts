@@ -342,3 +342,36 @@ export function trackSearch(params: {
     result_count: params.resultCount,
   });
 }
+
+/** A visitor downloaded a blueprint PDF directly, from the hub, or after email confirm. */
+export function trackBlueprintDownload(params: {
+  slug: string;
+  source: "direct" | "email-confirm" | "hub";
+}): void {
+  trackEvent("blueprint_download", {
+    slug: params.slug,
+    source: params.source,
+  });
+}
+
+/** A visitor requested a blueprint PDF via email on its detail page. */
+export function trackBlueprintEmailRequest(params: { slug: string }): void {
+  trackEvent("blueprint_email_request", {
+    slug: params.slug,
+  });
+}
+
+/** A visitor clicked through from an interactive blueprint diagnostic to a discovery call. */
+export function trackBlueprintDiagnosticClick(params: {
+  slug: string;
+  score: number;
+  max: number;
+  tier: string;
+}): void {
+  trackEvent("blueprint_diagnostic_click", {
+    slug: params.slug,
+    score: params.score,
+    max: params.max,
+    tier: params.tier,
+  });
+}

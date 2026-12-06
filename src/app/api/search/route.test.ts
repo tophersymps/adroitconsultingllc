@@ -133,9 +133,12 @@ describe("GET /api/search", () => {
     }
   });
 
-  it("includes posts, the visible series and their lessons", async () => {
+  it("includes blueprints, posts, the visible series and their lessons", async () => {
     const { body } = await getPayload();
     const hrefs = body.docs.map((d) => d.href);
+    expect(hrefs).toContain("/blueprints/salesforce-agentforce-readiness");
+    expect(hrefs).toContain("/blueprints/workflow-automation-ai-guardrails");
+    expect(hrefs).toContain("/blueprints/digital-experience-lead-flow-audit");
     expect(hrefs.some((h) => h.startsWith("/field-notes/"))).toBe(true);
     expect(hrefs).toContain("/atlas/salesforce-architect");
     expect(

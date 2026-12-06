@@ -46,8 +46,22 @@ const lessonDoc = (
   terms: [seriesSlug, slug, ...terms],
 });
 
+const blueprintDoc = (slug: string, title: string): SearchDoc => ({
+  type: "blueprint",
+  title,
+  href: `/blueprints/${slug}`,
+  group: "Blueprints",
+  snippet: `Summary of ${title}`,
+  meta: "Salesforce Platform Strategy",
+  terms: ["blueprint", "pdf", slug],
+});
+
 describe("search — searchDocs", () => {
   const docs: SearchDoc[] = [
+    blueprintDoc(
+      "salesforce-agentforce-readiness",
+      "Salesforce Readiness Checklist",
+    ),
     postDoc("react-19", "React 19 Activity", {
       meta: "React & Web Dev",
       terms: ["React & Web Dev", "React", "react-19"],
@@ -60,6 +74,7 @@ describe("search — searchDocs", () => {
 
   it("returns empty results for empty query", () => {
     expect(searchDocs(docs, "")).toEqual({
+      blueprints: [],
       posts: [],
       series: [],
       lessons: [],
@@ -114,10 +129,21 @@ describe("search — searchDocs", () => {
     ).toBe(1);
   });
 
-  it("aggregates totals across groups", () => {
+  it("matches blueprints and aggregates totals across groups", () => {
+    const bpOnly = searchDocs(docs, "blueprint");
+    expect(bpOnly.blueprints).toHaveLength(1);
+    expect(bpOnly.blueprints[0]).toMatchObject({
+      type: "blueprint",
+      href: "/blueprints/salesforce-agentforce-readiness",
+      group: "Blueprints",
+    });
+
     const res = searchDocs(docs, "Salesforce");
     expect(res.total).toBe(
-      res.posts.length + res.series.length + res.lessons.length,
+      res.blueprints.length +
+        res.posts.length +
+        res.series.length +
+        res.lessons.length,
     );
   });
 

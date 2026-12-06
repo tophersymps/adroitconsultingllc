@@ -13,7 +13,7 @@
  */
 
 /** Which result group a document belongs to (rendered as the group label). */
-export type SearchDocType = "post" | "series" | "lesson";
+export type SearchDocType = "blueprint" | "post" | "series" | "lesson";
 
 /**
  * One searchable record. Deliberately carries NO body/section/content field:
@@ -51,6 +51,7 @@ export interface SearchHit {
 
 /** Grouped result set returned by `searchDocs()` and rendered by the overlay. */
 export interface SearchResults {
+  blueprints: SearchHit[];
   posts: SearchHit[];
   series: SearchHit[];
   lessons: SearchHit[];
