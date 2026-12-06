@@ -120,4 +120,17 @@ describe("/contact submit status announcement (t_befe5aac F2)", () => {
 
     vi.unstubAllGlobals();
   });
+
+  it("pre-selects Service Interest from ?service= query parameter", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/contact?service=Salesforce+Platform+Strategy",
+    );
+    render(<Contact />);
+    expect(
+      (screen.getByLabelText(/Service Interest/i) as HTMLSelectElement).value,
+    ).toBe("Salesforce Platform Strategy");
+    window.history.replaceState(null, "", "/contact");
+  });
 });

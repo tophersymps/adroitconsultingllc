@@ -3,10 +3,16 @@ import { buildMetadata } from "@/lib/seo";
 import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
 import ServiceCard from "@/components/Marketing/sections/ServiceCard";
+import ProofOfCraftSection from "@/components/Marketing/sections/ProofOfCraftSection";
 import CTABlock from "@/components/Marketing/sections/CTABlock";
 import ScrollReveal from "@/components/Marketing/effects/ScrollReveal";
 import StaggerChildren from "@/components/Marketing/effects/StaggerChildren";
 import MarketingPage from "@/components/Marketing/MarketingPage";
+import {
+  HOME_PROOF_SLUGS,
+  PUBLIC_ATLAS_SPOTLIGHTS,
+  resolveProofPosts,
+} from "@/lib/marketing-proof";
 
 const pageSEO = buildMetadata({
   title: "Adroit Consulting",
@@ -107,14 +113,41 @@ const WHY_ITEMS = [
   },
 ];
 
+const HOW_WE_WORK = [
+  {
+    step: "01 · 45 Minutes",
+    title: "Discovery Call",
+    description:
+      "We map your current systems, operational bottlenecks, and priorities together so you leave with clear next steps—not a generic sales deck.",
+  },
+  {
+    step: "02 · 2 Weeks",
+    title: "Fixed-Scope Diagnostic",
+    description:
+      "Hands-on review of your Salesforce org, integrations, workflows, or web stack. You get a concrete target architecture, risk register, and prioritized 90-day plan you own outright.",
+  },
+  {
+    step: "03 · 4–12 Weeks",
+    title: "Focused Delivery Sprints",
+    description:
+      "Senior-led implementation, integration, automated testing, and team enablement delivered in production increments your internal team can run.",
+  },
+];
+
 export default function Home() {
+  const proofPosts = resolveProofPosts(HOME_PROOF_SLUGS);
+  const atlasPaths = [
+    PUBLIC_ATLAS_SPOTLIGHTS["salesforce-architect"],
+    PUBLIC_ATLAS_SPOTLIGHTS["agentic-ai"],
+  ];
+
   return (
     <MarketingPage>
       <HeroSection
         title="Modernize Operations with Salesforce and AI"
         subtitle="Adroit Consulting modernizes operations through Salesforce strategy, intelligent automation, and AI-enhanced digital experiences that connect your systems to how your teams actually work."
         primaryCta={{
-          label: "Schedule a Strategy Consultation",
+          label: "Request a Strategy Consultation",
           href: "/contact",
         }}
         secondaryCta={{
@@ -163,6 +196,52 @@ export default function Home() {
 
       <SectionContainer>
         <ScrollReveal>
+          <div className="max-w-3xl">
+            <div className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-[var(--accent-band)]">
+              Engagement Model
+            </div>
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[var(--ink-heading)] sm:text-4xl">
+              How We Work
+            </h2>
+            <p className="mt-4 text-lg leading-relaxed text-[var(--ink-muted)]">
+              Start with a bounded two-week diagnostic instead of an open-ended
+              retainer, then move into focused delivery sprints with clear ownership.
+            </p>
+          </div>
+        </ScrollReveal>
+        <StaggerChildren className="mt-12 grid gap-8 md:grid-cols-3" stagger={0.12}>
+          {HOW_WE_WORK.map((phase) => (
+            <ScrollReveal key={phase.title} direction="up">
+              <div className="h-full rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-7">
+                <div className="font-mono text-xs font-bold uppercase tracking-[0.08em] text-[var(--accent-band)]">
+                  {phase.step}
+                </div>
+                <h3 className="mt-3 text-xl font-semibold text-[var(--ink-strong)]">
+                  {phase.title}
+                </h3>
+                <p className="mt-3 text-base leading-relaxed text-[var(--ink-muted)]">
+                  {phase.description}
+                </p>
+              </div>
+            </ScrollReveal>
+          ))}
+        </StaggerChildren>
+      </SectionContainer>
+
+      <SectionContainer bg="gray">
+        <ScrollReveal>
+          <ProofOfCraftSection
+            heading="Field Notes & Architecture Playbooks"
+            subtitle="Technical notes and structured curricula from our practice—covering Salesforce architecture, integrations, and production AI."
+            posts={proofPosts}
+            atlasPaths={atlasPaths}
+            showHubLinks
+          />
+        </ScrollReveal>
+      </SectionContainer>
+
+      <SectionContainer>
+        <ScrollReveal>
           <div className="text-center">
             <h2 className="text-3xl font-bold tracking-tight text-[var(--ink-heading)] sm:text-4xl">
               Why Adroit
@@ -186,20 +265,13 @@ export default function Home() {
             </ScrollReveal>
           ))}
         </StaggerChildren>
-        <ScrollReveal delay={0.3}>
-          <p className="mx-auto mt-16 max-w-3xl text-center text-lg leading-relaxed text-[var(--ink-muted)]">
-            We deliver platforms and processes that cut execution time, raise
-            user adoption, and reduce operational overhead, with AI built in,
-            not bolted on.
-          </p>
-        </ScrollReveal>
       </SectionContainer>
 
       <ScrollReveal direction="none">
         <CTABlock
           headline="Fragmented systems or coordinated execution. Which one are you running?"
-          body="Book a 45-minute discovery session. We'll map your current-state constraints and outline a practical modernization path."
-          ctaLabel="Book Discovery Session"
+          body="Request a 45-minute discovery session. We'll map your current-state constraints and outline a practical modernization path."
+          ctaLabel="Request a Discovery Session"
           ctaHref="/contact"
         />
       </ScrollReveal>
