@@ -29,7 +29,14 @@
  * toggle, pagination) and writes `?category=` / `?read=` / `?sort=` back to the
  * URL via `router.replace` so filter choices stay shareable and survive refresh.
  */
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  getBookmarksSnapshot,
+  getServerBookmarksSnapshot,
+  hydrateBookmarksFromServer,
+  isPostBookmarked,
+  subscribeBookmarks,
+} from "@/lib/bookmarks";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { BlogPost } from "@/data/types";
@@ -152,10 +159,12 @@ function BlogListingContent({
   const urlCategory = categories.some((c) => c.key === categoryParam)
     ? categoryParam
     : "all";
-  // Read filter from ?read=all|unread|read (design brief §4.2)
+  // Read filter from ?read=all|unread|read|saved (design brief §4.2)
   const readParam = getParam(params, "read");
   const urlRead: ReadFilterValue =
-    readParam === "unread" || readParam === "read" ? readParam : "all";
+    readParam === "unread" || readParam === "read" || readParam === "saved"
+      ? readParam
+      : "all";
   const urlSort: SortOrder =
     getParam(params, "sort") === "oldest" ? "oldest" : "newest";
 
@@ -186,15 +195,23 @@ function BlogListingContent({
   const readKeys = filtered.map((post) => `blog/${post.slug}`);
 
   const { merge } = useProgressSummary(readKeys, []);
+  const bookmarks = useSyncExternalStore(
+    subscribeBookmarks,
+    getBookmarksSnapshot,
+    getServerBookmarksSnapshot,
+  );
 
-  // Apply the read filter against the REAL merged read state
+  // Apply the read / saved filter against merged read & bookmark state
   const readFiltered = useMemo(() => {
     if (readFilter === "all") return filtered;
+    if (readFilter === "saved") {
+      return filtered.filter((post) => isPostBookmarked(bookmarks, post.slug));
+    }
     return filtered.filter((post) => {
       const isRead = merge.read.has(`blog/${post.slug}`);
       return readFilter === "read" ? isRead : !isRead;
     });
-  }, [filtered, readFilter, merge.read]);
+  }, [filtered, readFilter, merge.read, bookmarks]);
 
   // Defensive sort — never trust generated array order in a view.
   const sorted = sortPosts(readFiltered, sortOrder);
@@ -241,6 +258,12 @@ function BlogListingContent({
   }
 
   const { user, isLoading: authLoading } = useAuth();
+
+  useEffect(() => {
+    if (user || readFilter === "saved") {
+      void hydrateBookmarksFromServer();
+    }
+  }, [user, readFilter]);
 
   return (
     <>

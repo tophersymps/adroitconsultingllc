@@ -1,9 +1,10 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
   getBookmarksSnapshot,
   getServerBookmarksSnapshot,
+  hydrateBookmarksFromServer,
   subscribeBookmarks,
   toggleBookmark,
   type BookmarkKind,
@@ -26,6 +27,10 @@ export default function BookmarkButton({
     getServerBookmarksSnapshot,
   );
   const saved = items.some((item) => item.id === id);
+
+  useEffect(() => {
+    void hydrateBookmarksFromServer();
+  }, []);
 
   function handleToggle() {
     const href =

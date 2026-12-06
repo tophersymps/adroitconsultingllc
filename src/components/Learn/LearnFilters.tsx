@@ -28,6 +28,9 @@ interface LearnFiltersProps {
   onSectionChange: (slug: string | null) => void;
   onGroupChange: (slug: string | null) => void;
   onQueryChange: (query: string) => void;
+  savedOnly?: boolean;
+  savedCount?: number;
+  onSavedOnlyChange?: (next: boolean) => void;
 }
 
 export default function LearnFilters({
@@ -39,6 +42,9 @@ export default function LearnFilters({
   onSectionChange,
   onGroupChange,
   onQueryChange,
+  savedOnly = false,
+  savedCount = 0,
+  onSavedOnlyChange,
 }: LearnFiltersProps) {
   // Groups under the active section (all when "All sections").
   const sectionGroups = groups.filter(
@@ -83,6 +89,23 @@ export default function LearnFilters({
                 </span>
               </button>
             ))}
+            {onSavedOnlyChange && (
+              <button
+                type="button"
+                onClick={() => onSavedOnlyChange(!savedOnly)}
+                aria-pressed={savedOnly}
+                className={`text-[13px] font-semibold px-[18px] min-h-[44px] inline-flex items-center justify-center rounded-full border cursor-pointer transition-all duration-150 ${
+                  savedOnly
+                    ? "bg-[var(--accent)] text-white border-[var(--accent)] shadow-md"
+                    : "bg-[var(--surface-card)] text-[var(--ink-muted)] border-[var(--border-default)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                }`}
+              >
+                Saved{" "}
+                <span className="font-mono text-[10.5px] ml-1.5 opacity-75">
+                  {savedCount}
+                </span>
+              </button>
+            )}
             </div>
 
         {/* Search */}

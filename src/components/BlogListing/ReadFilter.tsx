@@ -8,10 +8,16 @@
  */
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { useProgressSummary } from "@/lib/hooks/useProgressSummary";
+import {
+  getBookmarksSnapshot,
+  getServerBookmarksSnapshot,
+  isPostBookmarked,
+  subscribeBookmarks,
+} from "@/lib/bookmarks";
 
-export type ReadFilterValue = "all" | "unread" | "read";
+export type ReadFilterValue = "all" | "unread" | "read" | "saved";
 
 interface ReadFilterProps {
   /** Canonical read keys, e.g. ["blog/foo", "blog/bar"]. */
@@ -24,19 +30,29 @@ const options: { value: ReadFilterValue; label: string }[] = [
   { value: "all", label: "All" },
   { value: "unread", label: "Unread" },
   { value: "read", label: "Read" },
+  { value: "saved", label: "Saved" },
 ];
 
 export default function ReadFilter({ readKeys, value, onChange }: ReadFilterProps) {
   const { merge } = useProgressSummary(readKeys, []);
+  const bookmarks = useSyncExternalStore(
+    subscribeBookmarks,
+    getBookmarksSnapshot,
+    getServerBookmarksSnapshot,
+  );
 
   const counts = useMemo(() => {
     const readCount = readKeys.filter((key) => merge.read.has(key)).length;
+    const savedCount = readKeys.filter((key) =>
+      isPostBookmarked(bookmarks, key.replace(/^blog\//, "")),
+    ).length;
     return {
       all: readKeys.length,
       unread: readKeys.length - readCount,
       read: readCount,
+      saved: savedCount,
     };
-  }, [readKeys, merge.read]);
+  }, [readKeys, merge.read, bookmarks]);
 
   return (
     <div

@@ -6,9 +6,34 @@
  * client uses; these tests pin the Level N ordering + null-level (standalone)
  * fallback so the provisioned track renders in the right order.
  */
-import { describe, it, expect } from "vitest";
-import { groupOrder } from "./LearnHub";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import LearnHub, { groupOrder } from "./LearnHub";
+import {
+  __resetBookmarksHydrationForTest,
+  toggleBookmark,
+} from "@/lib/bookmarks";
 import type { LearnCardSeries } from "@/data/types";
+
+vi.mock("@/components/Constellations/PathConstellation", () => ({
+  default: () => <div data-testid="constellation" />,
+}));
+vi.mock("./ContinueLearning", () => ({
+  default: () => <div data-testid="continue-learning" />,
+}));
+vi.mock("@/lib/hooks/useCardGateUpgrade", () => ({
+  useCardGateUpgrade: (courses: LearnCardSeries[], gate: unknown) => ({
+    courses,
+    gate,
+  }),
+}));
+vi.mock("@/lib/hooks/useProgressSummary", () => ({
+  useProgressSummary: () => ({
+    merge: { read: new Set(), completedLessons: new Set() },
+    isLoading: false,
+    refresh: vi.fn(),
+  }),
+}));
 
 function card(overrides: Partial<LearnCardSeries>): LearnCardSeries {
   return {
@@ -56,5 +81,44 @@ describe("LearnHub groupOrder (t_f94e01d5)", () => {
     const b = card({ slug: "b", level: 2, sortOrder: 10 });
     const sorted = [a, b].sort(groupOrder);
     expect(sorted.map((c) => c.slug)).toEqual(["b", "a"]);
+  });
+});
+
+describe("LearnHub Saved filter chip", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    __resetBookmarksHydrationForTest();
+  });
+
+  it("filters rendered courses down to series containing saved lesson bookmarks", () => {
+    toggleBookmark({
+      id: "lesson/day-01",
+      kind: "lesson",
+      href: "/atlas/agentic-ai/day-01",
+      title: "Day 1",
+    });
+
+    const sec = { slug: "tracks", name: "Tracks" };
+    render(
+      <LearnHub
+        courses={[
+          card({ slug: "agentic-ai", name: "Agentic AI", section: sec }),
+          card({ slug: "ai-at-work", name: "AI at Work", section: sec }),
+        ]}
+        gate="guest-locked"
+        sections={[sec]}
+        groups={[]}
+      />,
+    );
+
+    expect(screen.getByText("Agentic AI")).toBeInTheDocument();
+    expect(screen.getByText("AI at Work")).toBeInTheDocument();
+
+    const savedBtn = screen.getByRole("button", { name: /Saved/ });
+    fireEvent.click(savedBtn);
+
+    expect(savedBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Agentic AI")).toBeInTheDocument();
+    expect(screen.queryByText("AI at Work")).toBeNull();
   });
 });
