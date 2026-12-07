@@ -91,14 +91,15 @@ export function buildSearchDocs(
     })),
     {
       type: "tool",
-      title: "Flow vs. Apex vs. Agentforce? Architecture Selector",
+      title: "Flow vs. Apex vs. Agentforce? Salesforce Automation Selector",
       href: "/tools/automation-selector",
       group: "Tools",
       snippet: snippet(
-        "Interactive eight-question selector that routes a process to a record-triggered flow, approval process, Apex job or AI-assisted lane.",
+        "Interactive eight-question Salesforce selector that routes a process to a record-triggered flow, schedule-triggered flow, approval process, Apex job or AI-assisted lane.",
       ),
-      meta: "Interactive tool",
+      meta: "Salesforce Platform Strategy",
       terms: terms(
+        "salesforce",
         "flow",
         "apex",
         "agentforce",

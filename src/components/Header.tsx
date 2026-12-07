@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition, type KeyboardEvent } from "react";
+import { Fragment, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -125,15 +125,26 @@ export default function Header() {
                   <div className="absolute left-0 top-full pt-2">
                     <div className="w-64 rounded-lg bg-[var(--surface-card)] border border-[var(--border-default)] shadow-[var(--shadow-menu)] p-2 flex flex-col">
                       {NAV.services.links.map((s) => (
-                        <Link
-                          key={s.href}
-                          href={`/${s.href}` as SiteRoute}
-                          aria-current={serviceActive(`/${s.href}`) ? "page" : undefined}
-                          onClick={() => setServicesOpen(false)}
-                          className="rounded-md px-3 py-2 text-sm font-medium text-[var(--ink-body)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
-                        >
-                          {s.label}
-                        </Link>
+                        <Fragment key={s.href}>
+                          <Link
+                            href={`/${s.href}` as SiteRoute}
+                            aria-current={serviceActive(`/${s.href}`) ? "page" : undefined}
+                            onClick={() => setServicesOpen(false)}
+                            className="rounded-md px-3 py-2 text-sm font-medium text-[var(--ink-body)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                          >
+                            {s.label}
+                          </Link>
+                          {s.href === "platform-strategy" && (
+                            <Link
+                              href="/tools/automation-selector"
+                              aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}
+                              onClick={() => setServicesOpen(false)}
+                              className="ml-3 mb-1 border-l-2 border-[var(--border-subtle)] rounded-r-md pl-3 pr-2 py-1.5 text-[13px] font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:border-[var(--accent)] aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                            >
+                              Salesforce Automation Selector
+                            </Link>
+                          )}
+                        </Fragment>
                       ))}
                       <div className="my-1 border-t border-[var(--border-subtle)]" />
                       <Link
@@ -143,14 +154,6 @@ export default function Header() {
                         className="rounded-md px-3 py-2 text-sm font-medium text-[var(--ink-body)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
                       >
                         Architecture Blueprints
-                      </Link>
-                      <Link
-                        href="/tools/automation-selector"
-                        aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}
-                        onClick={() => setServicesOpen(false)}
-                        className="rounded-md px-3 py-2 text-sm font-medium text-[var(--ink-body)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
-                      >
-                        Automation Selector
                       </Link>
                     </div>
                   </div>
@@ -231,15 +234,26 @@ export default function Header() {
                   Services
                 </span>
                 {NAV.services.links.map((s) => (
-                  <Link
-                    key={s.href}
-                    href={`/${s.href}` as SiteRoute}
-                    aria-current={serviceActive(`/${s.href}`) ? "page" : undefined}
-                    className="pl-3 text-[var(--ink-muted)] text-sm font-medium py-1 no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
-                    onClick={() => setMobileOpen(false)}
-                  >
-                    {s.label}
-                  </Link>
+                  <Fragment key={s.href}>
+                    <Link
+                      href={`/${s.href}` as SiteRoute}
+                      aria-current={serviceActive(`/${s.href}`) ? "page" : undefined}
+                      className="pl-3 text-[var(--ink-muted)] text-sm font-medium py-1 no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                      onClick={() => setMobileOpen(false)}
+                    >
+                      {s.label}
+                    </Link>
+                    {s.href === "platform-strategy" && (
+                      <Link
+                        href="/tools/automation-selector"
+                        aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}
+                        className="pl-6 text-[var(--ink-muted)] text-[13px] font-medium py-0.5 no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                        onClick={() => setMobileOpen(false)}
+                      >
+                        Salesforce Automation Selector
+                      </Link>
+                    )}
+                  </Fragment>
                 ))}
                 <Link
                   href="/blueprints"
@@ -248,14 +262,6 @@ export default function Header() {
                   onClick={() => setMobileOpen(false)}
                 >
                   Architecture Blueprints
-                </Link>
-                <Link
-                  href="/tools/automation-selector"
-                  aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}
-                  className="pl-3 text-[var(--ink-muted)] text-sm font-medium py-1 no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
-                  onClick={() => setMobileOpen(false)}
-                >
-                  Automation Selector
                 </Link>
               </div>
             ) : (

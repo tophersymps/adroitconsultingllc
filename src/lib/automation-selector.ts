@@ -251,9 +251,9 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
   "flow-scheduled": {
     id: "flow-scheduled",
     title: "Schedule-Triggered Flow",
-    tagline: "Move thousands of records per run out of the user's save.",
+    tagline: "Sweep thousands of structured records on a cadence outside user saves.",
     summary:
-      "Thousands of structured records per run cannot be processed inside one interactive save. A Schedule-Triggered Flow runs on a cadence, and each record its query returns is processed in its own flow interview, so each record commits on its own. The platform allows up to 250,000 flow interviews per 24 hours, or 200 per user licence, whichever is greater, so size the schedule against that ceiling.",
+      "Thousands of structured records per run cannot be processed inside one interactive save. A Schedule-Triggered Flow sweeps matching records on a cadence, and each record its query returns is processed in its own flow interview, so each record commits on its own. The platform allows up to 250,000 interviews per 24 hours, or 200 per user licence, whichever is greater, so size the schedule against that ceiling.",
     ...PLATFORM_SERVICE,
     watchOuts: [
       "Scheduled work is not a second record-triggered entry point, so it may run alongside an existing record-triggered flow.",
@@ -489,7 +489,7 @@ function resolveEntryPoint(
   if (answers.density === "flows-only") {
     if (isAsyncShape) return "no-record-triggered-entry-point";
     if (bucket === "flow-approval") return "invoked-by-existing-handler";
-    if (bucket === "flow-scheduled") return "extends-existing-handler";
+    if (bucket === "flow-scheduled") return "no-record-triggered-entry-point";
     return "extends-existing-handler";
   }
 
@@ -547,8 +547,9 @@ const ENTRY_POINT_DETAILS: Record<EntryPointStatementId, string> = {
 function resolveEntryPointDetail(
   entryPoint: EntryPointStatementId,
   bucket: AutomationPatternId,
+  density: ObjectDensity,
 ): string {
-  if (entryPoint === "extends-existing-handler" && bucket === "flow-scheduled") {
+  if (bucket === "flow-scheduled" && density === "flows-only") {
     return "The object already carries record-triggered flows. A cadence sweep over existing records belongs in a Schedule-Triggered Flow, which adds no record-triggered entry point on save and therefore does not compete with them. A Scheduled Path is only for work offset from a specific record event, not for a nightly run.";
   }
   return ENTRY_POINT_DETAILS[entryPoint];
@@ -933,7 +934,7 @@ export function evaluateAutomationArchitecture(
     scopeNotice: SCOPE_NOTICE_LINE,
     entryPoint,
     entryPointLabel: resolveEntryPointLabel(entryPoint, primaryId),
-    entryPointDetail: resolveEntryPointDetail(entryPoint, primaryId),
+    entryPointDetail: resolveEntryPointDetail(entryPoint, primaryId, answers.density),
     stepWorkBucket,
     stepWorkLabel,
     commitLane,

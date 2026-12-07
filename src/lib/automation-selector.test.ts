@@ -384,11 +384,10 @@ describe("automation-selector v2 architecture invariants", () => {
       const rec = evaluateAutomationArchitecture(c);
       if (rec.id !== "flow-scheduled" || c.density !== "flows-only") continue;
       rows += 1;
-      expect(rec.entryPoint).toBe("extends-existing-handler");
-      // Round 3.7 keeps this id on purpose: it is the routing signature. Only the
-      // label the card prints changed, so the id and the printed sentence now
-      // disagree by design (the label says no record-triggered entry point).
+      expect(rec.title).toBe("Schedule-Triggered Flow");
+      expect(rec.entryPoint).toBe("no-record-triggered-entry-point");
       expect(rec.entryPointLabel).toBe("No record-triggered entry point added");
+      expect(rec.summary).toMatch(/Schedule-Triggered Flow/);
       // Round 3.6: a Scheduled Path fires offset from a specific record event and
       // cannot sweep existing records, so the cadence sweep is a Schedule-
       // Triggered Flow, which adds no record-triggered entry point on save.
