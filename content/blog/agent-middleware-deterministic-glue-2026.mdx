@@ -18,7 +18,7 @@ Ask a team what an AI agent is and most will point at the model. The agent is th
 
 That framing is backwards, and it is why so many agent projects stall. In a working production agent, the model call is a small part of the system. The deterministic code around it, the glue that decides which model gets called, what the output must look like, what happens when it does not, and how the agent remembers where it was, is where the reliability actually lives. The model is the engine. The glue is the car. You can swap the engine and keep driving. You cannot drive a car with no chassis.
 
-This article walks through what that deterministic middle actually contains, why it decides whether an agent ships, and how to build it so the model stays the easy part. It draws on the patterns Anthropic publishes for building effective agents, the tool-layer economics that Moderne measured on real coding agents, and the anti-patterns that break enterprise agents in production. It closes with the governance pattern we run in our own delivery pipeline, because we hit the exact failure this article is about.
+This article walks through what that deterministic middle actually contains, why it decides whether an agent ships, and how to build it so the model stays the easy part. It draws on the patterns Anthropic publishes for building effective agents, the tool-layer economics Moderne demonstrated on live coding-agent runs, and the anti-patterns that break enterprise agents in production. It closes with the governance pattern we run in our own delivery pipeline, because we hit the exact failure this article is about.
 
 ## The model is the smallest part of the system
 
@@ -28,7 +28,7 @@ The loop is deterministic. The model is the only nondeterministic element in it,
 
 ![The engineering sits in the deterministic ring around the model call: routing, validation, retry, state, and tool schemas wrap a small model core](</diagrams/agent-middleware-deterministic-glue-2026/1-engineering-sits.png>)
 
-This is the mental model that separates teams that ship agents from teams that ship demos. A demo is a single model call with a prompt. An agent is a system where the model call is one step in a loop that someone has engineered to be reliable. The difference is not the model. It is the glue.
+This is the mental model that separates teams that ship agents from teams that ship demos. A demo is a single model call with a prompt. An agent is a system where the model call is one step in a loop that someone has engineered to be reliable. The difference is the glue.
 
 ## The glue is a specific list of jobs
 
@@ -36,27 +36,29 @@ The deterministic middle is not a vague blob of boilerplate. It is a concrete se
 
 **Routing decides which model and which path a request takes.** Not every request deserves the expensive reasoning model. A classification task and a multi-step research task are different workloads. Routing is the deterministic decision that sends each one to the right place, and it is where a lot of the cost and latency discipline lives. Anthropic lists routing as one of the core workflow patterns, a single classification step that fans out to specialized handlers [^1].
 
-**Validation checks that the model output is actually usable.** A model can return well-formed text that is wrong, or malformed output that breaks the next step. Validation is the deterministic gate that parses the output, checks it against a schema, and rejects it before it touches anything real. Anthropic's guidance is blunt about this: give the model room to fail, and validate the output before it acts [^1]. The validation is not a nicety. It is the difference between a bad suggestion and a bad transaction.
+**Validation checks that the model output is actually usable.** A model can return well-formed text that is wrong, or malformed output that breaks the next step. Validation is the deterministic gate that parses the output, checks it against a schema, and rejects it before it touches anything real. Anthropic's workflows put programmatic checks, the gate in its diagrams, on intermediate steps to make sure the process is still on track before the output feeds the next step [^1]. The validation is not a nicety. It is the difference between a bad suggestion and a bad transaction.
 
-**Retry and backoff handle the model being wrong.** Models are probabilistic. They will occasionally return garbage, or refuse, or hallucinate a tool call. The deterministic loop decides what happens next. It can retry with a clearer instruction, fall back to a simpler model, or escalate to a human. Anthropic's poka-yoke pattern, borrowed from manufacturing, is exactly this: build the system so the model cannot silently do the wrong thing, and make the failure loud and recoverable [^1].
+**Retry and backoff handle the model being wrong.** Models are probabilistic. They will occasionally return garbage, or refuse, or hallucinate a tool call. The deterministic loop decides what happens next. It can retry with a clearer instruction, fall back to a simpler model, or escalate to a human. Anthropic's poka-yoke guidance, borrowed from manufacturing, aims at the tools: change the arguments so it is harder to make mistakes, as when their team made filepaths absolute after the agent kept tripping over relative ones [^1].
 
 **State is where the agent remembers where it was.** A multi-step agent that loses its place on a retry is not an agent, it is a coin flip. The deterministic layer persists the task, the steps completed, the tool results, and the next action, so a crash or a timeout resumes instead of restarting. This is the layer that makes an agent resumable, auditable, and safe to run unattended.
 
 **Tool schemas are the interface the model acts through.** The model can only do what the tools let it do, and it can only call them correctly if the schemas are precise. Anthropic's team found the tool definitions were where they spent their optimization effort, because a well-defined tool with a tight schema produces reliable behavior, while a loose one produces the model guessing at arguments [^1].
 
-None of these are model intelligence. They are all deterministic engineering. And they are all where a production agent actually gets built.
+All five are deterministic engineering, and together they are where a production agent actually gets built.
+
+![Five glue jobs, routing, validation, retry, state, and tool schemas, each paired with the failure it prevents](</diagrams/agent-middleware-deterministic-glue-2026/5-jobs-and-failures.png>)
 
 ## The economics prove the point
 
-The strongest evidence that the glue is the agent comes from the cost side. Moderne, a company that builds tools for large-scale code migration, measured what happens when you let a frontier coding agent work on a real enterprise task with no deterministic scaffolding. The task was upgrading a codebase to Java 25. The agent, running on a top-tier model, burned 61 million tokens across 771 turns and 45 minutes of wall-clock time, and completed 4 of 15 subtasks [^2].
+The strongest evidence that the glue is the agent comes from the cost side. Moderne, a company that builds tools for large-scale code migration, built its case on a live demo from its CRS 2026 keynote: upgrade a moderately sized Java repository to Java 25 with the same frontier model (Claude Opus 4.6), with and without a deterministic tool. The agent, on the same model, burned 61 million tokens across 771 turns and 45 minutes of wall-clock time, and completed 4 of 15 subtasks [^2].
 
-The same task, run through a deterministic recipe that encoded the migration steps as tool calls instead of letting the model figure them out, used 30,000 tokens and finished in about three minutes [^2]. That is a 2,000x difference in token cost and a 15x difference in time, for the same outcome. The model did not get smarter. The glue did.
+The same task, run through a deterministic recipe that encoded the migration steps as tool calls instead of letting the model figure them out, used 30,000 tokens and finished in about three minutes [^2]. That is a 2,000x difference in token cost and a 15x difference in time on the same task, and only one of the runs finished it. The prompt-driven agent was stopped at 4 of 15 subtasks. The recipe run completed the upgrade. The model did not get smarter. The glue did.
 
 ![The same Java 25 migration: a prompt-driven agent burns 61 million tokens across 771 turns, while a deterministic recipe finishes in 30,000 tokens and minutes](</diagrams/agent-middleware-deterministic-glue-2026/2-recipe-vs-prompt.png>)
 
 Moderne's framing is that the durable value in the agentic software development lifecycle sits in the tools layer, not the model layer [^2]. The model is a commodity that improves every few months. The tools, the recipes, the schemas, the validation, are the accumulated engineering that does not get cheaper with the next model release. When the model improves, the glue gets better too. When the model does not improve, the glue is what keeps the agent working.
 
-This is the density mismatch that most teams miss. A coding agent that reads files, greps for patterns, and edits code one file at a time is doing the work of a deterministic tool, but paying model-inference prices for every step. The glue is not just reliability. It is the difference between an agent that is economical to run and one that is a money pit.
+This is the density mismatch that most teams miss. A coding agent that reads files, greps for patterns, and edits code one file at a time is doing the work of a deterministic tool, but paying model-inference prices for every step. The glue buys both reliability and an agent that is economical to run.
 
 ## Escalate structure before you escalate the model
 
@@ -78,7 +80,7 @@ The payoff of all this glue is a loop that behaves deterministically even though
 
 The validation step is the hinge. It parses the model output, checks it against the schema, and decides whether it is usable. If it is not, the loop retries, feeding the validation error back to the model so it can correct itself. If it is, the loop persists the result to state and triggers the action. The gate is what makes the loop safe: nothing real happens until the output has passed validation.
 
-This is the pattern that makes an agent safe to run unattended. A model that occasionally returns garbage is fine, because the garbage never reaches a real system. It gets caught by validation, retried, and only a validated result acts. The reliability is not in the model. It is in the loop that contains it.
+This is the pattern that makes an agent safe to run unattended. A model that occasionally returns garbage is fine, because the garbage never reaches a real system. It gets caught by validation, retried, and only a validated result acts. The reliability lives in the loop that contains the model.
 
 ## The anti-patterns are all glue failures
 
@@ -86,7 +88,11 @@ The enterprise agent anti-patterns that break systems in production are, almost 
 
 The monolithic mega-prompt is a routing failure. One giant prompt tries to make the model handle every case, instead of a routing layer that sends each request to a focused handler. The agent-as-business-process fallacy is a state failure. The team encodes a whole business process in the model's head instead of in deterministic state and workflow, so the agent has no durable record of where it is. The invisible-state anti-pattern is the same thing: the agent's state lives only in the conversation, so a retry or a crash loses it. The all-or-nothing autonomy anti-pattern is a gate failure. The agent is given full autonomy with no validation gate, so a single bad model output can do real damage [^3].
 
-Every one of these is a missing piece of glue. The fix is not a better model. It is routing, state, validation, and gates. Chan's recommendation is to split the work into a supervisor and specialized sub-agents, and to offload the deterministic steps to a workflow layer instead of asking the model to do them [^3]. That is the glue, built deliberately.
+Every one of these is a missing piece of glue. The fix is routing, state, validation, and gates.
+
+![Allen Chan's four agent anti-patterns mapped to the missing glue layer that causes each one](</diagrams/agent-middleware-deterministic-glue-2026/6-antipattern-map.png>)
+
+Chan's recommendation is to split the work into a supervisor and specialized sub-agents, and to offload the deterministic steps to a workflow layer instead of asking the model to do them [^3]. That is the glue, built deliberately.
 
 ## What this means for your team
 
@@ -100,7 +106,7 @@ The model will keep getting better, and that is good. But the teams that ship ag
 
 We hit this exact failure in our own delivery pipeline, and it is why this article exists. We run a multi-agent pipeline for client work, and early on we treated the model call as the whole job. The result was an agent that was impressive in a demo and unreliable in production. It lost its place on retries, it occasionally returned malformed output that broke the next step, and it burned tokens on work a deterministic step should have done.
 
-The fix was not a bigger model. It was glue. We added a routing layer that sends each request to the right model, a validation gate that rejects malformed output before it acts, persisted state so a retry resumes instead of restarting, and tool schemas tight enough that the model stops guessing at arguments. The model did not change. The agent got reliable. That is the whole argument of this article, and we have the scars to prove it.
+The fix was glue. We added a routing layer that sends each request to the right model, a validation gate that rejects malformed output before it acts, persisted state so a retry resumes instead of restarting, and tool schemas tight enough that the model stops guessing at arguments. The model did not change. The agent got reliable. That is the whole argument of this article, and we have the scars to prove it.
 
 If you are building an agent and it is not reliable, do not reach for a bigger model. Look at the glue. The answer is almost always there.
 
