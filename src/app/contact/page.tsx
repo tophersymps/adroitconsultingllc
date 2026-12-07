@@ -6,6 +6,7 @@ import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
 import ScrollReveal from "@/components/Marketing/effects/ScrollReveal";
 import MarketingPage from "@/components/Marketing/MarketingPage";
+import ContactScopePreview from "@/components/Marketing/ContactScopePreview";
 import { NAV } from "@/lib/nav";
 
 const RECAPTCHA_SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY ?? "";
@@ -201,15 +202,16 @@ export default function Contact() {
       />
 
       <SectionContainer>
-        <div className="mx-auto max-w-2xl">
-          <ScrollReveal>
-            <p className="text-lg leading-relaxed text-[var(--ink-muted)]">
-              Planning a Salesforce project, an automation program, AI adoption,
-              or digital experience work? Adroit helps you define scope, set
-              priorities, and pick the right first move. Start the conversation
-              below.
-            </p>
-          </ScrollReveal>
+        <div className="mx-auto max-w-5xl grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+          <div>
+            <ScrollReveal>
+              <p className="text-lg leading-relaxed text-[var(--ink-muted)]">
+                Planning a Salesforce project, an automation program, AI adoption,
+                or digital experience work? Adroit helps you define scope, set
+                priorities, and pick the right first move. Start the conversation
+                below.
+              </p>
+            </ScrollReveal>
 
           {status === "success" ? (
             <ScrollReveal direction="none">
@@ -406,6 +408,11 @@ export default function Contact() {
               </p>
             </div>
           </ScrollReveal>
+          </div>
+
+          <div className="lg:sticky lg:top-24">
+            <ContactScopePreview service={serviceValue} />
+          </div>
         </div>
       </SectionContainer>
     </MarketingPage>
