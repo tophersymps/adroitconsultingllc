@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth, notifyAuthChanged } from "@/lib/hooks/useAuth";
+import { useFeatureEnabled } from "@/lib/hooks/useFeatureFlags";
 import { invalidateDbToken } from "@/lib/db/token-cache";
 import { invalidateProgressSummary } from "@/lib/hooks/useProgressSummary";
 import AvatarMenu from "@/components/AvatarMenu";
@@ -24,6 +25,7 @@ export default function Header() {
   const isLearnActive = pathname === "/atlas" || pathname.startsWith("/atlas/");
   const isHome = pathname === "/";
   const { user, isLoading, unavailable } = useAuth();
+  const showAutomationSelector = useFeatureEnabled("salesforce_automation_selector");
   const [isSigningOut, startTransition] = useTransition();
 
   function handleSignOut() {
@@ -134,7 +136,7 @@ export default function Header() {
                           >
                             {s.label}
                           </Link>
-                          {s.href === "platform-strategy" && (
+                          {s.href === "platform-strategy" && showAutomationSelector && (
                             <Link
                               href="/tools/automation-selector"
                               aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}
@@ -243,7 +245,7 @@ export default function Header() {
                     >
                       {s.label}
                     </Link>
-                    {s.href === "platform-strategy" && (
+                    {s.href === "platform-strategy" && showAutomationSelector && (
                       <Link
                         href="/tools/automation-selector"
                         aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}

@@ -14,6 +14,11 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Header from "./Header";
 import { ThemeProvider } from "@/components/Theme/ThemeProvider";
+import { DEFAULT_FEATURE_FLAGS } from "@/lib/feature-flags";
+import {
+  __resetFeatureFlagsCacheForTests,
+  setCachedFeatureFlags,
+} from "@/lib/hooks/useFeatureFlags";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/field-notes",
@@ -50,7 +55,7 @@ function renderHeader() {
 
 describe("Header mobile nav toggle (t_c4c0a710)", () => {
   beforeEach(() => {
-    // No persistent state between renders; each test mounts a fresh Header.
+    __resetFeatureFlagsCacheForTests();
   });
 
   it("renders a hamburger wired to the mobile drawer via aria-controls/aria-expanded", () => {
@@ -209,5 +214,33 @@ describe("Header disclosure Escape-close + focus management (t_befe5aac F1)", ()
     expect(
       within(drawer).getByRole("link", { name: "Salesforce Automation Selector" }),
     ).toHaveAttribute("href", "/tools/automation-selector");
+  });
+
+  it("hides Salesforce Automation Selector in desktop and mobile nav when feature flag is disabled", async () => {
+    setCachedFeatureFlags({
+      ...DEFAULT_FEATURE_FLAGS,
+      salesforce_automation_selector: false,
+    });
+    const user = userEvent.setup();
+    renderHeader();
+
+    const services = screen.getByRole("button", { name: /services/i });
+    services.focus();
+    await user.keyboard("{Enter}");
+    expect(
+      screen.getByRole("link", { name: "Salesforce Platform Strategy" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Salesforce Automation Selector" }),
+    ).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Toggle menu" }));
+    const drawer = screen.getByRole("navigation", { name: "Mobile" });
+    expect(
+      within(drawer).queryByRole("link", {
+        name: "Salesforce Automation Selector",
+      }),
+    ).toBeNull();
+    __resetFeatureFlagsCacheForTests();
   });
 });

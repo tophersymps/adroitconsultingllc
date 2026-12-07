@@ -55,6 +55,9 @@ const PRIVILEGED = [
   // route, not the artifact, so the data is server-only and crosses to the
   // client as a per-request prop payload from a force-dynamic page.
   "src/components/Constellations/lab/field-fixtures.ts",
+  // Wraps service.ts listSiteFeatures() with unstable_cache; server-only so
+  // the direct SQL path is never pulled into a client bundle.
+  "src/lib/feature-flags-server.ts",
 ];
 
 function walk(dir: string, out: string[] = []): string[] {

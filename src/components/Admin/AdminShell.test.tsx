@@ -75,6 +75,7 @@ describe("AdminShell back-nav (t_f94e01d5)", () => {
       "People",
       "Courses",
       "Analytics",
+      "Site Features",
       "Audit Log",
       "Offers · Coupons",
     ]) {

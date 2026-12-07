@@ -9,12 +9,17 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { anonymousClientMock } = vi.hoisted(() => ({
+const { anonymousClientMock, getSiteFeaturesMock } = vi.hoisted(() => ({
   anonymousClientMock: vi.fn(),
+  getSiteFeaturesMock: vi.fn(),
 }));
 
 vi.mock("@/lib/db/server", () => ({
   getSupabaseAnonymousClient: () => anonymousClientMock(),
+}));
+
+vi.mock("@/lib/feature-flags-server", () => ({
+  getSiteFeatures: () => getSiteFeaturesMock(),
 }));
 
 import { GET, dynamic, revalidate } from "./route";
@@ -33,6 +38,11 @@ const clientReturning = (rows: unknown[]) => ({
 
 beforeEach(() => {
   anonymousClientMock.mockReset();
+  getSiteFeaturesMock.mockReset();
+  getSiteFeaturesMock.mockResolvedValue({
+    salesforce_automation_selector: true,
+    seasonal_effects: true,
+  });
   anonymousClientMock.mockResolvedValue(
     clientReturning([
       ...LIVE_FREE.map((series_slug) => ({
@@ -146,6 +156,17 @@ describe("GET /api/search", () => {
       hrefs.some((h) => h.startsWith("/atlas/salesforce-architect/")),
     ).toBe(true);
     expect(hrefs.some((h) => h.startsWith("/atlas/"))).toBe(true);
+  });
+
+  it("excludes /tools/automation-selector when salesforce_automation_selector flag is off", async () => {
+    getSiteFeaturesMock.mockResolvedValueOnce({
+      salesforce_automation_selector: false,
+      seasonal_effects: true,
+    });
+    const { body } = await getPayload();
+    const hrefs = body.docs.map((d) => d.href);
+    expect(hrefs).not.toContain("/tools/automation-selector");
+    expect(hrefs).toContain("/blueprints/salesforce-agentforce-readiness");
   });
 
   /**

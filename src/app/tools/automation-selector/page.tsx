@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { buildMetadata } from "@/lib/seo";
+import { getSiteFeatures } from "@/lib/feature-flags-server";
 import MarketingPage from "@/components/Marketing/MarketingPage";
 import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
 import CTABlock from "@/components/Marketing/sections/CTABlock";
 import AutomationSelector from "@/components/Tools/AutomationSelector";
 
-export const dynamic = "force-static";
+export const revalidate = 60;
 
 export const metadata: Metadata = buildMetadata({
   title: "Flow vs. Apex vs. Agentforce? Architecture Selector",
@@ -16,7 +18,12 @@ export const metadata: Metadata = buildMetadata({
   ogImage: "/tools/automation-selector/opengraph-image",
 });
 
-export default function AutomationSelectorPage() {
+export default async function AutomationSelectorPage() {
+  const features = await getSiteFeatures();
+  if (!features.salesforce_automation_selector) {
+    notFound();
+  }
+
   return (
     <MarketingPage>
       <HeroSection

@@ -3,6 +3,7 @@ import Image from "next/image";
 import { NAV } from "@/lib/nav";
 import type { SiteRoute } from "@/shared/contracts";
 import SeasonalToggle from "@/components/Seasonal/SeasonalToggle";
+import FeatureGate from "@/components/FeatureGate";
 
 /** Compact mark shown inside each social pill, keyed by the NAV.footer.social title. */
 const SOCIAL_GLYPH: Record<string, string> = {
@@ -67,11 +68,17 @@ export default function Footer() {
                 Services
               </h2>
               <ul className="list-none space-y-2">
-                {NAV.footer.services.map((link) => (
-                  <FooterLink key={link.href} href={link.href}>
-                    {link.label}
-                  </FooterLink>
-                ))}
+                {NAV.footer.services.map((link) =>
+                  link.href === "/tools/automation-selector" ? (
+                    <FeatureGate key={link.href} flag="salesforce_automation_selector">
+                      <FooterLink href={link.href}>{link.label}</FooterLink>
+                    </FeatureGate>
+                  ) : (
+                    <FooterLink key={link.href} href={link.href}>
+                      {link.label}
+                    </FooterLink>
+                  ),
+                )}
               </ul>
             </nav>
             <nav aria-label="Company" className="mt-6">

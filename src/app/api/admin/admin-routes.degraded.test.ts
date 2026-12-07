@@ -89,6 +89,7 @@ const ADMIN_ROUTES: { module: string; path: string; methods: string[] }[] = [
     methods: ["GET", "PUT"],
   },
   { module: "./courses/provision/route", path: "/api/admin/courses/provision", methods: ["POST"] },
+  { module: "./features/route", path: "/api/admin/features", methods: ["GET", "PATCH"] },
   { module: "./entitlements/route", path: "/api/admin/entitlements", methods: ["POST", "DELETE"] },
   { module: "./entitlements/bulk/route", path: "/api/admin/entitlements/bulk", methods: ["POST", "DELETE"] },
   { module: "./users/route", path: "/api/admin/users", methods: ["GET"] },
