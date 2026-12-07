@@ -50,7 +50,8 @@ export const SELECTOR_QUESTION_OPTIONS = {
 /**
  * Questions whose answers change the disclosure copy but not the routed
  * pattern. The UI labels these as modifier inputs rather than constraints, and
- * the invariant suite pins the list so a question cannot silently stop routing.
+ * the invariant suite requires ZERO routing flips for them, so the note the card
+ * prints ("not the routed pattern") is literally true.
  */
 export const SELECTOR_MODIFIER_QUESTION_KEYS = ["maintainer"] as const;
 
@@ -89,6 +90,7 @@ export type ExternalModifierId =
   | "none"
   | "needs-response"
   | "flow-async-path"
+  | "batch-chunk-callout"
   | "platform-events"
   | "middleware-boundary";
 
@@ -354,12 +356,16 @@ function needsExternalResponse(answers: AutomationSelectorAnswers): boolean {
 }
 
 /**
- * Primary pattern. Order matters and encodes three review findings:
+ * Primary pattern. Order matters and encodes four review findings:
  *  - density owns the entry point, so an existing Apex handler is never
  *    undercut by a new record-triggered entry point;
  *  - middleware is a boundary modifier, not a bucket, so an integration answer
  *    never swallows the Salesforce-side pattern or the approval layer;
- *  - an org without an AI entitlement never lands in the AI lane.
+ *  - an org without an AI entitlement never lands in the AI lane;
+ *  - a tens-of-thousands-per-run volume is Batch Apex whatever else is true,
+ *    because a Queueable is one async transaction and cannot hold that run.
+ * The maintainer answer routes nothing: it is disclosure-only, so the team
+ * question cannot silently decide an architecture the UI says it does not shape.
  */
 export function resolvePrimaryBucket(
   answers: AutomationSelectorAnswers,
@@ -381,25 +387,16 @@ export function resolvePrimaryBucket(
     return "flow-approval";
   }
 
-  if (isBatchVolume(answers) && !needsExternalResponse(answers)) {
+  if (isBatchVolume(answers)) {
+    // F1: tens of thousands of records per run is a Batch Apex shape no matter
+    // what the external boundary is. A Queueable is ONE async transaction
+    // (<=10,000 DML rows, 120s cumulative, no savepoints), so it cannot carry a
+    // 10k+ run even when the run also has to wait on an external callout. Batch
+    // Apex allows callouts per chunk, and the chunk is the atomic unit.
     return "apex-batch";
   }
 
   if (needsExternalResponse(answers)) {
-    // An admin-only team gets the declarative callout: a record-triggered flow
-    // with a Run Asynchronously path, which Salesforce requires for a callout
-    // after a record save. A developer or hybrid team keeps Queueable plus a
-    // Finalizer, which retries on its own. An object whose Apex handler already
-    // owns the save keeps the handler and enqueues from there, and a run of tens
-    // of thousands stays async.
-    if (
-      answers.maintainer === "admins" &&
-      answers.density !== "existing-apex-trigger" &&
-      !hasAiProposalLane(answers) &&
-      !isBatchVolume(answers)
-    ) {
-      return "flow-record-triggered";
-    }
     return "apex-queueable";
   }
 
@@ -413,6 +410,30 @@ export function resolvePrimaryBucket(
   }
 
   return "flow-record-triggered";
+}
+
+/**
+ * Card copy that depends on the answers, not just the pattern id.
+ *
+ * F2: the record-triggered pattern is the only route a non-structured prospect
+ * with no AI entitlement can take, so its static "Structured CRM fields" summary
+ * sat directly above a bullet explaining deterministic extraction of
+ * unstructured input. The fallback now describes itself accurately.
+ */
+function resolvePatternCopy(
+  bucket: AutomationPatternId,
+  answers: AutomationSelectorAnswers,
+): { tagline: string; summary: string } {
+  const template = PATTERN_TEMPLATES[bucket];
+  if (bucket === "flow-record-triggered" && answers.modality !== "structured") {
+    return {
+      tagline:
+        "Deterministic extraction into a record-triggered flow, not a model.",
+      summary:
+        "No AI entitlement, so the extraction has to be deterministic: validation rules, formulas and regex derive the fields, and anything unmatchable goes to a human review queue. One record-triggered flow then owns the save, commits inside the same transaction, and keeps the build in declarative hands.",
+    };
+  }
+  return { tagline: template.tagline, summary: template.summary };
 }
 
 /**
@@ -492,10 +513,25 @@ const ENTRY_POINT_DETAILS: Record<EntryPointStatementId, string> = {
   "extends-existing-handler":
     "The object already carries automation for this save. Extend that entry point rather than adding a second trigger, flow or approval orchestration.",
   "invoked-by-existing-handler":
-    "The existing entry point invokes this work. A record-triggered flow can call an autolaunched flow, and an Apex handler can start an autolaunched approval orchestration through a flow interview.",
+    "The existing entry point invokes this work. A record-triggered flow can call an autolaunched flow. An Apex handler starts the work through an autolaunched flow or an invocable action where the release supports it, and for an approval orchestration the fallback handoff is a submit-for-approval call.",
   "no-record-triggered-entry-point":
     "Scheduled flows, batch jobs and queueables are async or time-based. They are not record-triggered entry points, so they do not compete with whatever already fires on the save.",
 };
+
+/**
+ * F7: a scheduled flow on an object that already carries record-triggered flows
+ * is a scheduled PATH on the existing flow, not a second scheduled flow. Saying
+ * only "extends the existing entry point" left the surface ambiguous.
+ */
+function resolveEntryPointDetail(
+  entryPoint: EntryPointStatementId,
+  bucket: AutomationPatternId,
+): string {
+  if (entryPoint === "extends-existing-handler" && bucket === "flow-scheduled") {
+    return "The object already carries record-triggered flows. Add this as a scheduled path on the existing flow, not a second scheduled flow. A scheduled path is time-based and does not compete with the record-triggered save.";
+  }
+  return ENTRY_POINT_DETAILS[entryPoint];
+}
 
 const STEP_WORK_LABELS: Record<AutomationPatternId, string> = {
   "flow-record-triggered": "Autolaunched step flow with a deterministic record update",
@@ -513,6 +549,7 @@ function resolveExternalModifier(
   if (answers.external === "multi-system-owns-process") return "middleware-boundary";
   if (answers.external === "notify-only") return "platform-events";
   if (answers.external === "needs-response") {
+    if (answers.bucket === "apex-batch") return "batch-chunk-callout";
     return answers.bucket === "apex-queueable" ? "needs-response" : "flow-async-path";
   }
   return "none";
@@ -526,10 +563,18 @@ function resolveExternalModifierLabel(
   modifier: ExternalModifierId,
 ): string | null {
   if (modifier === "middleware-boundary") {
-    return "Boundary: external middleware orchestrates the cross-state work, while Salesforce keeps the contract: an External ID upsert, an outbound CDC or Platform Event, and a record lock while the process is open.";
+    // F5: Salesforce record locks are transaction-scoped and cannot span a
+    // cross-system process, so the contract names a status/lock field (or an
+    // approval Lock Record step) instead of an impossible lock.
+    return "Boundary: external middleware orchestrates the cross-state work, while Salesforce keeps the contract: an External ID upsert, an outbound CDC or Platform Event, and a status or lock field (or an approval Lock Record step) so concurrent edits cannot race the external process.";
   }
   if (modifier === "platform-events") {
     return "Modifier: publish a Platform Event after the commit from a staging record. Delivery above the baseline allocation needs an add-on entitlement.";
+  }
+  if (modifier === "batch-chunk-callout") {
+    // F1: the batch card owns the callout story now that a 10k+ run with an
+    // external response routes here. The chunk, not the run, is the unit.
+    return "Modifier: the callout runs inside each batch chunk, and Batch Apex is allowed to make callouts. The chunk is the transaction and the retry unit, so a failed callout replays with that chunk rather than with the whole run.";
   }
   if (modifier === "flow-async-path") {
     return "Modifier: the callout runs on the flow's Run Asynchronously path, after the triggering record is committed. Salesforce does not allow a callout while a record save is still uncommitted, and the async path is its declarative answer for an admin-maintained integration.";
@@ -540,16 +585,29 @@ function resolveExternalModifierLabel(
   return null;
 }
 
+/**
+ * F4: an approval that arrives as a one-line modifier on a non-approval bucket
+ * never said which surface launches it, and those cards also print "no
+ * record-triggered entry point added". Name the surface explicitly.
+ */
+const APPROVAL_PLACEMENT_LINE =
+  "Approval placement: the approval orchestration is launched from the same record ahead of the automated work, or it is autolaunched by the job or flow, in which case it adds no record-triggered entry point.";
+
 function resolveApprovalModifierLabel(
   answers: AutomationSelectorAnswers,
+  bucket: AutomationPatternId,
 ): string | null {
-  if (answers.humanDecision === "multi-stage") {
-    return "Approval layer: multi-stage sign-off in a Flow approval orchestration with stages, steps and recall paths.";
-  }
-  if (answers.humanDecision === "single-approver") {
-    return "Approval layer: one Flow approval work item before the final commit.";
-  }
-  return null;
+  const base = (() => {
+    if (answers.humanDecision === "multi-stage") {
+      return "Approval layer: multi-stage sign-off in a Flow approval orchestration with stages, steps and recall paths.";
+    }
+    if (answers.humanDecision === "single-approver") {
+      return "Approval layer: one Flow approval work item before the final commit.";
+    }
+    return null;
+  })();
+  if (base === null || bucket === "flow-approval") return base;
+  return `${base} ${APPROVAL_PLACEMENT_LINE}`;
 }
 
 export function evaluateAutomationArchitecture(
@@ -557,6 +615,7 @@ export function evaluateAutomationArchitecture(
 ): AutomationRecommendation {
   const primaryId = resolvePrimaryBucket(answers);
   const template = PATTERN_TEMPLATES[primaryId];
+  const copy = resolvePatternCopy(primaryId, answers);
   const stepWorkBucket =
     primaryId === "flow-approval" ? resolveStepWorkBucket(answers) : null;
 
@@ -589,7 +648,7 @@ export function evaluateAutomationArchitecture(
       : answers.humanDecision === "single-approver"
         ? "single-approver"
         : "none";
-  const approvalModifierLabel = resolveApprovalModifierLabel(answers);
+  const approvalModifierLabel = resolveApprovalModifierLabel(answers, primaryId);
 
   const stepWorkLabel = stepWorkBucket
     ? `${STEP_WORK_LABELS[stepWorkBucket]} (${
@@ -613,7 +672,7 @@ export function evaluateAutomationArchitecture(
         : "Extraction guardrail: require strict JSON schema plus a confidence score, and route low-confidence parses to a human review queue instead of committing them.";
     }
     if (answers.modality !== "structured" && answers.aiEntitlement === "no") {
-      return "No AI entitlement: extract deterministically with validation rules, formulas and regex in Flow or Apex, and route unmatched documents to a review queue. That queue is the number to watch for an Agentforce upgrade.";
+      return "No AI entitlement: extract deterministically with validation rules, formulas and regex in Flow or Apex, and route unmatched requests, messages and documents to a review queue. That queue is the number to watch for an Agentforce upgrade.";
     }
     return null;
   })();
@@ -644,8 +703,10 @@ export function evaluateAutomationArchitecture(
     );
   }
   if (externalModifier === "middleware-boundary") {
+    // F5: the middleware row publishes CDC / Platform Events too, so the
+    // delivery caveat cannot live only on the notify-only branch.
     licensingParts.push(
-      "An external middleware (iPaaS) entitlement sits alongside the Salesforce licences; the Salesforce-side Flow and Apex are included.",
+      "An external middleware (iPaaS) entitlement sits alongside the Salesforce licences; the Salesforce-side Flow and Apex are covered. CDC and Platform Event delivery above the baseline allocation needs an add-on entitlement.",
     );
   }
   const licensingCaveat = licensingParts.join(" ");
@@ -661,12 +722,22 @@ export function evaluateAutomationArchitecture(
         } for an admin-only team. Plan a developer handoff, unit tests for the Apex, and ongoing maintenance.`
       : null;
 
-  const maintainerGuidance =
-    answers.maintainer === "admins"
-      ? "Team posture: admin-maintained. Prefer declarative boundaries and keep any required invocable Apex strictly encapsulated."
-      : answers.maintainer === "developers"
-        ? "Team posture: developer-staffed. The team can own unit-tested Apex domains, Finalizers and CI gates."
-        : "Team posture: hybrid admin and developer. Split declarative orchestration from Apex commits cleanly.";
+  const maintainerGuidance = (() => {
+    const posture =
+      answers.maintainer === "admins"
+        ? "Team posture: admin-maintained. Prefer declarative boundaries and keep any required invocable Apex strictly encapsulated."
+        : answers.maintainer === "developers"
+          ? "Team posture: developer-staffed. The team can own unit-tested Apex domains, Finalizers and CI gates."
+          : "Team posture: hybrid admin and developer. Split declarative orchestration from Apex commits cleanly.";
+    // F3: the admin alternative lives on the card instead of routing the answer.
+    // The maintainer question is disclosure-only, so the two-team trade-off is a
+    // modifier line on the routed pattern rather than a second recommendation.
+    const declarativeAlternative =
+      answers.maintainer === "admins" && primaryId === "apex-queueable"
+        ? " An admin-only team can keep this declarative with a record-triggered flow Run Asynchronously path, at the cost of retry control."
+        : "";
+    return `${posture}${declarativeAlternative}`;
+  })();
 
   const densityGuidance =
     answers.density === "existing-apex-trigger"
@@ -685,7 +756,7 @@ export function evaluateAutomationArchitecture(
   } else if (answers.aiEntitlement === "no") {
     whyThisFits.push({
       constraint: `modality=${answers.modality}`,
-      text: "Unstructured input without an AI entitlement means deterministic extraction: validation rules, formulas and regex, with unmatched documents routed to a review queue.",
+      text: "Unstructured input without an AI entitlement means deterministic extraction: validation rules, formulas and regex, with unmatched requests, messages and documents routed to a review queue.",
     });
   } else {
     whyThisFits.push({
@@ -738,7 +809,7 @@ export function evaluateAutomationArchitecture(
   if (answers.external === "multi-system-owns-process") {
     whyThisFits.push({
       constraint: "external=multi-system-owns-process",
-      text: "Cross-system state is orchestrated outside Salesforce, so Salesforce keeps only the contract: External ID upsert, outbound event and record lock.",
+      text: "Cross-system state is orchestrated outside Salesforce, so Salesforce keeps only the contract: External ID upsert, outbound event and a status or lock field.",
     });
   } else if (answers.external === "needs-response") {
     whyThisFits.push({
@@ -782,16 +853,28 @@ export function evaluateAutomationArchitecture(
     }
   })();
 
+  const watchOuts: readonly string[] = [
+    ...template.watchOuts,
+    // F1: a 10k+ run that also waits on an external response is Batch Apex, so
+    // the callout belongs in the chunk. Scoped to rows that actually have the
+    // boundary so the card never asserts a constraint the prospect denied.
+    ...(commitEngine === "apex-batch" && needsExternalResponse(answers)
+      ? [
+          "Callouts are allowed inside a batch chunk, so run the external call there. The chunk is the transaction and the retry unit, so a failed callout retries with its chunk rather than with the whole run.",
+        ]
+      : []),
+  ];
+
   return {
     id: template.id,
     badge,
     title: template.title,
-    tagline: template.tagline,
-    summary: template.summary,
+    tagline: copy.tagline,
+    summary: copy.summary,
     scopeNotice: SCOPE_NOTICE_LINE,
     entryPoint,
     entryPointLabel: ENTRY_POINT_LABELS[entryPoint],
-    entryPointDetail: ENTRY_POINT_DETAILS[entryPoint],
+    entryPointDetail: resolveEntryPointDetail(entryPoint, primaryId),
     stepWorkBucket,
     stepWorkLabel,
     commitLane,
@@ -811,7 +894,7 @@ export function evaluateAutomationArchitecture(
     batchTransactionWarning,
     aiGuidance,
     whyThisFits,
-    watchOuts: template.watchOuts,
+    watchOuts,
     blueprintSlug: template.blueprintSlug,
     blueprintTitle: template.blueprintTitle,
     serviceName: template.serviceName,

@@ -124,7 +124,14 @@ describe("automation-selector v2 architecture invariants", () => {
     }
   });
 
-  it("keeps every bucket between 5% and 25% of the answer space", () => {
+  it("keeps every bucket between 5% and 30% of the coverage space", () => {
+    // The upper bound was 25% until round 3.5. It was widened to 30%
+    // deliberately: `apex-batch` is the only correct home for a 10k+ record run
+    // that also waits on an external response (a Queueable is a single async
+    // transaction and cannot hold that run), which is worth ~396 more rows.
+    // Distorting the route to feed the old ceiling would re-introduce F1.
+    const MAX_BUCKET_SHARE = 0.3;
+    const MIN_BUCKET_SHARE = 0.05;
     const counts = Object.fromEntries(
       ALL_PATTERNS.map((id) => [id, 0]),
     ) as Record<AutomationPatternId, number>;
@@ -136,8 +143,12 @@ describe("automation-selector v2 architecture invariants", () => {
     for (const id of ALL_PATTERNS) {
       const share = counts[id] / allCombos.length;
       expect(counts[id], `bucket ${id} must be reachable`).toBeGreaterThan(0);
-      expect(share, `bucket ${id} must be >= 5%`).toBeGreaterThanOrEqual(0.05);
-      expect(share, `bucket ${id} must be <= 25%`).toBeLessThanOrEqual(0.25);
+      expect(share, `bucket ${id} must be >= ${MIN_BUCKET_SHARE * 100}%`).toBeGreaterThanOrEqual(
+        MIN_BUCKET_SHARE,
+      );
+      expect(share, `bucket ${id} must be <= ${MAX_BUCKET_SHARE * 100}%`).toBeLessThanOrEqual(
+        MAX_BUCKET_SHARE,
+      );
     }
   });
 
@@ -161,14 +172,16 @@ describe("automation-selector v2 architecture invariants", () => {
     }
 
     for (const k of ANSWER_KEYS) {
-      expect(flipCounts[k], `question ${k} must be load-bearing`).toBeGreaterThan(0);
-      const share = flipCounts[k] / allCombos.length;
       const isDeclaredModifier = (
         SELECTOR_MODIFIER_QUESTION_KEYS as readonly string[]
       ).includes(k);
       if (isDeclaredModifier) {
-        expect(share, `${k} is declared a modifier input`).toBeLessThan(0.1);
+        // F3: the card tells the prospect this question shapes the guidance "not
+        // the routed pattern", so zero flips is the only honest tolerance.
+        expect(flipCounts[k], `${k} is disclosure-only and must not route`).toBe(0);
       } else {
+        expect(flipCounts[k], `question ${k} must be load-bearing`).toBeGreaterThan(0);
+        const share = flipCounts[k] / allCombos.length;
         expect(share, `${k} routes the recommendation`).toBeGreaterThanOrEqual(0.1);
       }
     }
@@ -190,8 +203,142 @@ describe("automation-selector v2 architecture invariants", () => {
       // And the disclosure signature is not the routing signature: team-fit
       // text moves without pretending the pattern changed.
       expect(disclosureSignature(c)).not.toBe(routingSignature(c));
+
+      // F3: the admin alternative is a modifier line on the routed pattern, so
+      // an admin-only team keeps Apex Queueable and reads the declarative option.
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.id === "apex-queueable" && c.maintainer === "admins") {
+        expect(rec.maintainerGuidance).toMatch(
+          /An admin-only team can keep this declarative with a record-triggered flow Run Asynchronously path, at the cost of retry control\./,
+        );
+        expect(rec.maintainerWarning).not.toBeNull();
+      } else {
+        expect(rec.maintainerGuidance).not.toMatch(/at the cost of retry control/);
+      }
     }
     expect(disclosureChanges).toBe(allCombos.length);
+  });
+
+  it("F1: a 10k+ run with an external callout is Apex Batch, never a Queueable", () => {
+    // A Queueable is one async transaction (<=10,000 DML rows, 120s cumulative,
+    // no savepoints), so it cannot hold a tens-of-thousands-per-run job even when
+    // that job also waits on an external response.
+    let calloutRunRows = 0;
+    let batchCalloutRows = 0;
+    for (const c of allCombos) {
+      if (c.runSize !== "tens-of-thousands-plus" || c.external !== "needs-response") {
+        continue;
+      }
+      calloutRunRows += 1;
+      const rec = evaluateAutomationArchitecture(c);
+      expect(rec.id, `10k+ callout run must not be Queueable: ${JSON.stringify(c)}`).not.toBe(
+        "apex-queueable",
+      );
+      expect(rec.commitEngine).not.toBe("apex-queueable");
+
+      if (rec.id === "apex-batch") {
+        batchCalloutRows += 1;
+        expect(rec.commitEngine).toBe("apex-batch");
+        expect(rec.batchTransactionWarning).not.toBeNull();
+        expect(rec.externalModifier).toBe("batch-chunk-callout");
+        expect(rec.externalModifierLabel).toMatch(/batch chunk/);
+        expect(rec.externalModifierLabel).toMatch(/chunk is the transaction and the retry unit/);
+        expect(
+          rec.watchOuts.some((w) => /Callouts are allowed inside a batch chunk/.test(w)),
+        ).toBe(true);
+      }
+
+      // The approval variant keeps the approval card, and its step work is batch.
+      if (rec.id === "flow-approval") {
+        expect(rec.stepWorkBucket).toBe("apex-batch");
+        expect(
+          rec.watchOuts.some((w) => /Callouts are allowed inside a batch chunk/.test(w)),
+        ).toBe(true);
+      }
+    }
+    expect(calloutRunRows).toBe(486);
+    expect(batchCalloutRows).toBe(396);
+
+    // Nothing at that volume reaches Queueable by any other answer combination.
+    for (const c of allCombos) {
+      if (c.runSize !== "tens-of-thousands-plus") continue;
+      expect(evaluateAutomationArchitecture(c).id).not.toBe("apex-queueable");
+    }
+
+    // The callout watch-out is scoped: a batch run with no external boundary
+    // must not be told about callouts.
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.id !== "apex-batch" || c.external === "needs-response") continue;
+      expect(rec.watchOuts.some((w) => /Callouts are allowed inside a batch chunk/.test(w))).toBe(
+        false,
+      );
+    }
+  });
+
+  it("F2: the no-entitlement fallback describes deterministic extraction, not structured fields", () => {
+    let fallbackRows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.id !== "flow-record-triggered" || c.modality === "structured") continue;
+      fallbackRows += 1;
+      // The fallback is only reachable without an entitlement; the card copy
+      // depends on that coupling, so pin it.
+      expect(c.aiEntitlement).toBe("no");
+      expect(rec.summary).not.toMatch(/Structured CRM fields/);
+      expect(rec.summary).toMatch(/deterministic/);
+      expect(rec.tagline).not.toMatch(/Structured/i);
+      expect(rec.aiGuidance).toMatch(/requests, messages and documents/);
+    }
+    expect(fallbackRows).toBeGreaterThan(0);
+  });
+
+  it("F4: an approval modifier on a non-approval bucket names the launching surface", () => {
+    let modifierRows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.approvalModifier === "none") {
+        expect(rec.approvalModifierLabel).toBeNull();
+        continue;
+      }
+      expect(rec.approvalModifierLabel).toMatch(/Approval layer/);
+      if (rec.id === "flow-approval") {
+        // The approval IS the entry point here; no placement line needed.
+        expect(rec.approvalModifierLabel).not.toMatch(/Approval placement/);
+      } else {
+        modifierRows += 1;
+        expect(rec.approvalModifierLabel).toMatch(/Approval placement/);
+        expect(rec.approvalModifierLabel).toMatch(/adds no record-triggered entry point/);
+      }
+    }
+    // Round 3 recomputed 2,808 approval rows outside the flow-approval bucket.
+    expect(modifierRows).toBe(2808);
+  });
+
+  it("F6: the existing-handler entry point does not assert an undocumented interview path", () => {
+    let rows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.entryPoint !== "invoked-by-existing-handler") continue;
+      rows += 1;
+      expect(rec.entryPointDetail).not.toMatch(/flow interview/i);
+      expect(rec.entryPointDetail).toMatch(/autolaunched flow or an invocable action/);
+      expect(rec.entryPointDetail).toMatch(/submit-for-approval/);
+    }
+    expect(rows).toBeGreaterThan(0);
+  });
+
+  it("F7: a scheduled flow on a flows-only object is a scheduled path on the existing flow", () => {
+    let rows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.id !== "flow-scheduled" || c.density !== "flows-only") continue;
+      rows += 1;
+      expect(rec.entryPoint).toBe("extends-existing-handler");
+      expect(rec.entryPointDetail).toMatch(/scheduled path on the existing flow/);
+      expect(rec.entryPointDetail).toMatch(/not a second scheduled flow/);
+    }
+    expect(rows).toBeGreaterThan(0);
   });
 
   it("BL-1: an all-or-nothing commit answer never requires Apex by itself", () => {
@@ -289,7 +436,13 @@ describe("automation-selector v2 architecture invariants", () => {
         expect(rec.externalModifier).toBe("middleware-boundary");
         expect(rec.externalModifierLabel).toMatch(/External ID/);
         expect(rec.externalModifierLabel).toMatch(/Platform Event/);
-        expect(rec.externalModifierLabel).toMatch(/record lock/);
+        // F5: a record lock cannot span a cross-system process; the contract
+        // names a status/lock field (or an approval Lock Record step) instead.
+        expect(rec.externalModifierLabel).toMatch(/status or lock field/);
+        expect(rec.externalModifierLabel).toMatch(/Lock Record/);
+        expect(rec.externalModifierLabel).not.toMatch(/record lock while/i);
+        // The delivery caveat belongs on this branch as well as notify-only.
+        expect(rec.licensingCaveat).toMatch(/CDC and Platform Event delivery/);
       }
 
       if (c.humanDecision !== "none") {
@@ -464,6 +617,12 @@ describe("automation-selector v2 architecture invariants", () => {
       }
       if (c.aiEntitlement === "no") {
         expect(whyText).not.toMatch(/model in the proposal stage/);
+      }
+      // F2: the modality answer is a denied-constraint axis too. A card for
+      // unstructured or conversational input must never open with structured
+      // CRM fields, in the summary or anywhere else it prints.
+      if (c.modality !== "structured") {
+        expect(fullText).not.toMatch(/Structured CRM fields/);
       }
     }
   });
