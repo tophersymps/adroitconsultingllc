@@ -250,10 +250,10 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
   },
   "flow-scheduled": {
     id: "flow-scheduled",
-    title: "Scheduled Flow or Scheduled Path",
-    tagline: "Move thousands of records per run out of the user's save.",
+    title: "Schedule-Triggered Flow",
+    tagline: "Sweep thousands of structured records on a cadence outside user saves.",
     summary:
-      "Thousands of structured records per run cannot be processed inside one interactive save. A scheduled flow, or a scheduled path on the existing record-triggered flow, spreads the work across batches that each commit on their own.",
+      "Thousands of structured records per run cannot be processed inside one interactive save. A Schedule-Triggered Flow sweeps matching records on a cadence in batches that each commit on their own without competing with record-triggered saves. (Reserve a Scheduled Path on an existing Record-Triggered Flow strictly for work offset from a specific record event.)",
     ...PLATFORM_SERVICE,
     watchOuts: [
       "Scheduled work is not a second record-triggered entry point, so it may run alongside an existing record-triggered flow.",
@@ -489,7 +489,7 @@ function resolveEntryPoint(
   if (answers.density === "flows-only") {
     if (isAsyncShape) return "no-record-triggered-entry-point";
     if (bucket === "flow-approval") return "invoked-by-existing-handler";
-    if (bucket === "flow-scheduled") return "extends-existing-handler";
+    if (bucket === "flow-scheduled") return "no-record-triggered-entry-point";
     return "extends-existing-handler";
   }
 
@@ -528,8 +528,9 @@ const ENTRY_POINT_DETAILS: Record<EntryPointStatementId, string> = {
 function resolveEntryPointDetail(
   entryPoint: EntryPointStatementId,
   bucket: AutomationPatternId,
+  density: ObjectDensity,
 ): string {
-  if (entryPoint === "extends-existing-handler" && bucket === "flow-scheduled") {
+  if (bucket === "flow-scheduled" && density === "flows-only") {
     return "The object already carries record-triggered flows. A cadence sweep over existing records belongs in a Schedule-Triggered Flow, which adds no record-triggered entry point on save and therefore does not compete with them. A Scheduled Path is only for work offset from a specific record event, not for a nightly run.";
   }
   return ENTRY_POINT_DETAILS[entryPoint];
@@ -886,7 +887,7 @@ export function evaluateAutomationArchitecture(
     scopeNotice: SCOPE_NOTICE_LINE,
     entryPoint,
     entryPointLabel: ENTRY_POINT_LABELS[entryPoint],
-    entryPointDetail: resolveEntryPointDetail(entryPoint, primaryId),
+    entryPointDetail: resolveEntryPointDetail(entryPoint, primaryId, answers.density),
     stepWorkBucket,
     stepWorkLabel,
     commitLane,

@@ -341,7 +341,10 @@ describe("automation-selector v2 architecture invariants", () => {
       const rec = evaluateAutomationArchitecture(c);
       if (rec.id !== "flow-scheduled" || c.density !== "flows-only") continue;
       rows += 1;
-      expect(rec.entryPoint).toBe("extends-existing-handler");
+      expect(rec.title).toBe("Schedule-Triggered Flow");
+      expect(rec.entryPoint).toBe("no-record-triggered-entry-point");
+      expect(rec.summary).toMatch(/Schedule-Triggered Flow/);
+      expect(rec.summary).toMatch(/work offset from a specific record event/);
       // Round 3.6: a Scheduled Path fires offset from a specific record event and
       // cannot sweep existing records, so the cadence sweep is a Schedule-
       // Triggered Flow, which adds no record-triggered entry point on save.
