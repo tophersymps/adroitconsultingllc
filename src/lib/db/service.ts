@@ -612,3 +612,52 @@ export async function deleteUserBookmark(
     return { error: err as Error };
   }
 }
+
+export interface SiteFeatureRow {
+  feature_key: string;
+  enabled: boolean;
+  updated_at: string;
+  updated_by: string | null;
+}
+
+/** Return all stored admin-controlled site feature rows. */
+export async function listSiteFeatures(): Promise<{
+  data: SiteFeatureRow[];
+  error: Error | null;
+}> {
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `SELECT feature_key, enabled, updated_at::text AS updated_at, updated_by::text AS updated_by
+       FROM public.site_features
+       ORDER BY feature_key ASC`,
+    )) as SiteFeatureRow[];
+    return { data: rows, error: null };
+  } catch (err) {
+    return { data: [], error: err as Error };
+  }
+}
+
+/** Persist a site feature toggle state and record the acting admin user. */
+export async function upsertSiteFeature(
+  featureKey: string,
+  enabled: boolean,
+  actorUserId: string | null,
+): Promise<{ data: SiteFeatureRow | null; error: Error | null }> {
+  try {
+    const sql = sqlClient();
+    const rows = (await sql.query(
+      `INSERT INTO public.site_features (feature_key, enabled, updated_at, updated_by)
+       VALUES ($1, $2, now(), $3)
+       ON CONFLICT (feature_key) DO UPDATE SET
+         enabled = EXCLUDED.enabled,
+         updated_at = now(),
+         updated_by = EXCLUDED.updated_by
+       RETURNING feature_key, enabled, updated_at::text AS updated_at, updated_by::text AS updated_by`,
+      [featureKey, enabled, actorUserId],
+    )) as SiteFeatureRow[];
+    return { data: rows[0] ?? null, error: null };
+  } catch (err) {
+    return { data: null, error: err as Error };
+  }
+}

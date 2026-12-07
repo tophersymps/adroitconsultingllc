@@ -10,6 +10,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import { useThemeContext } from "@/components/Theme/ThemeProvider";
+import { useFeatureEnabled } from "@/lib/hooks/useFeatureFlags";
 import {
   getActiveSeasonSnapshot,
   getSeasonalIntensity,
@@ -455,6 +456,7 @@ function drawSnowdrift(
 export default function SeasonalEffects() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { resolvedDark } = useThemeContext();
+  const seasonalFeatureEnabled = useFeatureEnabled("seasonal_effects");
   const pathname = usePathname() ?? "/";
   const intensity = getSeasonalIntensity(pathname);
 
@@ -481,6 +483,7 @@ export default function SeasonalEffects() {
 
   const shouldRender =
     hydrated &&
+    seasonalFeatureEnabled &&
     enabled &&
     !prefersReducedMotion &&
     intensity !== "off" &&

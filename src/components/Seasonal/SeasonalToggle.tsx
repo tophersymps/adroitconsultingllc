@@ -10,6 +10,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { useFeatureEnabled } from "@/lib/hooks/useFeatureFlags";
 import {
   getActiveSeasonSnapshot,
   parseSeasonOverride,
@@ -95,6 +96,9 @@ export default function SeasonalToggle({
     isExplicitOffOverride,
     () => false,
   );
+  const seasonalFeatureEnabled = useFeatureEnabled("seasonal_effects");
+
+  if (!seasonalFeatureEnabled) return null;
 
   const effectiveOn = hydrated ? enabled && !prefersReducedMotion : true;
   const seasonMeta = hydrated && activeSeason ? SEASON_META[activeSeason] : null;

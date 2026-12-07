@@ -38,6 +38,10 @@ function terms(...parts: (string | undefined | null)[]): string[] {
   return Array.from(new Set(parts.filter((p): p is string => Boolean(p))));
 }
 
+export interface BuildSearchDocsOptions {
+  includeAutomationSelector?: boolean;
+}
+
 /**
  * Build the search index from public posts + the guest-visible series.
  *
@@ -47,6 +51,7 @@ function terms(...parts: (string | undefined | null)[]): string[] {
  */
 export function buildSearchDocs(
   visibleSeries: readonly LearningSeries[],
+  options: BuildSearchDocsOptions = {},
 ): SearchDoc[] {
   const postDocs: SearchDoc[] = posts.map((p) => ({
     type: "post",
@@ -79,6 +84,8 @@ export function buildSearchDocs(
     })),
   );
 
+  const includeAutomationSelector = options.includeAutomationSelector !== false;
+
   const blueprintDocs: SearchDoc[] = [
     ...BLUEPRINTS.map((bp) => ({
       type: "blueprint" as const,
@@ -89,28 +96,32 @@ export function buildSearchDocs(
       meta: bp.serviceName,
       terms: terms("blueprint", "checklist", "pdf", bp.slug, bp.serviceName),
     })),
-    {
-      type: "tool",
-      title: "Flow vs. Apex vs. Agentforce? Salesforce Automation Selector",
-      href: "/tools/automation-selector",
-      group: "Tools",
-      snippet: snippet(
-        "Interactive eight-question Salesforce selector that routes a process to a record-triggered flow, schedule-triggered flow, approval process, Apex job or AI-assisted lane.",
-      ),
-      meta: "Salesforce Platform Strategy",
-      terms: terms(
-        "salesforce",
-        "flow",
-        "apex",
-        "agentforce",
-        "decision",
-        "selector",
-        "automation",
-        "tool",
-        "interactive",
-        "heuristic",
-      ),
-    },
+    ...(includeAutomationSelector
+      ? [
+          {
+            type: "tool" as const,
+            title: "Flow vs. Apex vs. Agentforce? Salesforce Automation Selector",
+            href: "/tools/automation-selector",
+            group: "Tools" as const,
+            snippet: snippet(
+              "Interactive eight-question Salesforce selector that routes a process to a record-triggered flow, schedule-triggered flow, approval process, Apex job or AI-assisted lane.",
+            ),
+            meta: "Salesforce Platform Strategy",
+            terms: terms(
+              "salesforce",
+              "flow",
+              "apex",
+              "agentforce",
+              "decision",
+              "selector",
+              "automation",
+              "tool",
+              "interactive",
+              "heuristic",
+            ),
+          },
+        ]
+      : []),
   ];
 
   return [...blueprintDocs, ...postDocs, ...seriesDocs, ...lessonDocs];
