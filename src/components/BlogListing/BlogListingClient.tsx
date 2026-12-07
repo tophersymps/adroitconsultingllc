@@ -268,7 +268,7 @@ function BlogListingContent({
   return (
     <>
       {/* Hero */}
-      <div className="relative overflow-hidden">
+      <div data-seasonal-hero="true" className="relative overflow-hidden">
         {/* Ambient brand glow — subtle depth behind the hero */}
         <div
           aria-hidden
@@ -357,7 +357,7 @@ function BlogListingContent({
 
       {/* Featured Post */}
       {featured && activeCategory === "all" && readFilter === "all" && (
-        <div className="mt-8">
+        <div className="mt-8" data-seasonal-mask="true">
           <FeaturedPost post={featured} />
         </div>
       )}
@@ -384,7 +384,10 @@ function BlogListingContent({
       )}
 
       {/* Post Cards Grid */}
-      <div className="max-w-[1120px] mx-auto px-6 pb-24">
+      <div
+        data-seasonal-mask="true"
+        className="max-w-[1120px] mx-auto px-6 pb-24"
+      >
         {paginatedPosts.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-gray-300 bg-white/60 px-6 py-12 text-center dark:border-[var(--border-default)] dark:bg-[var(--surface-card)]">
             <p className="text-[14.5px] font-semibold text-gray-700">

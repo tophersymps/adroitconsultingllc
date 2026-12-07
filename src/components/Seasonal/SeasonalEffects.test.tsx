@@ -61,6 +61,8 @@ describe("SeasonalEffects", () => {
     expect(canvas?.getAttribute("data-season")).toBe("winter");
     expect(canvas?.getAttribute("data-intensity")).toBe("full");
     expect(canvas?.getAttribute("aria-hidden")).toBe("true");
+    expect(canvas?.className).toContain("z-30");
+    expect(canvas?.className).not.toContain("z-40");
   });
 
   it("uses subtle intensity on reading pages and turns off on exams, cram, admin, and labs", () => {
