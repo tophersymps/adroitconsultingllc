@@ -190,6 +190,9 @@ describe("Header disclosure Escape-close + focus management (t_befe5aac F1)", ()
     expect(
       screen.getByRole("link", { name: "Architecture Blueprints" }),
     ).toHaveAttribute("href", "/blueprints");
+    expect(
+      screen.getByRole("link", { name: "Salesforce Automation Selector" }),
+    ).toHaveAttribute("href", "/tools/automation-selector");
     // Toggling the trigger again keeps aria-expanded accurate.
     await user.click(services);
     expect(services).toHaveAttribute("aria-expanded", "false");
@@ -203,5 +206,8 @@ describe("Header disclosure Escape-close + focus management (t_befe5aac F1)", ()
     expect(
       within(drawer).getByRole("link", { name: "Architecture Blueprints" }),
     ).toHaveAttribute("href", "/blueprints");
+    expect(
+      within(drawer).getByRole("link", { name: "Salesforce Automation Selector" }),
+    ).toHaveAttribute("href", "/tools/automation-selector");
   });
 });

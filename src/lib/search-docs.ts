@@ -79,15 +79,39 @@ export function buildSearchDocs(
     })),
   );
 
-  const blueprintDocs: SearchDoc[] = BLUEPRINTS.map((bp) => ({
-    type: "blueprint",
-    title: bp.title,
-    href: `/blueprints/${bp.slug}`,
-    group: "Blueprints",
-    snippet: snippet(bp.summary),
-    meta: bp.serviceName,
-    terms: terms("blueprint", "checklist", "pdf", bp.slug, bp.serviceName),
-  }));
+  const blueprintDocs: SearchDoc[] = [
+    ...BLUEPRINTS.map((bp) => ({
+      type: "blueprint" as const,
+      title: bp.title,
+      href: `/blueprints/${bp.slug}`,
+      group: "Blueprints",
+      snippet: snippet(bp.summary),
+      meta: bp.serviceName,
+      terms: terms("blueprint", "checklist", "pdf", bp.slug, bp.serviceName),
+    })),
+    {
+      type: "tool",
+      title: "Flow vs. Apex vs. Agentforce? Salesforce Automation Selector",
+      href: "/tools/automation-selector",
+      group: "Tools",
+      snippet: snippet(
+        "Interactive eight-question Salesforce selector that routes a process to a record-triggered flow, schedule-triggered flow, approval process, Apex job or AI-assisted lane.",
+      ),
+      meta: "Salesforce Platform Strategy",
+      terms: terms(
+        "salesforce",
+        "flow",
+        "apex",
+        "agentforce",
+        "decision",
+        "selector",
+        "automation",
+        "tool",
+        "interactive",
+        "heuristic",
+      ),
+    },
+  ];
 
   return [...blueprintDocs, ...postDocs, ...seriesDocs, ...lessonDocs];
 }
