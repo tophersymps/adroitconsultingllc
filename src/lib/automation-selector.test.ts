@@ -242,7 +242,7 @@ describe("automation-selector v2 architecture invariants", () => {
         expect(rec.batchTransactionWarning).not.toBeNull();
         expect(rec.externalModifier).toBe("batch-chunk-callout");
         expect(rec.externalModifierLabel).toMatch(/batch chunk/);
-        expect(rec.externalModifierLabel).toMatch(/chunk is the transaction and the retry unit/);
+        expect(rec.externalModifierLabel).toMatch(/chunk is the transaction and failure boundary/);
         expect(
           rec.watchOuts.some((w) => /Callouts are allowed inside a batch chunk/.test(w)),
         ).toBe(true);
@@ -321,22 +321,37 @@ describe("automation-selector v2 architecture invariants", () => {
       const rec = evaluateAutomationArchitecture(c);
       if (rec.entryPoint !== "invoked-by-existing-handler") continue;
       rows += 1;
-      expect(rec.entryPointDetail).not.toMatch(/flow interview/i);
       expect(rec.entryPointDetail).toMatch(/autolaunched flow or an invocable action/);
-      expect(rec.entryPointDetail).toMatch(/submit-for-approval/);
+      // Round 3.6: a classic Approval.ProcessSubmitRequest is NOT the handoff for
+      // a Flow Approval Process — the autolaunched approval flow is launched
+      // directly. The old assertion banned the phrase "flow interview" because
+      // it was being asserted as an undocumented path; the phrase now appears
+      // only inside the parenthetical naming the sanctioned launch surfaces, so
+      // the guard moved to the claim itself.
+      expect(rec.entryPointDetail).toMatch(/launches the autolaunched approval flow directly/);
+      expect(rec.entryPointDetail).toMatch(/not a classic submit-for-approval call/);
+      expect(rec.entryPointDetail).not.toMatch(/fallback handoff is a submit-for-approval/);
     }
     expect(rows).toBeGreaterThan(0);
   });
 
-  it("F7: a scheduled flow on a flows-only object is a scheduled path on the existing flow", () => {
+  it("F7: a scheduled flow on a flows-only object is a Schedule-Triggered Flow, not a scheduled path", () => {
     let rows = 0;
     for (const c of allCombos) {
       const rec = evaluateAutomationArchitecture(c);
       if (rec.id !== "flow-scheduled" || c.density !== "flows-only") continue;
       rows += 1;
       expect(rec.entryPoint).toBe("extends-existing-handler");
-      expect(rec.entryPointDetail).toMatch(/scheduled path on the existing flow/);
-      expect(rec.entryPointDetail).toMatch(/not a second scheduled flow/);
+      // Round 3.6: a Scheduled Path fires offset from a specific record event and
+      // cannot sweep existing records, so the cadence sweep is a Schedule-
+      // Triggered Flow, which adds no record-triggered entry point on save.
+      expect(rec.entryPointDetail).toMatch(/belongs in a Schedule-Triggered Flow/);
+      expect(rec.entryPointDetail).toMatch(/adds no record-triggered entry point on save/);
+      expect(rec.entryPointDetail).toMatch(
+        /Scheduled Path is only for work offset from a specific record event/,
+      );
+      expect(rec.entryPointDetail).not.toMatch(/scheduled path on the existing flow/i);
+      expect(rec.entryPointDetail).not.toMatch(/not a second scheduled flow/i);
     }
     expect(rows).toBeGreaterThan(0);
   });
@@ -625,6 +640,96 @@ describe("automation-selector v2 architecture invariants", () => {
         expect(fullText).not.toMatch(/Structured CRM fields/);
       }
     }
+  });
+
+  it("R3.6: no card states a platform capability the release does not have", () => {
+    let flowAsyncRows = 0;
+    let flowAsyncBatchStepRows = 0;
+    let batchRows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      const fullText = [
+        rec.title,
+        rec.badge,
+        rec.tagline,
+        rec.summary,
+        rec.entryPointLabel,
+        rec.entryPointDetail,
+        rec.stepWorkLabel ?? "",
+        rec.commitLaneGuidance,
+        rec.commitEngineLabel,
+        rec.externalModifierLabel ?? "",
+        rec.approvalModifierLabel ?? "",
+        rec.licensingCaveat,
+        rec.densityGuidance,
+        rec.maintainerWarning ?? "",
+        rec.maintainerGuidance,
+        rec.batchTransactionWarning ?? "",
+        rec.aiGuidance ?? "",
+        ...rec.whyThisFits.map((b) => b.text),
+        ...rec.watchOuts,
+      ].join(" ");
+
+      // 1. Run Asynchronously is an after-save record-triggered property, so no
+      // flow-approval card may prescribe it. (The sanctioned line NAMES it to say
+      // it is unavailable, so the guard is on the prescription, not the token.)
+      if (rec.id === "flow-approval") {
+        expect(fullText, `flow-approval must not prescribe Run Asynchronously: ${JSON.stringify(c)}`)
+          .not.toMatch(/Run Asynchronously path/);
+        expect(fullText).not.toMatch(/runs on the flow's Run Asynchronously/);
+        if (rec.externalModifier !== "none") {
+          // Only the approval-step autolaunched flow can run the callout.
+          if (rec.externalModifier === "flow-async-path") {
+            flowAsyncRows += 1;
+            expect(rec.externalModifierLabel).toMatch(/autolaunched flow/);
+            expect(rec.externalModifierLabel).toMatch(
+              /Run Asynchronously is not available on an autolaunched flow/,
+            );
+            // The offload named must match the step's own work bucket: a 10k+
+            // approval run enqueues a Batch job, not a Queueable.
+            if (rec.stepWorkBucket === "apex-batch") {
+              flowAsyncBatchStepRows += 1;
+              expect(rec.externalModifierLabel).toMatch(/enqueues a Batch job from the step/);
+              expect(rec.externalModifierLabel).not.toMatch(/enqueues a Queueable from the step/);
+            } else {
+              expect(rec.externalModifierLabel).toMatch(/enqueues a Queueable from the step/);
+            }
+          }
+        } else {
+          expect(fullText).not.toMatch(/Run Asynchronously is not available/);
+        }
+      }
+
+      // 2. Database.setSavepoint IS available inside each execute() chunk.
+      expect(fullText, `savepoint claim: ${JSON.stringify(c)}`).not.toContain(
+        "setSavepoint is not available",
+      );
+      expect(fullText).not.toMatch(/savepoints? (are|is) not available inside (a )?batch/i);
+
+      // 3. Batch Apex does not automatically retry a failed chunk.
+      expect(fullText, `batch retry claim: ${JSON.stringify(c)}`).not.toContain(
+        "retries with its chunk",
+      );
+      expect(fullText).not.toContain("replays with that chunk");
+      if (rec.id === "apex-batch" || rec.commitEngine === "apex-batch") {
+        batchRows += 1;
+        expect(fullText, `auto-retry claim on batch: ${JSON.stringify(c)}`).not.toMatch(
+          /automatically retr|retries its chunk|retry unit/i,
+        );
+        if (rec.commitLane === "apex-partial-success") {
+          expect(rec.batchTransactionWarning).toMatch(/savepoint/i);
+          expect(rec.batchTransactionWarning).toMatch(/chunk as the atomic unit/);
+        }
+      }
+
+      // 5b. A record save cannot invoke an agent topic.
+      expect(fullText, `agent topic claim: ${JSON.stringify(c)}`).not.toContain(
+        "record-triggered agent topic",
+      );
+    }
+    expect(flowAsyncRows).toBe(270);
+    expect(flowAsyncBatchStepRows).toBe(90);
+    expect(batchRows).toBeGreaterThan(0);
   });
 
   it("URL codec uses v=2, rejects unversioned legacy params, and never fabricates missing fields", () => {

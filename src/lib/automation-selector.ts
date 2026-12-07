@@ -76,9 +76,9 @@ export type CommitEngineId =
 
 /**
  * How the recommendation treats the object's record-triggered entry point.
- * Only record-triggered flows, record-triggered approval orchestrations and
- * record-triggered agent topics are entry points; scheduled flows, batch jobs
- * and queueables add none.
+ * Only record-triggered flows, record-triggered approval orchestrations and a
+ * record-triggered flow that invokes an agent action are entry points; scheduled
+ * flows, batch jobs and queueables add none.
  */
 export type EntryPointStatementId =
   | "new-entry-point"
@@ -241,7 +241,7 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
     title: "Record-Triggered Flow",
     tagline: "Keep structured, single-org record work declarative.",
     summary:
-      "Structured CRM fields with a confined transaction. One record-triggered flow owns the save, commits inside the same transaction, and keeps the build in declarative hands. When an external callout is involved, it runs on the flow's asynchronous path.",
+      "Structured CRM fields with a confined transaction. One record-triggered flow owns the save, commits inside the same transaction, and keeps the build in declarative hands.",
     ...PLATFORM_SERVICE,
     watchOuts: [
       "A flow runs inside the same transaction budget as everything else that fires on the save. You avoid writing Apex, not spending limits.",
@@ -280,7 +280,7 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
       "An Apex trigger already owns this object. The new record-triggered work belongs inside that handler: extend the handler, or have it invoke an autolaunched flow or an invocable Apex method. Adding a second record-triggered entry point on the same object is the failure mode.",
     ...PLATFORM_SERVICE,
     watchOuts: [
-      "Never add a second record-triggered entry point on an object that already has an Apex trigger. That includes a new record-triggered flow, a record-triggered approval orchestration and a record-triggered agent topic.",
+      "Never add a second record-triggered entry point on an object that already has an Apex trigger. That includes a new record-triggered flow, a record-triggered approval orchestration and a record-triggered flow that invokes an agent action.",
       "Bulkify invocable methods. A flow passes a list of request wrappers, so the Apex method has to accept and return collections.",
     ],
   },
@@ -304,7 +304,7 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
       "Tens of thousands of records in one run exceed what a single transaction or a single flow interview can hold. Batch Apex splits the run into chunks across start, execute and finish, and each chunk commits on its own. The chunk, not the run, is the unit of transaction.",
     ...PLATFORM_SERVICE,
     watchOuts: [
-      "A batch run is not one transaction. A failed chunk does not roll back chunks that already committed, and Database.setSavepoint is not available inside batch.",
+      "A batch run is not one transaction. A failed chunk does not roll back chunks that already committed. A savepoint inside a chunk rolls back that chunk only: it cannot span chunks, and it cannot be set before a callout in the same chunk.",
       "Batch Apex enforces a small org-wide concurrency limit and shares the daily async limit. Schedule recurring runs against both.",
     ],
   },
@@ -513,22 +513,24 @@ const ENTRY_POINT_DETAILS: Record<EntryPointStatementId, string> = {
   "extends-existing-handler":
     "The object already carries automation for this save. Extend that entry point rather than adding a second trigger, flow or approval orchestration.",
   "invoked-by-existing-handler":
-    "The existing entry point invokes this work. A record-triggered flow can call an autolaunched flow. An Apex handler starts the work through an autolaunched flow or an invocable action where the release supports it, and for an approval orchestration the fallback handoff is a submit-for-approval call.",
+    "The existing entry point invokes this work. A record-triggered flow can call an autolaunched flow. An Apex handler starts the work through an autolaunched flow or an invocable action where the release supports it, and for an approval orchestration the handler launches the autolaunched approval flow directly (a flow interview or an invocable action), not a classic submit-for-approval call.",
   "no-record-triggered-entry-point":
     "Scheduled flows, batch jobs and queueables are async or time-based. They are not record-triggered entry points, so they do not compete with whatever already fires on the save.",
 };
 
 /**
  * F7: a scheduled flow on an object that already carries record-triggered flows
- * is a scheduled PATH on the existing flow, not a second scheduled flow. Saying
- * only "extends the existing entry point" left the surface ambiguous.
+ * cannot be sold as a "scheduled path on the existing flow" — a Scheduled Path
+ * fires offset from a specific record event and cannot sweep existing records.
+ * Round 3.6: the cadence sweep belongs in a Schedule-Triggered Flow, which adds
+ * no record-triggered entry point and so does not compete with the existing ones.
  */
 function resolveEntryPointDetail(
   entryPoint: EntryPointStatementId,
   bucket: AutomationPatternId,
 ): string {
   if (entryPoint === "extends-existing-handler" && bucket === "flow-scheduled") {
-    return "The object already carries record-triggered flows. Add this as a scheduled path on the existing flow, not a second scheduled flow. A scheduled path is time-based and does not compete with the record-triggered save.";
+    return "The object already carries record-triggered flows. A cadence sweep over existing records belongs in a Schedule-Triggered Flow, which adds no record-triggered entry point on save and therefore does not compete with them. A Scheduled Path is only for work offset from a specific record event, not for a nightly run.";
   }
   return ENTRY_POINT_DETAILS[entryPoint];
 }
@@ -561,6 +563,7 @@ type AnswersWithOptionalBucket = AutomationSelectorAnswers & {
 
 function resolveExternalModifierLabel(
   modifier: ExternalModifierId,
+  stepWorkBucket: AutomationPatternId | null = null,
 ): string | null {
   if (modifier === "middleware-boundary") {
     // F5: Salesforce record locks are transaction-scoped and cannot span a
@@ -574,10 +577,19 @@ function resolveExternalModifierLabel(
   if (modifier === "batch-chunk-callout") {
     // F1: the batch card owns the callout story now that a 10k+ run with an
     // external response routes here. The chunk, not the run, is the unit.
-    return "Modifier: the callout runs inside each batch chunk, and Batch Apex is allowed to make callouts. The chunk is the transaction and the retry unit, so a failed callout replays with that chunk rather than with the whole run.";
+    // Round 3.6: the chunk is the transaction and failure boundary, but Batch
+    // Apex does not queue a failed chunk for retry.
+    return "Modifier: the callout runs inside each batch chunk, and Batch Apex is allowed to make callouts. The chunk is the transaction and failure boundary, but a failed chunk does not roll back chunks that already committed, and there is no automatic retry of a failed chunk. Capture failures with `Database.RaisesPlatformEvents` (BatchApexErrorEvent) or your own error log, and replay the failed records through the External ID key.";
   }
   if (modifier === "flow-async-path") {
-    return "Modifier: the callout runs on the flow's Run Asynchronously path, after the triggering record is committed. Salesforce does not allow a callout while a record save is still uncommitted, and the async path is its declarative answer for an admin-maintained integration.";
+    // Round 3.6: this modifier is only ever assigned to the flow-approval bucket,
+    // whose step work is an AUTOLAUNCHED flow. Run Asynchronously is an after-save
+    // record-triggered property, so it cannot exist on that step. The offload named
+    // in the last clause follows the step's own work bucket: a tens-of-thousands
+    // approval run reports Batch Apex step work, not a Queueable enqueue.
+    const enqueueTarget =
+      stepWorkBucket === "apex-batch" ? "a Batch job" : "a Queueable";
+    return `Modifier: the callout runs inside the approval step's autolaunched flow, which executes in the orchestration's own background transaction rather than inside the user's save. Run Asynchronously is not available on an autolaunched flow, so the step either calls out directly or enqueues ${enqueueTarget} from the step.`;
   }
   if (modifier === "needs-response") {
     return "Modifier: the process waits on an external response, so the callout runs from a Queueable job after the commit, never with uncommitted DML in the same transaction. A Finalizer gives the failed job a retry path.";
@@ -640,7 +652,7 @@ export function evaluateAutomationArchitecture(
   const entryPoint = resolveEntryPoint(primaryId, answers);
 
   const externalModifier = resolveExternalModifier({ ...answers, bucket: primaryId });
-  const externalModifierLabel = resolveExternalModifierLabel(externalModifier);
+  const externalModifierLabel = resolveExternalModifierLabel(externalModifier, stepWorkBucket);
 
   const approvalModifier: ApprovalModifierId =
     answers.humanDecision === "multi-stage"
@@ -661,7 +673,7 @@ export function evaluateAutomationArchitecture(
   const batchTransactionWarning =
     commitEngine === "apex-batch"
       ? commitLane === "apex-partial-success"
-        ? "Each batch chunk commits on its own and Database.setSavepoint is not available inside batch. Treat the chunk as the atomic unit and let the External ID key absorb replays of a failed chunk."
+        ? "Each batch chunk commits on its own. A savepoint inside the chunk can roll back that chunk only: it cannot span chunks or undo one that already committed, and it cannot be set before a callout in the same chunk. Treat the chunk as the atomic unit and let the External ID key absorb replays."
         : "A batch run is never one transaction. The whole run cannot be all-or-nothing, so either the volume comes down to one transaction or the business has to accept that a failed chunk leaves earlier chunks committed."
       : null;
 
@@ -741,7 +753,7 @@ export function evaluateAutomationArchitecture(
 
   const densityGuidance =
     answers.density === "existing-apex-trigger"
-      ? "An Apex trigger handler already owns this object. Extend that handler and invoke the new work from it. Do not add a record-triggered flow, a record-triggered approval orchestration or a record-triggered agent topic to the same object."
+      ? "An Apex trigger handler already owns this object. Extend that handler and invoke the new work from it. Do not add a record-triggered flow, a record-triggered approval orchestration or a record-triggered flow that invokes an agent action to the same object."
       : answers.density === "flows-only"
         ? "Record-triggered flows already exist on this object. Extend the existing flow rather than adding a second entry point."
         : "The object has no automation yet, so one entry point can be chosen deliberately.";
@@ -860,7 +872,7 @@ export function evaluateAutomationArchitecture(
     // boundary so the card never asserts a constraint the prospect denied.
     ...(commitEngine === "apex-batch" && needsExternalResponse(answers)
       ? [
-          "Callouts are allowed inside a batch chunk, so run the external call there. The chunk is the transaction and the retry unit, so a failed callout retries with its chunk rather than with the whole run.",
+          "Callouts are allowed inside a batch chunk, so run the external call there. The chunk is the transaction and the failure boundary, not an automatic retry: capture failures with BatchApexErrorEvent or an error log and replay the failed records idempotently.",
         ]
       : []),
   ];
