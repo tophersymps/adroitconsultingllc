@@ -95,7 +95,7 @@ export function buildSearchDocs(
       href: "/tools/automation-selector",
       group: "Blueprints",
       snippet: snippet(
-        "Interactive 5-question decision tree to pick Flow, Apex Queueables, Split-Lane Guardrails, or Agentforce.",
+        "First-pass 8-constraint heuristic comparing Flow, Approvals, Invocable Apex, Queueable, Batch, and AI-Assisted patterns.",
       ),
       meta: "Architecture Selector",
       terms: terms(

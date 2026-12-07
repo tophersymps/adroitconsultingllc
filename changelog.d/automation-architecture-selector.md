@@ -1,3 +1,3 @@
 ### Added
-- Launched the interactive "Flow vs. Apex vs. Agentforce?" Architecture Selector (`/tools/automation-selector`) with dynamic OpenGraph card, scenario presets, shareable URL encoding, pre-filled `/contact` handoff, and funnel analytics.
+- Launched the interactive "Flow vs. Apex vs. Agentforce?" Architecture Selector (`/tools/automation-selector`) covering 8 architectural constraints across 8 explicit patterns (Record-Triggered Flow, Scheduled Flow, Flow Approval Processes, Flow + Invocable Apex, Apex Queueable + Finalizer, Apex Batch, AI-Assisted, and Middleware orchestration) with commit-lane guidance, maintainer/density guards, licensing caveats, versioned (`?v=2`) shareable URLs, dynamic OpenGraph card, and pre-filled `/contact` handoff.
 - Surfaced "Automation Selector" in the Header Services dropdown, mobile drawer, Footer Services column, and `/api/search` index.

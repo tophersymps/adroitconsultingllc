@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import * as analytics from "@/lib/analytics";
+import {
+  SCOPE_NOTICE_LINE,
+  SELECTOR_PRESETS,
+  encodeSelectorParams,
+} from "@/lib/automation-selector";
 import AutomationSelector from "./AutomationSelector";
 
 describe("AutomationSelector", () => {
@@ -15,58 +20,100 @@ describe("AutomationSelector", () => {
     vi.restoreAllMocks();
   });
 
-  it("updates architecture recommendation interactively and switches cleanly across presets", () => {
+  it("loads with zero pre-selected answers and gates recommendation until all 8 are answered (B4/B6)", () => {
     render(<AutomationSelector />);
 
-    // Default state: unstructured + strict commit -> Split-Lane AI Extraction
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Split-Lane AI Extraction + Deterministic Commit",
-    );
+    const pressed = screen
+      .queryAllByRole("button")
+      .filter((btn) => btn.getAttribute("aria-pressed") === "true");
+    expect(pressed).toHaveLength(0);
 
-    // Click preset for structured single-org flow -> Record-Triggered or Scheduled Flow
-    fireEvent.click(
-      screen.getByRole("button", { name: "CRM Field & Ownership Stamp" }),
-    );
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Record-Triggered or Scheduled Flow",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("0 / 8 answered");
+    expect(screen.getByRole("status")).toHaveTextContent(SCOPE_NOTICE_LINE);
 
-    // Switch scale to High -> Apex Service + Queueable / Batch Pipeline
-    fireEvent.click(
-      screen.getByRole("button", { name: /High \/ Bulk/i }),
-    );
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Apex Service + Queueable / Batch Pipeline",
+    // Contact CTA emits unanswered fields cleanly without fabricating defaults
+    const incompleteCta = screen.getByRole("link", {
+      name: /Ask About Your Stack Directly/i,
+    });
+    expect(decodeURIComponent(incompleteCta.getAttribute("href") ?? "")).toContain(
+      "modality=unanswered",
     );
   });
 
-  it("fires analytics on share link copy and carries pattern context into /contact link", async () => {
+  it("switches scenarios across presets, exposes licensing caveats & maintainer warnings, and fires share/CTA analytics", async () => {
     const trackSpy = vi.spyOn(analytics, "trackEvent").mockImplementation(() => {});
 
     render(<AutomationSelector />);
+
+    // Preset 1: Simple CRM Record Update -> Record-Triggered Flow ("do not need custom code or AI")
+    fireEvent.click(
+      screen.getByRole("button", { name: "Simple CRM Record Update" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Record-Triggered Flow");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /included in standard Salesforce platform licences/i,
+    );
+
+    // Preset 2: Multi-Stage Deal Approval -> Flow Approval Processes
+    fireEvent.click(
+      screen.getByRole("button", { name: "Multi-Stage Deal Approval" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Flow Approval Processes");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Work Inside Approval Steps/i,
+    );
+
+    // Switch maintainer to Admins Only on an atomic/Apex path -> maintainer alert fires
+    fireEvent.click(
+      screen.getByRole("button", { name: "Salesforce Admins Only" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/Maintainer alert:/i);
 
     fireEvent.click(
       screen.getByRole("button", { name: "Copy Shareable Link" }),
     );
     await waitFor(() => {
       expect(trackSpy).toHaveBeenCalledWith("automation_selector_share", {
-        pattern: "split-lane-guardrails",
+        pattern: "flow-approval",
       });
     });
 
     const cta = screen.getByRole("link", {
       name: /Walk Through This Architecture/i,
     });
-    const href = cta.getAttribute("href") ?? "";
-    expect(decodeURIComponent(href)).toContain(
-      "/contact?service=Operational Intelligence",
-    );
-    expect(decodeURIComponent(href)).toContain("Split-Lane AI Extraction");
+    const decodedHref = decodeURIComponent(cta.getAttribute("href") ?? "");
+    expect(decodedHref).toContain("/contact?service=Salesforce Platform Strategy");
+    expect(decodedHref).toContain("Flow Approval Processes");
 
     fireEvent.click(cta);
     expect(trackSpy).toHaveBeenCalledWith(
       "automation_selector_contact_click",
-      { pattern: "split-lane-guardrails" },
+      { pattern: "flow-approval" },
     );
+  });
+
+  it("hydrates versioned ?v=2 share links via useSyncExternalStore and ignores legacy unversioned links", () => {
+    const validQs = encodeSelectorParams(SELECTOR_PRESETS[2].answers);
+    window.history.replaceState(
+      null,
+      "",
+      `/tools/automation-selector?${validQs}`,
+    );
+
+    const { unmount } = render(<AutomationSelector />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "AI-Assisted (AI Proposes, Deterministic Code Commits)",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/Agentforce/i);
+    unmount();
+
+    // Legacy ?u=1&v=high link must degrade to empty 0/8 state
+    window.history.replaceState(
+      null,
+      "",
+      "/tools/automation-selector?u=1&d=1&v=high&i=multi&h=hitl",
+    );
+    render(<AutomationSelector />);
+    expect(screen.getByRole("status")).toHaveTextContent("0 / 8 answered");
   });
 });

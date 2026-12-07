@@ -87,7 +87,7 @@ export default function AutomationSelectorOgImage() {
               maxWidth: 980,
             }}
           >
-            5 architectural checks to choose cleanly between Record-Triggered Flow, Apex Queueables, Split-Lane AI Guardrails, and Bounded Agentforce.
+            8 architectural constraints comparing Flow, Approvals, Hybrid Invocable Apex, Queueable, Batch, and AI-Assisted patterns.
           </div>
         </div>
 

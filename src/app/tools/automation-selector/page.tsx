@@ -11,7 +11,7 @@ export const dynamic = "force-static";
 export const metadata: Metadata = buildMetadata({
   title: "Flow vs. Apex vs. Agentforce? Architecture Selector",
   description:
-    "Interactive 5-question architecture decision tree for choosing between Record-Triggered Flow, Apex Queueables, Split-Lane AI Guardrails, and Bounded Agentforce.",
+    "Interactive 8-constraint first-pass heuristic spanning Record-Triggered Flow, Scheduled Flow, Flow Approval Processes, Hybrid Invocable Apex, Queueable, Batch, and AI-Assisted patterns.",
   path: "/tools/automation-selector",
   ogImage: "/tools/automation-selector/opengraph-image",
 });
@@ -21,20 +21,20 @@ export default function AutomationSelectorPage() {
     <MarketingPage>
       <HeroSection
         title="Flow vs. Apex vs. Agentforce?"
-        subtitle="Answer five concrete architectural questions to pick the right pattern—before writing prompts, Apex triggers, or sprint scope."
+        subtitle="A first-pass heuristic across eight concrete constraints—before writing prompts, Apex triggers, or sprint scope."
         compact
       />
 
       <SectionContainer>
         <div className="mb-8 max-w-2xl">
           <div className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-[var(--accent-band)]">
-            Adroit Architecture Decision Tree
+            Adroit Architecture Heuristic
           </div>
           <h2 className="mt-2 text-2xl font-bold tracking-tight text-[var(--ink-heading)] sm:text-3xl">
-            Match Your Constraints to the Right Pattern
+            Pressure-Test Entry Point, Commit Lane &amp; Team Fit
           </h2>
           <p className="mt-3 text-base leading-relaxed text-[var(--ink-muted)]">
-            Over-engineering simple field logic in Apex wastes sprint velocity—and pointing autonomous prompts directly at unguarded DML breaks data integrity. Use these five trade-off checks to pick a defensible design.
+            Over-engineering simple field updates wastes sprint budget, while starting approvals or multi-system integration inside the wrong Salesforce entry point locks in rework. Step through all eight constraints to see which starting pattern fits.
           </p>
         </div>
 
