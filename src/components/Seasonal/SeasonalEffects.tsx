@@ -10,6 +10,11 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import { useThemeContext } from "@/components/Theme/ThemeProvider";
+import {
+  calcMaskVisibility,
+  collectSeasonalMaskZones,
+  type SeasonalMaskZones,
+} from "@/lib/seasonal-mask";
 import { useFeatureEnabled } from "@/lib/hooks/useFeatureFlags";
 import {
   getActiveSeasonSnapshot,
@@ -455,6 +460,7 @@ function drawSnowdrift(
 
 export default function SeasonalEffects() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const zonesRef = useRef<SeasonalMaskZones>({ heroRects: [], maskRects: [] });
   const { resolvedDark } = useThemeContext();
   const seasonalFeatureEnabled = useFeatureEnabled("seasonal_effects");
   const pathname = usePathname() ?? "/";
@@ -488,6 +494,46 @@ export default function SeasonalEffects() {
     !prefersReducedMotion &&
     intensity !== "off" &&
     activeSeason !== null;
+
+  useEffect(() => {
+    if (!shouldRender) {
+      zonesRef.current = { heroRects: [], maskRects: [] };
+      return;
+    }
+
+    let measureRaf = 0;
+    const measureZones = () => {
+      zonesRef.current = collectSeasonalMaskZones(
+        document,
+        window.scrollX,
+        window.scrollY,
+      );
+    };
+    const scheduleMeasure = () => {
+      if (measureRaf) return;
+      measureRaf = window.requestAnimationFrame(() => {
+        measureRaf = 0;
+        measureZones();
+      });
+    };
+
+    measureZones();
+    scheduleMeasure();
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(scheduleMeasure);
+      const target = document.querySelector("main") ?? document.body;
+      if (target) observer.observe(target);
+    }
+
+    return () => {
+      if (measureRaf) window.cancelAnimationFrame(measureRaf);
+      window.removeEventListener("resize", scheduleMeasure);
+      observer?.disconnect();
+    };
+  }, [shouldRender, pathname]);
 
   useEffect(() => {
     if (!shouldRender || !activeSeason) return;
@@ -626,6 +672,9 @@ export default function SeasonalEffects() {
 
       const scrollStep = scrollVel;
       scrollVel *= Math.exp(-dt * 5.5);
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
+      const zones = zonesRef.current;
 
       ctx.clearRect(0, 0, width, height);
 
@@ -794,8 +843,17 @@ export default function SeasonalEffects() {
           continue;
         }
 
+        const maskVisibility = calcMaskVisibility(
+          p.x + scrollX,
+          p.y + scrollY,
+          zones,
+        );
+        if (maskVisibility <= 0.01) {
+          continue;
+        }
+
         const color = palette[p.paletteIndex % palette.length];
-        const alpha = p.alpha * opacityScale;
+        const alpha = p.alpha * opacityScale * maskVisibility;
 
         if (activeSeason === "winter") {
           if (p.crystal) {
@@ -902,7 +960,7 @@ export default function SeasonalEffects() {
       aria-hidden="true"
       data-season={activeSeason}
       data-intensity={intensity}
-      className="fixed inset-0 pointer-events-none z-40 print:hidden"
+      className="fixed inset-0 pointer-events-none z-30 print:hidden"
     />
   );
 }
