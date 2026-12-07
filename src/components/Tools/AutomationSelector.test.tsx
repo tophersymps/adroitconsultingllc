@@ -189,6 +189,48 @@ describe("AutomationSelector", () => {
     expect(screen.getByRole("status")).toHaveTextContent("0 of 8 answered, 8 remaining.");
   });
 
+  it("renders the flow-scheduled card as one coherent card: Schedule-Triggered Flow, no Scheduled Path", () => {
+    // Round 3.7: the evaluator copy has to reach the DOM, and the card has to say
+    // one thing. Assert on the rendered card, not only on the evaluator, so a
+    // component change that drops a field cannot hide a contradiction.
+    const scheduledAnswers = {
+      modality: "structured" as const,
+      commitSemantics: "all-or-nothing" as const,
+      runSize: "thousands" as const,
+      external: "none" as const,
+      humanDecision: "none" as const,
+      aiEntitlement: "no" as const,
+      maintainer: "developers" as const,
+      density: "flows-only" as const,
+    };
+    window.history.replaceState(
+      null,
+      "",
+      `/tools/automation-selector?${encodeSelectorParams(scheduledAnswers)}`,
+    );
+
+    render(<AutomationSelector />);
+    const card = recommendationCard();
+    const cardText = card.textContent ?? "";
+
+    expect(card).toHaveTextContent("Schedule-Triggered Flow");
+    expect(card).toHaveTextContent("No record-triggered entry point added");
+    expect(card).toHaveTextContent(/Leave them alone: a cadence sweep belongs in a Schedule-Triggered Flow/i);
+    expect(card).toHaveTextContent(
+      /Existing record-triggered flows are left untouched; the sweep runs on its own schedule\./,
+    );
+    expect(card).toHaveTextContent("Schedule-Triggered Flow DML (no Apex in the commit path)");
+
+    // The only place the retired mechanism may appear is the detail that denies it.
+    const detail = cardText.match(/A Scheduled Path is only for work offset from a specific record event[^.]*\./)?.[0] ?? "";
+    expect(detail).not.toBe("");
+    const withoutDenial = cardText.replace(detail, "");
+    expect(withoutDenial).not.toMatch(/Scheduled Path/i);
+    expect(withoutDenial).not.toMatch(/Extend the existing flow/i);
+    expect(withoutDenial).not.toMatch(/extended rather than duplicated/i);
+    expect(withoutDenial).not.toMatch(/Record-triggered Flow DML/i);
+  });
+
   it("restores the recommended pattern when Back or Forward changes the URL", () => {
     render(<AutomationSelector />);
 

@@ -60,6 +60,49 @@ const ANSWER_KEYS = Object.keys(
 ) as (keyof AutomationSelectorAnswers)[];
 
 /**
+ * R3.7: the round-3.6 guards matched exact retired strings, so a rephrase could
+ * walk past them ("batch doesn't support savepoints", "the platform re-queues
+ * the chunk"). These are pattern families instead: any sentence that says a
+ * savepoint is unavailable, or that a failed chunk is retried automatically,
+ * fails the guard no matter how it is worded. The real boundaries stay legal
+ * copy: a savepoint inside a chunk cannot span chunks, cannot undo a committed
+ * chunk, and cannot be set before a callout in the same chunk.
+ */
+const SAVEPOINT_UNAVAILABLE: readonly RegExp[] = [
+  /savepoints?[^.]{0,80}(not|un)(available|supported|allowed|permitted)/i,
+  /(no|without) savepoint support/i,
+  /(does not|doesn't|do not|cannot|can't) support savepoints?/i,
+  /savepoints? (are|is) (unavailable|disallowed|forbidden)/i,
+];
+
+/**
+ * R3.7: the same family treatment for the batch-retry claim. A chunk that fails
+ * on an unhandled error is not queued for retry; the platform re-runs execute()
+ * scopes only after a maintenance interruption, and that replay is why callouts
+ * must be idempotent. A retry sentence is therefore only legal when it DENIES
+ * the retry, so the guard scans sentences rather than matching whole strings:
+ * "no automatic retry of a failed chunk" and "not an automatic retry" pass; "the
+ * platform re-queues the chunk" or "auto retries" fail.
+ */
+const RETRY_CLAIM =
+  /automatic(ally)? (retr(y|ies|ied)|re-?queue)|retr(y|ies|ied) (the|that|its) (failed )?chunk|re-?(queue|enqueue)s? the (failed )?chunk|chunk retry|retry unit/gi;
+/** A negation that sits immediately before the claim, not anywhere in the sentence. */
+const RETRY_LOCAL_NEGATION =
+  /(?:^|\b)(?:no|not|never|cannot|can't|isn't|does not|doesn't|without|nor)\s+(?:an?\s+|the\s+|a\s+)?$/i;
+
+function expectNoAutoRetryClaim(text: string, label: string): void {
+  for (const match of text.matchAll(RETRY_CLAIM)) {
+    const index = match.index ?? 0;
+    // 60 characters of lead-in: enough for "and there is no " or "boundary, not an ".
+    const lead = text.slice(Math.max(0, index - 60), index);
+    expect(
+      lead,
+      `auto-retry claim (${label}): ${match[0]}`,
+    ).toMatch(RETRY_LOCAL_NEGATION);
+  }
+}
+
+/**
  * ROUTING signature: only fields that decide which pattern, entry point and
  * commit path a prospect is handed. Disclosure copy (caveats, guidance, why
  * bullets) is deliberately excluded so a copy edit can never be mistaken for a
@@ -650,6 +693,8 @@ describe("automation-selector v2 architecture invariants", () => {
     let flowAsyncRows = 0;
     let flowAsyncBatchStepRows = 0;
     let batchRows = 0;
+    let batchCalloutRows = 0;
+    let scheduledMechanismRows = 0;
     for (const c of allCombos) {
       const rec = evaluateAutomationArchitecture(c);
       const fullText = [
@@ -714,36 +759,77 @@ describe("automation-selector v2 architecture invariants", () => {
         }
       }
 
-      // 2. Database.setSavepoint IS available inside each execute() chunk.
+      // 2. Database.setSavepoint IS available inside each execute() chunk. R3.7
+      // guards the claim by pattern FAMILY, not one retired string, so a rephrase
+      // ("batch doesn't support savepoints", "no savepoint support") fails too.
+      // Batch rows may state the real boundaries (a savepoint cannot span chunks
+      // or precede a callout in the same chunk); they may never say the statement
+      // is unavailable.
       expect(fullText, `savepoint claim: ${JSON.stringify(c)}`).not.toContain(
         "setSavepoint is not available",
       );
-      expect(fullText).not.toMatch(/savepoints? (are|is) not available inside (a )?batch/i);
+      for (const re of SAVEPOINT_UNAVAILABLE) {
+        expect(
+          fullText,
+          `savepoint availability claim (${re}): ${JSON.stringify(c)}`,
+        ).not.toMatch(re);
+      }
 
-      // 3. Batch Apex does not automatically retry a failed chunk.
+      // 3. Batch Apex does not automatically retry a failed chunk. R3.7 pattern
+      // families again: "the platform re-queues the chunk" and "auto retries"
+      // have to fail the guard, not only the two retired strings. Only a sentence
+      // that denies the retry is legal.
       expect(fullText, `batch retry claim: ${JSON.stringify(c)}`).not.toContain(
         "retries with its chunk",
       );
       expect(fullText).not.toContain("replays with that chunk");
+      expectNoAutoRetryClaim(fullText, JSON.stringify(c));
       if (rec.id === "apex-batch" || rec.commitEngine === "apex-batch") {
         batchRows += 1;
-        expect(fullText, `auto-retry claim on batch: ${JSON.stringify(c)}`).not.toMatch(
-          /automatically retr|retries its chunk|retry unit/i,
-        );
         if (rec.commitLane === "apex-partial-success") {
           expect(rec.batchTransactionWarning).toMatch(/savepoint/i);
           expect(rec.batchTransactionWarning).toMatch(/chunk as the atomic unit/);
         }
       }
 
+      // 3b. The batch chunk modifier states the no-retry boundary positively, so
+      // deleting the sentence is a failure rather than a silent omission. Scoped
+      // by the MODIFIER, not the commit engine: an approval row with batch step
+      // work carries the approval-step modifier, not the chunk one.
+      if (rec.externalModifier === "batch-chunk-callout") {
+        batchCalloutRows += 1;
+        expect(rec.commitEngine).toBe("apex-batch");
+        expect(rec.externalModifierLabel).toMatch(/no automatic retry of a failed chunk/);
+        expect(rec.externalModifierLabel).toMatch(/replay the failed records/);
+      }
+
       // 5b. A record save cannot invoke an agent topic.
       expect(fullText, `agent topic claim: ${JSON.stringify(c)}`).not.toContain(
         "record-triggered agent topic",
       );
+
+      // 6. R3.7: the scheduled mechanism belongs to the scheduled card alone.
+      // flow-approval may DENY it ("it cannot run a scheduled flow"); no other
+      // card may name a Scheduled Path or a Schedule-Triggered Flow at all, so a
+      // future copy edit cannot quietly re-advertise one on the wrong pattern.
+      if (rec.id !== "flow-scheduled") {
+        expect(
+          fullText,
+          `Scheduled Path on a non-scheduled card: ${JSON.stringify(c)}`,
+        ).not.toMatch(/Scheduled Path/i);
+        expect(
+          fullText,
+          `Schedule-Triggered Flow on a non-scheduled card: ${JSON.stringify(c)}`,
+        ).not.toMatch(/Schedule-Triggered Flow/i);
+      } else {
+        scheduledMechanismRows += 1;
+      }
     }
     expect(flowAsyncRows).toBe(270);
     expect(flowAsyncBatchStepRows).toBe(90);
     expect(batchRows).toBeGreaterThan(0);
+    expect(batchCalloutRows).toBe(396);
+    expect(scheduledMechanismRows).toBe(360);
   });
 
   it("R3.7 S1: every flow-scheduled card prescribes a Schedule-Triggered Flow, never a Scheduled Path", () => {
@@ -773,6 +859,35 @@ describe("automation-selector v2 architecture invariants", () => {
           "Schedule-Triggered Flow DML (no Apex in the commit path)",
         );
       }
+      // Whole-card scan, every printed string except the entry-point detail that
+      // names the Scheduled Path only to deny it. Without this, a future edit to
+      // the tagline, badge, watch-out or licensing line could re-advertise a
+      // Scheduled Path without touching any of the fields checked above.
+      const printed = [
+        rec.title,
+        rec.badge,
+        rec.tagline,
+        rec.summary,
+        rec.entryPointLabel,
+        rec.stepWorkLabel ?? "",
+        rec.commitLaneLabel,
+        rec.commitLaneGuidance,
+        rec.commitEngineLabel,
+        rec.externalModifierLabel ?? "",
+        rec.approvalModifierLabel ?? "",
+        rec.licensingCaveat,
+        rec.densityGuidance,
+        rec.maintainerWarning ?? "",
+        rec.maintainerGuidance,
+        rec.batchTransactionWarning ?? "",
+        rec.aiGuidance ?? "",
+        ...rec.whyThisFits.map((b) => b.text),
+        ...rec.watchOuts,
+      ].join(" ");
+      expect(
+        printed,
+        `Scheduled Path prescribed outside the denial: ${JSON.stringify(c)}`,
+      ).not.toMatch(/Scheduled Path/i);
       if (c.density === "flows-only") {
         expect(rec.densityGuidance).toMatch(
           /a cadence sweep belongs in a Schedule-Triggered Flow/i,
