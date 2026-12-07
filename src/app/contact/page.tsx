@@ -55,6 +55,31 @@ function FieldLabel({
 const inputClass =
   "mt-1.5 block w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-3 text-base text-[var(--ink-body)] placeholder:text-[var(--ink-faint)] transition-colors focus:border-[var(--ink-icon-chip)] focus:ring-2 focus:ring-[var(--ink-icon-chip)]/40 focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]";
 
+const selectClass =
+  "w-full appearance-none rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] pl-4 pr-10 py-3 text-base leading-normal cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--ink-icon-chip)] focus:ring-2 focus:ring-[var(--ink-icon-chip)]/40 focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-60";
+
+function SelectChevron() {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 right-3.5 flex items-center text-[var(--ink-faint)]"
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </span>
+  );
+}
+
 type Status = "idle" | "submitting" | "success" | "error";
 
 function subscribeLocation(callback: () => void): () => void {
@@ -89,6 +114,7 @@ export default function Contact() {
   const [status, setStatus] = useState<Status>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedServiceOverride, setSelectedServiceOverride] = useState<string | null>(null);
+  const [timelineValue, setTimelineValue] = useState("");
   const [messageOverride, setMessageOverride] = useState<string | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -312,31 +338,48 @@ export default function Contact() {
                 <div className="grid gap-6 sm:grid-cols-2">
                   <div>
                     <FieldLabel htmlFor="service" required>Service Interest</FieldLabel>
-                    <select
-                      id="service"
-                      name="service"
-                      required
-                      value={serviceValue}
-                      onChange={(e) => setSelectedServiceOverride(e.target.value)}
-                      aria-invalid={status === "error" || undefined}
-                      aria-describedby={status === "error" ? "contact-form-error" : undefined}
-                      disabled={isSubmitting}
-                      className={inputClass}
-                    >
-                      <option value="">Select a service</option>
-                      {SERVICE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
+                    <div className="relative mt-1.5">
+                      <select
+                        id="service"
+                        name="service"
+                        required
+                        value={serviceValue}
+                        onChange={(e) => setSelectedServiceOverride(e.target.value)}
+                        aria-invalid={status === "error" || undefined}
+                        aria-describedby={status === "error" ? "contact-form-error" : undefined}
+                        disabled={isSubmitting}
+                        className={`${selectClass} ${
+                          serviceValue ? "text-[var(--ink-body)]" : "text-[var(--ink-faint)]"
+                        }`}
+                      >
+                        <option value="">Select a service</option>
+                        {SERVICE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                      <SelectChevron />
+                    </div>
                   </div>
                   <div>
                     <FieldLabel htmlFor="timeline">Project Timeline</FieldLabel>
-                    <select id="timeline" name="timeline" disabled={isSubmitting} className={inputClass}>
-                      <option value="">Select timeline</option>
-                      {TIMELINE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
+                    <div className="relative mt-1.5">
+                      <select
+                        id="timeline"
+                        name="timeline"
+                        value={timelineValue}
+                        onChange={(e) => setTimelineValue(e.target.value)}
+                        disabled={isSubmitting}
+                        className={`${selectClass} ${
+                          timelineValue ? "text-[var(--ink-body)]" : "text-[var(--ink-faint)]"
+                        }`}
+                      >
+                        <option value="">Select timeline</option>
+                        {TIMELINE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                      <SelectChevron />
+                    </div>
                   </div>
                 </div>
 
