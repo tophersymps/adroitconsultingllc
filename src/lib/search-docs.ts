@@ -79,15 +79,36 @@ export function buildSearchDocs(
     })),
   );
 
-  const blueprintDocs: SearchDoc[] = BLUEPRINTS.map((bp) => ({
-    type: "blueprint",
-    title: bp.title,
-    href: `/blueprints/${bp.slug}`,
-    group: "Blueprints",
-    snippet: snippet(bp.summary),
-    meta: bp.serviceName,
-    terms: terms("blueprint", "checklist", "pdf", bp.slug, bp.serviceName),
-  }));
+  const blueprintDocs: SearchDoc[] = [
+    ...BLUEPRINTS.map((bp) => ({
+      type: "blueprint" as const,
+      title: bp.title,
+      href: `/blueprints/${bp.slug}`,
+      group: "Blueprints",
+      snippet: snippet(bp.summary),
+      meta: bp.serviceName,
+      terms: terms("blueprint", "checklist", "pdf", bp.slug, bp.serviceName),
+    })),
+    {
+      type: "blueprint",
+      title: "Flow vs. Apex vs. Agentforce? Architecture Selector",
+      href: "/tools/automation-selector",
+      group: "Blueprints",
+      snippet: snippet(
+        "Interactive 5-question decision tree to pick Flow, Apex Queueables, Split-Lane Guardrails, or Agentforce.",
+      ),
+      meta: "Architecture Selector",
+      terms: terms(
+        "flow",
+        "apex",
+        "agentforce",
+        "decision",
+        "selector",
+        "automation",
+        "tool",
+      ),
+    },
+  ];
 
   return [...blueprintDocs, ...postDocs, ...seriesDocs, ...lessonDocs];
 }

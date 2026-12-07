@@ -139,6 +139,7 @@ describe("GET /api/search", () => {
     expect(hrefs).toContain("/blueprints/salesforce-agentforce-readiness");
     expect(hrefs).toContain("/blueprints/workflow-automation-ai-guardrails");
     expect(hrefs).toContain("/blueprints/digital-experience-lead-flow-audit");
+    expect(hrefs).toContain("/tools/automation-selector");
     expect(hrefs.some((h) => h.startsWith("/field-notes/"))).toBe(true);
     expect(hrefs).toContain("/atlas/salesforce-architect");
     expect(

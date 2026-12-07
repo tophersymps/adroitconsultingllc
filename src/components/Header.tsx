@@ -144,6 +144,14 @@ export default function Header() {
                       >
                         Architecture Blueprints
                       </Link>
+                      <Link
+                        href="/tools/automation-selector"
+                        aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}
+                        onClick={() => setServicesOpen(false)}
+                        className="rounded-md px-3 py-2 text-sm font-medium text-[var(--ink-body)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                      >
+                        Automation Selector
+                      </Link>
                     </div>
                   </div>
                 )}
@@ -240,6 +248,14 @@ export default function Header() {
                   onClick={() => setMobileOpen(false)}
                 >
                   Architecture Blueprints
+                </Link>
+                <Link
+                  href="/tools/automation-selector"
+                  aria-current={serviceActive("/tools/automation-selector") ? "page" : undefined}
+                  className="pl-3 text-[var(--ink-muted)] text-sm font-medium py-1 no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                  onClick={() => setMobileOpen(false)}
+                >
+                  Automation Selector
                 </Link>
               </div>
             ) : (

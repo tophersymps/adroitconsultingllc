@@ -51,6 +51,7 @@ export const NAV: SiteNavModel = {
       { label: "Operational Intelligence", href: "operational-intelligence" },
       { label: "Digital Experience", href: "digital-experience" },
       { label: "Architecture Blueprints", href: "/blueprints" },
+      { label: "Automation Selector", href: "/tools/automation-selector" },
     ],
     company: [
       { label: "Home", href: "/" },
