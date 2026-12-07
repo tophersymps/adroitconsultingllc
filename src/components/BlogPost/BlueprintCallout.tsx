@@ -1,10 +1,17 @@
-import Link from "next/link";
 import { getBlueprintBySlug, type BlueprintDefinition } from "@/lib/blueprints";
+import BlueprintCalloutActions from "./BlueprintCalloutActions";
 
 export interface PostBlueprintCandidate {
+  slug?: string;
   category?: string;
+  categoryColor?: string;
   tags?: readonly string[];
   title?: string;
+}
+
+export interface CompanionAtlasTrack {
+  slug: "salesforce-architect" | "omni-studio-cert" | "agentic-ai" | "ai-at-work";
+  name: string;
 }
 
 export function matchBlueprintForPost(
@@ -42,6 +49,57 @@ export function matchBlueprintForPost(
     return getBlueprintBySlug("workflow-automation-ai-guardrails") ?? null;
   }
 
+  if (post.categoryColor === "sf") {
+    return getBlueprintBySlug("salesforce-agentforce-readiness") ?? null;
+  }
+  if (post.categoryColor === "ai") {
+    return getBlueprintBySlug("workflow-automation-ai-guardrails") ?? null;
+  }
+  if (
+    post.categoryColor === "react" ||
+    post.categoryColor === "ux" ||
+    post.categoryColor === "mkt"
+  ) {
+    return getBlueprintBySlug("digital-experience-lead-flow-audit") ?? null;
+  }
+
+  return null;
+}
+
+/** Pair Field Notes with a matching public free Atlas series (never stealth tracks). */
+export function matchAtlasTrackForPost(
+  post: PostBlueprintCandidate,
+): CompanionAtlasTrack | null {
+  const haystack = [
+    post.category ?? "",
+    post.title ?? "",
+    ...(post.tags ?? []),
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (/\b(omnistudio|flexcard|omniscript|integration\s*procedure|datamapper)\b/.test(haystack)) {
+    return { slug: "omni-studio-cert", name: "OmniStudio Developer Certification" };
+  }
+
+  if (
+    /\b(salesforce|agentforce|data\s*cloud|data\s*360|apex|lwc|flow)\b/.test(
+      haystack,
+    ) ||
+    post.categoryColor === "sf"
+  ) {
+    return { slug: "salesforce-architect", name: "Salesforce System Architect Primer" };
+  }
+
+  if (
+    /\b(agentic|guardrail|workflow|orchestration|llm|rag|prompt|ai)\b/.test(
+      haystack,
+    ) ||
+    post.categoryColor === "ai"
+  ) {
+    return { slug: "agentic-ai", name: "Agentic AI Implementation Path" };
+  }
+
   return null;
 }
 
@@ -52,6 +110,7 @@ export default function BlueprintCallout({
 }) {
   const blueprint = matchBlueprintForPost(post);
   if (!blueprint) return null;
+  const atlasTrack = matchAtlasTrackForPost(post);
 
   return (
     <aside
@@ -72,20 +131,14 @@ export default function BlueprintCallout({
             </p>
           </div>
 
-          <div className="flex flex-shrink-0 flex-col gap-2 sm:items-end">
-            <Link
-              href={`/blueprints/${blueprint.slug}`}
-              className="inline-flex items-center justify-center rounded-lg bg-[var(--accent-band)] px-4 py-2 text-xs font-semibold text-[var(--accent-band-on)] hover:bg-[var(--accent-band-hover)] transition-colors no-underline whitespace-nowrap"
-            >
-              Score or Download PDF &rarr;
-            </Link>
-            <Link
-              href={blueprint.serviceHref}
-              className="text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-strong)] no-underline"
-            >
-              Explore {blueprint.serviceName}
-            </Link>
-          </div>
+          <BlueprintCalloutActions
+            postSlug={post.slug}
+            blueprintSlug={blueprint.slug}
+            pdfPath={blueprint.pdfPath}
+            serviceName={blueprint.serviceName}
+            serviceHref={blueprint.serviceHref}
+            atlasTrack={atlasTrack}
+          />
         </div>
       </div>
     </aside>
