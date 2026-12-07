@@ -74,13 +74,13 @@ export default async function BlogPostPage({ params }: Props) {
 
   const articleBody = (
     <article
-      data-seasonal-mask="true"
       id={outlineItems[0]?.id === "introduction" ? "introduction" : undefined}
       className={
         outlineItems.length > 0
           ? "article-body max-w-[720px] w-full mx-auto pb-16"
           : "article-body max-w-[720px] mx-auto px-6 pb-16"
       }
+      data-seasonal-mask="true"
     >
       <MDXArticle mdx={mdxBody} headingIds />
     </article>
