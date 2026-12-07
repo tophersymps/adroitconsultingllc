@@ -90,14 +90,14 @@ export function buildSearchDocs(
       terms: terms("blueprint", "checklist", "pdf", bp.slug, bp.serviceName),
     })),
     {
-      type: "blueprint",
+      type: "tool",
       title: "Flow vs. Apex vs. Agentforce? Architecture Selector",
       href: "/tools/automation-selector",
-      group: "Blueprints",
+      group: "Tools",
       snippet: snippet(
-        "First-pass 8-constraint heuristic comparing Flow, Approvals, Invocable Apex, Queueable, Batch, and AI-Assisted patterns.",
+        "Interactive eight-question selector that routes a process to a record-triggered flow, approval process, Apex job or AI-assisted lane.",
       ),
-      meta: "Architecture Selector",
+      meta: "Interactive tool",
       terms: terms(
         "flow",
         "apex",
@@ -106,6 +106,8 @@ export function buildSearchDocs(
         "selector",
         "automation",
         "tool",
+        "interactive",
+        "heuristic",
       ),
     },
   ];

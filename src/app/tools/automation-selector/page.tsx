@@ -21,7 +21,7 @@ export default function AutomationSelectorPage() {
     <MarketingPage>
       <HeroSection
         title="Flow vs. Apex vs. Agentforce?"
-        subtitle="A first-pass heuristic across eight concrete constraints—before writing prompts, Apex triggers, or sprint scope."
+        subtitle="A first-pass heuristic across eight concrete constraints, before writing prompts, Apex triggers or sprint scope."
         compact
       />
 

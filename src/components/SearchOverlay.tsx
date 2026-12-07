@@ -179,6 +179,7 @@ export default function SearchOverlay({
 
   const flatHits = useMemo(
     () => [
+      ...results.tools,
       ...results.blueprints,
       ...results.posts,
       ...results.series,
@@ -197,15 +198,23 @@ export default function SearchOverlay({
 
   const groupStartIndex = useMemo(
     () => ({
-      blueprints: 0,
-      posts: results.blueprints.length,
-      series: results.blueprints.length + results.posts.length,
+      tools: 0,
+      blueprints: results.tools.length,
+      posts: results.tools.length + results.blueprints.length,
+      series:
+        results.tools.length + results.blueprints.length + results.posts.length,
       lessons:
+        results.tools.length +
         results.blueprints.length +
         results.posts.length +
         results.series.length,
     }),
-    [results.blueprints.length, results.posts.length, results.series.length],
+    [
+      results.tools.length,
+      results.blueprints.length,
+      results.posts.length,
+      results.series.length,
+    ],
   );
 
   // One `search` event per distinct settled query. GA4's built-in site search
@@ -444,7 +453,7 @@ export default function SearchOverlay({
             aria-activedescendant={
               boundedActiveIndex >= 0 ? `search-hit-${boundedActiveIndex}` : undefined
             }
-            placeholder="Search blueprints, posts, series & lessons…"
+            placeholder="Search tools, blueprints, posts, series & lessons…"
             aria-label="Search query"
             className="flex-1 h-[52px] bg-transparent border-none text-[15px] text-[var(--ink-primary)] placeholder:text-[var(--ink-faint)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--focus-ring)] rounded-md"
           />
@@ -535,7 +544,7 @@ export default function SearchOverlay({
 
           {results.total > 0 && (
             <div className="flex flex-col gap-1">
-              {(["blueprints", "posts", "series", "lessons"] as const).map((key) =>
+              {(["tools", "blueprints", "posts", "series", "lessons"] as const).map((key) =>
                 results[key].length > 0 ? (
                   <div key={key}>
                     <div className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--ink-faint)]">

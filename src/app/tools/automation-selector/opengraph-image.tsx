@@ -3,7 +3,7 @@ import { ImageResponse } from "next/og";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 export const alt =
-  "Adroit Consulting — Flow vs. Apex vs. Agentforce? Architecture Selector";
+  "Adroit Consulting: Flow vs. Apex vs. Agentforce? Architecture Selector";
 
 export default function AutomationSelectorOgImage() {
   return new ImageResponse(
