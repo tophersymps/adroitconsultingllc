@@ -250,10 +250,10 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
   },
   "flow-scheduled": {
     id: "flow-scheduled",
-    title: "Scheduled Flow or Scheduled Path",
+    title: "Schedule-Triggered Flow",
     tagline: "Move thousands of records per run out of the user's save.",
     summary:
-      "Thousands of structured records per run cannot be processed inside one interactive save. A scheduled flow, or a scheduled path on the existing record-triggered flow, spreads the work across batches that each commit on their own.",
+      "Thousands of structured records per run cannot be processed inside one interactive save. A Schedule-Triggered Flow runs on a cadence, and each record its query returns is processed in its own flow interview, so each record commits on its own. The platform allows up to 250,000 flow interviews per 24 hours, or 200 per user licence, whichever is greater, so size the schedule against that ceiling.",
     ...PLATFORM_SERVICE,
     watchOuts: [
       "Scheduled work is not a second record-triggered entry point, so it may run alongside an existing record-triggered flow.",
@@ -507,13 +507,30 @@ const ENTRY_POINT_LABELS: Record<EntryPointStatementId, string> = {
   "no-record-triggered-entry-point": "No record-triggered entry point added",
 };
 
+/**
+ * Round 3.7 (S1): the flow-scheduled card's entry-point LABEL has to agree with
+ * the detail two lines below it. The EntryPointStatementId is deliberately left
+ * untouched because it is part of the routing signature (the invariant suite
+ * pins the id and the `density` flip count); only the sentence the card prints
+ * changes, and it is true for every flow-scheduled row.
+ */
+function resolveEntryPointLabel(
+  entryPoint: EntryPointStatementId,
+  bucket: AutomationPatternId,
+): string {
+  if (bucket === "flow-scheduled") {
+    return "No record-triggered entry point added";
+  }
+  return ENTRY_POINT_LABELS[entryPoint];
+}
+
 const ENTRY_POINT_DETAILS: Record<EntryPointStatementId, string> = {
   "new-entry-point":
     "The object has no automation yet, so one record-triggered entry point is chosen deliberately and nothing else may fire on the same save.",
   "extends-existing-handler":
     "The object already carries automation for this save. Extend that entry point rather than adding a second trigger, flow or approval orchestration.",
   "invoked-by-existing-handler":
-    "The existing entry point invokes this work. A record-triggered flow can call an autolaunched flow. An Apex handler starts the work through an autolaunched flow or an invocable action where the release supports it, and for an approval orchestration the handler launches the autolaunched approval flow directly (a flow interview or an invocable action), not a classic submit-for-approval call.",
+    "The existing entry point invokes this work. A record-triggered flow can call an autolaunched flow. An Apex handler starts the work through an autolaunched flow or an invocable action where the release supports it, and for an approval orchestration the handler launches the autolaunched approval flow directly (the Request an Approval action, Apex, REST API, or a custom button/link), not a classic submit-for-approval call.",
   "no-record-triggered-entry-point":
     "Scheduled flows, batch jobs and queueables are async or time-based. They are not record-triggered entry points, so they do not compete with whatever already fires on the save.",
 };
@@ -522,8 +539,10 @@ const ENTRY_POINT_DETAILS: Record<EntryPointStatementId, string> = {
  * F7: a scheduled flow on an object that already carries record-triggered flows
  * cannot be sold as a "scheduled path on the existing flow" — a Scheduled Path
  * fires offset from a specific record event and cannot sweep existing records.
- * Round 3.6: the cadence sweep belongs in a Schedule-Triggered Flow, which adds
- * no record-triggered entry point and so does not compete with the existing ones.
+ * Round 3.6 corrected this detail alone. Round 3.7 finished the correction across
+ * the whole card (title, summary, entry-point label, density guidance, why-bullet
+ * and commit-engine label), because every other statement still prescribed the
+ * scheduled path the detail denies.
  */
 function resolveEntryPointDetail(
   entryPoint: EntryPointStatementId,
@@ -587,9 +606,12 @@ function resolveExternalModifierLabel(
     // record-triggered property, so it cannot exist on that step. The offload named
     // in the last clause follows the step's own work bucket: a tens-of-thousands
     // approval run reports Batch Apex step work, not a Queueable enqueue.
+    // Round 3.7: a background step is synchronous or asynchronous depending on its
+    // own content (a Wait or Subflow element makes it asynchronous), so the
+    // modifier names both transaction scopes instead of asserting one.
     const enqueueTarget =
       stepWorkBucket === "apex-batch" ? "a Batch job" : "a Queueable";
-    return `Modifier: the callout runs inside the approval step's autolaunched flow, which executes in the orchestration's own background transaction rather than inside the user's save. Run Asynchronously is not available on an autolaunched flow, so the step either calls out directly or enqueues ${enqueueTarget} from the step.`;
+    return `Modifier: the callout runs inside the approval step's autolaunched flow. That flow is not part of the user's save: a background step runs in its own transaction when it runs asynchronously (a Wait element forces that) and in the orchestration run's transaction when it doesn't, which is why callouts and DML belong in separate steps. Run Asynchronously is not a property of an autolaunched flow, so the step either calls out from its own step or enqueues ${enqueueTarget} from it.`;
   }
   if (modifier === "needs-response") {
     return "Modifier: the process waits on an external response, so the callout runs from a Queueable job after the commit, never with uncommitted DML in the same transaction. A Finalizer gives the failed job a retry path.";
@@ -646,7 +668,7 @@ export function evaluateAutomationArchitecture(
 
   const commitLaneGuidance =
     commitLane === "apex-partial-success"
-      ? "Apex is required only because some rows must commit while others fail. `Database.insert(records, false)` returns the failed rows instead of throwing, and a savepoint plus rollback to that savepoint keeps the good rows when a later step fails. The External ID key keeps the retry idempotent."
+      ? "Apex is required only because some rows must commit while others fail. `Database.insert(records, false)` returns the failed rows instead of throwing, and a savepoint set after that insert lets a later failing step roll back without discarding rows that already committed. The External ID key keeps the retry idempotent."
       : "An Apex transaction and a flow interview are all-or-nothing by default: either every row commits or the whole transaction rolls back. No savepoint or partial-DML handling is needed. Keep callouts out of this transaction and carry an External ID key so a replay across transactions cannot duplicate records.";
 
   const entryPoint = resolveEntryPoint(primaryId, answers);
@@ -662,12 +684,18 @@ export function evaluateAutomationArchitecture(
         : "none";
   const approvalModifierLabel = resolveApprovalModifierLabel(answers, primaryId);
 
+  // S3 (round 3.7): the commit-lane parenthetical reads as "the batch commits in
+  // one transaction" when it is attached to "enqueues a Batch job for the volume",
+  // which the card's own batch warning denies. Batch step work drops it; the lane
+  // is still printed by Commit Lane and Commit Engine.
   const stepWorkLabel = stepWorkBucket
-    ? `${STEP_WORK_LABELS[stepWorkBucket]} (${
-        commitLane === "apex-partial-success"
-          ? "Apex partial-commit"
-          : "single transaction"
-      })`
+    ? stepWorkBucket === "apex-batch"
+      ? STEP_WORK_LABELS[stepWorkBucket]
+      : `${STEP_WORK_LABELS[stepWorkBucket]} (${
+          commitLane === "apex-partial-success"
+            ? "Apex partial-commit"
+            : "single transaction"
+        })`
     : null;
 
   const batchTransactionWarning =
@@ -694,7 +722,9 @@ export function evaluateAutomationArchitecture(
   ];
   if (approvalModifier !== "none") {
     licensingParts.push(
-      "Flow Approval Processes (orchestration) are included in Enterprise Edition and above.",
+      // Round 3.7 (S6): the word "orchestration" invites the add-on objection, so
+      // the line states the documented fact that closes it.
+      "Flow Approval Processes (orchestration) are included in Enterprise Edition and above, and do not consume automation credits or orchestration runs.",
     );
   }
   if (primaryId === "ai-assisted") {
@@ -751,12 +781,20 @@ export function evaluateAutomationArchitecture(
     return `${posture}${declarativeAlternative}`;
   })();
 
-  const densityGuidance =
-    answers.density === "existing-apex-trigger"
-      ? "An Apex trigger handler already owns this object. Extend that handler and invoke the new work from it. Do not add a record-triggered flow, a record-triggered approval orchestration or a record-triggered flow that invokes an agent action to the same object."
-      : answers.density === "flows-only"
-        ? "Record-triggered flows already exist on this object. Extend the existing flow rather than adding a second entry point."
-        : "The object has no automation yet, so one entry point can be chosen deliberately.";
+  const densityGuidance = (() => {
+    if (answers.density === "existing-apex-trigger") {
+      return "An Apex trigger handler already owns this object. Extend that handler and invoke the new work from it. Do not add a record-triggered flow, a record-triggered approval orchestration or a record-triggered flow that invokes an agent action to the same object.";
+    }
+    if (answers.density === "flows-only") {
+      // S1 (round 3.7): on the flow-scheduled card "extend the existing flow"
+      // contradicts the entry-point detail, which says a cadence sweep belongs in
+      // a Schedule-Triggered Flow and adds no record-triggered entry point.
+      return primaryId === "flow-scheduled"
+        ? "Record-triggered flows already exist on this object. Leave them alone: a cadence sweep belongs in a Schedule-Triggered Flow, which adds no record-triggered entry point on save."
+        : "Record-triggered flows already exist on this object. Extend the existing flow rather than adding a second entry point.";
+    }
+    return "The object has no automation yet, so one entry point can be chosen deliberately.";
+  })();
 
   const whyThisFits: WhyFitBullet[] = [];
 
@@ -790,10 +828,15 @@ export function evaluateAutomationArchitecture(
   }
 
   if (answers.commitSemantics === "all-or-nothing") {
-    whyThisFits.push({
-      constraint: "commitSemantics=all-or-nothing",
-      text: "All-or-nothing is the default transaction behaviour, so the commit needs no extra rollback handling.",
-    });
+    // S2 (round 3.7): a batch engine also prints the warning that the run can
+    // never be all-or-nothing, so it must not simultaneously claim the commit
+    // needs no partial-commit handling. The chunk warning carries the boundary.
+    if (commitEngine !== "apex-batch") {
+      whyThisFits.push({
+        constraint: "commitSemantics=all-or-nothing",
+        text: "All-or-nothing is the default transaction behaviour, so the commit needs no extra rollback handling.",
+      });
+    }
   } else {
     whyThisFits.push({
       constraint: "commitSemantics=partial-success-and-retry",
@@ -841,7 +884,11 @@ export function evaluateAutomationArchitecture(
       answers.density === "existing-apex-trigger"
         ? "The existing Apex trigger handler stays the single entry point, so the new work is invoked from it."
         : answers.density === "flows-only"
-          ? "Existing record-triggered flows are extended rather than duplicated."
+          ? primaryId === "flow-scheduled"
+            ? // S1 (round 3.7): the sweep does not extend or duplicate a
+              // record-triggered flow; it runs alongside them on its own schedule.
+              "Existing record-triggered flows are left untouched; the sweep runs on its own schedule."
+            : "Existing record-triggered flows are extended rather than duplicated."
           : "No conflicting entry points exist on the target object, so one entry point can be chosen.",
   });
 
@@ -885,7 +932,7 @@ export function evaluateAutomationArchitecture(
     summary: copy.summary,
     scopeNotice: SCOPE_NOTICE_LINE,
     entryPoint,
-    entryPointLabel: ENTRY_POINT_LABELS[entryPoint],
+    entryPointLabel: resolveEntryPointLabel(entryPoint, primaryId),
     entryPointDetail: resolveEntryPointDetail(entryPoint, primaryId),
     stepWorkBucket,
     stepWorkLabel,
@@ -893,7 +940,12 @@ export function evaluateAutomationArchitecture(
     commitLaneLabel,
     commitLaneGuidance,
     commitEngine,
-    commitEngineLabel: COMMIT_ENGINE_LABELS[commitEngine],
+    // S1 (round 3.7): a schedule-triggered flow is not a record-triggered flow,
+    // so the commit-engine label cannot read "Record-triggered Flow DML".
+    commitEngineLabel:
+      primaryId === "flow-scheduled" && commitEngine === "flow-dml"
+        ? "Schedule-Triggered Flow DML (no Apex in the commit path)"
+        : COMMIT_ENGINE_LABELS[commitEngine],
     prescribesApex,
     externalModifier,
     externalModifierLabel,

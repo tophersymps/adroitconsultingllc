@@ -342,6 +342,10 @@ describe("automation-selector v2 architecture invariants", () => {
       if (rec.id !== "flow-scheduled" || c.density !== "flows-only") continue;
       rows += 1;
       expect(rec.entryPoint).toBe("extends-existing-handler");
+      // Round 3.7 keeps this id on purpose: it is the routing signature. Only the
+      // label the card prints changed, so the id and the printed sentence now
+      // disagree by design (the label says no record-triggered entry point).
+      expect(rec.entryPointLabel).toBe("No record-triggered entry point added");
       // Round 3.6: a Scheduled Path fires offset from a specific record event and
       // cannot sweep existing records, so the cadence sweep is a Schedule-
       // Triggered Flow, which adds no record-triggered entry point on save.
@@ -682,17 +686,27 @@ describe("automation-selector v2 architecture invariants", () => {
           if (rec.externalModifier === "flow-async-path") {
             flowAsyncRows += 1;
             expect(rec.externalModifierLabel).toMatch(/autolaunched flow/);
+            // Round 3.7 (S4): the modifier now names both transaction scopes
+            // instead of asserting the step always runs in its own, and it says
+            // "calls out from its own step" rather than "calls out directly" (a
+            // callout cannot follow uncommitted DML in the same transaction).
             expect(rec.externalModifierLabel).toMatch(
-              /Run Asynchronously is not available on an autolaunched flow/,
+              /Run Asynchronously is not (available on|a property of) an autolaunched flow/,
             );
+            expect(rec.externalModifierLabel).toMatch(
+              /a background step runs in its own transaction when it runs asynchronously/,
+            );
+            expect(rec.externalModifierLabel).toMatch(/calls out from its own step/);
+            expect(rec.externalModifierLabel).not.toMatch(/calls out directly/);
             // The offload named must match the step's own work bucket: a 10k+
             // approval run enqueues a Batch job, not a Queueable.
             if (rec.stepWorkBucket === "apex-batch") {
               flowAsyncBatchStepRows += 1;
-              expect(rec.externalModifierLabel).toMatch(/enqueues a Batch job from the step/);
-              expect(rec.externalModifierLabel).not.toMatch(/enqueues a Queueable from the step/);
+              expect(rec.externalModifierLabel).toMatch(/enqueues a Batch job/);
+              expect(rec.externalModifierLabel).not.toMatch(/enqueues a Queueable/);
             } else {
-              expect(rec.externalModifierLabel).toMatch(/enqueues a Queueable from the step/);
+              expect(rec.externalModifierLabel).toMatch(/enqueues a Queueable/);
+              expect(rec.externalModifierLabel).not.toMatch(/enqueues a Batch job/);
             }
           }
         } else {
@@ -730,6 +744,119 @@ describe("automation-selector v2 architecture invariants", () => {
     expect(flowAsyncRows).toBe(270);
     expect(flowAsyncBatchStepRows).toBe(90);
     expect(batchRows).toBeGreaterThan(0);
+  });
+
+  it("R3.7 S1: every flow-scheduled card prescribes a Schedule-Triggered Flow, never a Scheduled Path", () => {
+    // Round 3.6 corrected resolveEntryPointDetail alone, so the card argued with
+    // itself on 180 of its 360 rows and still named "Scheduled Flow or Scheduled
+    // Path" on all of them. This guards the prescription across the whole card.
+    // The token "Scheduled Path" is allowed in entryPointDetail, which names it
+    // in order to deny it for a cadence sweep.
+    let rows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.id !== "flow-scheduled") continue;
+      rows += 1;
+      expect(rec.title).toMatch(/Schedule-Triggered Flow/);
+      expect(rec.title).not.toMatch(/Scheduled Path/);
+      expect(rec.summary).not.toMatch(/scheduled path/i);
+      expect(rec.entryPointLabel).not.toMatch(/Extends the existing entry point/);
+      expect(rec.entryPointLabel).toMatch(/No record-triggered entry point added/);
+      expect(rec.densityGuidance).not.toMatch(/Extend the existing flow/);
+      expect(rec.whyThisFits.some((w) => /extended rather than duplicated/.test(w.text))).toBe(false);
+      expect(rec.commitEngineLabel).not.toMatch(/Record-triggered Flow DML/);
+
+      // The prescription, stated positively, so a silent rephrase cannot pass.
+      expect(rec.title).toBe("Schedule-Triggered Flow");
+      if (rec.commitEngine === "flow-dml") {
+        expect(rec.commitEngineLabel).toBe(
+          "Schedule-Triggered Flow DML (no Apex in the commit path)",
+        );
+      }
+      if (c.density === "flows-only") {
+        expect(rec.densityGuidance).toMatch(
+          /a cadence sweep belongs in a Schedule-Triggered Flow/i,
+        );
+        expect(rec.whyThisFits.map((b) => b.text).join(" ")).toMatch(
+          /Existing record-triggered flows are left untouched; the sweep runs on its own schedule\./,
+        );
+        // The detail keeps naming the Scheduled Path in order to deny it.
+        expect(rec.entryPointDetail).toMatch(/A Scheduled Path is only for work offset/);
+      }
+    }
+    expect(rows).toBe(360);
+  });
+
+  it("R3.7 S2: a batch commit engine never also claims the commit needs no rollback handling", () => {
+    let batchRows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.commitEngine !== "apex-batch") continue;
+      batchRows += 1;
+      const whyText = rec.whyThisFits.map((b) => b.text).join(" ");
+      expect(whyText).not.toMatch(/All-or-nothing is the default transaction behaviour/);
+      expect(rec.batchTransactionWarning).not.toBeNull();
+    }
+    expect(batchRows).toBe(1944);
+
+    // The suppression is scoped: every genuinely single-transaction
+    // all-or-nothing row still prints the reasoning.
+    let declarativeRows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+      if (rec.commitEngine === "apex-batch" || c.commitSemantics !== "all-or-nothing") continue;
+      declarativeRows += 1;
+      expect(rec.whyThisFits.map((b) => b.text).join(" ")).toMatch(
+        /All-or-nothing is the default transaction behaviour/,
+      );
+    }
+    expect(declarativeRows).toBe(1944);
+  });
+
+  it("R3.7 S3-S8: step work, savepoint, licence and launch-surface copy states the mechanism", () => {
+    let batchStepRows = 0;
+    let partialRows = 0;
+    let approvalLicenceRows = 0;
+    let invokedRows = 0;
+    for (const c of allCombos) {
+      const rec = evaluateAutomationArchitecture(c);
+
+      // S3: "(single transaction)" beside "enqueues a Batch job" reads as the
+      // batch committing in one transaction, which the card's warning denies.
+      if (rec.stepWorkBucket === "apex-batch") {
+        batchStepRows += 1;
+        expect(rec.stepWorkLabel).not.toMatch(/single transaction|Apex partial-commit/);
+      }
+
+      // S5: a savepoint set BEFORE the partial insert rolls the good rows back
+      // with everything else, so the sentence has to say "after".
+      if (rec.commitLane === "apex-partial-success") {
+        partialRows += 1;
+        expect(rec.commitLaneGuidance).toMatch(/savepoint set after that insert/);
+        expect(rec.commitLaneGuidance).not.toMatch(/savepoint plus rollback/);
+      }
+
+      // S6: the licence line closes the orchestration add-on question.
+      if (rec.approvalModifier !== "none") {
+        approvalLicenceRows += 1;
+        expect(rec.licensingCaveat).toMatch(
+          /do not consume automation credits or orchestration runs/,
+        );
+      }
+
+      // S8: name the documented launch surfaces, not runtime jargon.
+      if (rec.entryPoint === "invoked-by-existing-handler") {
+        invokedRows += 1;
+        expect(rec.entryPointDetail).toMatch(
+          /the Request an Approval action, Apex, REST API, or a custom button\/link/,
+        );
+        expect(rec.entryPointDetail).not.toMatch(/a flow interview or an invocable action/);
+      }
+    }
+    expect(batchStepRows).toBe(360);
+    expect(partialRows).toBe(2916);
+    expect(approvalLicenceRows).toBe(3888);
+    expect(invokedRows).toBe(1152);
   });
 
   it("URL codec uses v=2, rejects unversioned legacy params, and never fabricates missing fields", () => {
