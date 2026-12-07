@@ -50,6 +50,8 @@ The ordering rules are the part that bites. If you publish multiple events in on
 
 On the consumption side, pacing is about not letting the subscriber fall behind. Even though Apex triggers, flows, and Process Builder processes do not count against the delivery allocation, their processing rate depends on how long each event takes to handle and how many arrive. [^2] A slow subscriber on a fast stream falls behind, and the gap between the tip of the stream and where the subscriber is processing grows. The fix is to keep subscriber work small, batch where you can, and treat the stream as a queue you drain rather than a firehose you try to drink from.
 
+![Pacing the publish side: one batched publish preserves the order you passed in while two separate publish calls can land out of order, and a successful publish means accepted, not delivered](</diagrams/high-volume-event-patterns-streaming-pacing-platform-event-limits/2-pacing-order.png>)
+
 ### Platform event limits: the numbers that decide the design
 
 The limits are the load-bearing wall of any high-volume design, so an architect needs them exact. The default allocations are enforced to ensure fair sharing of resources in the multitenant environment and to protect the service. [^2]
@@ -60,7 +62,7 @@ The limits are the load-bearing wall of any high-volume design, so an architect 
 
 The delivery allocation is where architects get surprised, because it is counted per subscriber. The number of delivered events is counted for each subscribed client, and if you have multiple subscribers, your usage is added across all of them. [^2] An Unlimited org with a 50,000 allocation that delivers 20,000 events to each of two clients has consumed 40,000, not 20,000. [^2] Every subscriber multiplies your delivery usage, so an unnecessary subscriber is not free, it is a second charge against the same pool.
 
-![The two rolling allocations side by side: the hourly publishing cap (250,000 on Performance and Unlimited, 250,000 with the API add-on on Enterprise and Professional, 50,000 on Developer, 275,000 with the platform event add-on) and the per-subscriber 24-hour delivery cap shared with Change Data Capture, with each allocation's failure mode](</diagrams/high-volume-event-patterns-streaming-pacing-platform-event-limits/2-allocations.png>)
+![The two rolling allocations side by side: the hourly publishing cap (250,000 on Performance and Unlimited, 250,000 with the API add-on on Enterprise and Professional, 50,000 on Developer, 275,000 with the platform event add-on) and the per-subscriber 24-hour delivery cap shared with Change Data Capture, with each allocation's failure mode](</diagrams/high-volume-event-patterns-streaming-pacing-platform-event-limits/3-allocations.png>)
 
 **What happens when you exceed them.** The two limits fail differently. If you exceed the hourly publishing allocation, the publish call fails with a `LIMIT_EXCEEDED` error, the events are not published or queued, and you must wait for the rolling usage to decrease and then republish. [^2] If you exceed the delivery allocation, the subscription is disconnected. A CometD client gets `403::Organization total events daily limit exceeded` on the Bayeux `/meta/connect` channel, and a Pub/Sub API client gets `sfdc.platform.eventbus.grpc.subscription.limit.exceeded` with the message "You have exceeded the event delivery limit for your org." [^2]
 
@@ -90,7 +92,7 @@ A connected-device company streams telemetry from Salesforce to a data warehouse
 6. **Plan the recovery.** When the warehouse disconnects for maintenance, it stores its last Replay ID. The events it missed stay in the bus for 72 hours, and on reconnect it resumes from that ID and catches up. [^1] [^2]
 7. **Monitor the usage.** A scheduled check of `PlatformEventUsageMetric` watches both publishing and delivery usage, so the team sees the delivery pool approaching 50,000 before the subscription disconnects. [^2]
 
-![The telemetry-flood design walkthrough: choose the Pub/Sub transport, hold 200,000 events an hour under the 250,000 publishing cap, watch the 50,000 delivery pool shared with CDC, filter the stream with a custom channel, batch publishes in one call, plan recovery via stored Replay ID, and monitor PlatformEventUsageMetric before the pool is exhausted](</diagrams/high-volume-event-patterns-streaming-pacing-platform-event-limits/3-telemetry-scenario.png>)
+![The telemetry-flood design walkthrough: choose the Pub/Sub transport, hold 200,000 events an hour under the 250,000 publishing cap, watch the 50,000 delivery pool shared with CDC, filter the stream with a custom channel, batch publishes in one call, plan recovery via stored Replay ID, and monitor PlatformEventUsageMetric before the pool is exhausted](</diagrams/high-volume-event-patterns-streaming-pacing-platform-event-limits/4-telemetry-scenario.png>)
 
 ### Designing high-volume event streams in five steps
 
