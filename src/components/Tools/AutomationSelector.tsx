@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { trackEvent } from "@/lib/analytics";
 import {
@@ -13,7 +13,7 @@ import {
   isCompleteAnswers,
   type AiEntitlement,
   type AutomationSelectorAnswers,
-  type CommitAtomic,
+  type CommitSemantics,
   type ExternalBoundary,
   type HumanDecision,
   type MaintainerTeam,
@@ -22,6 +22,8 @@ import {
   type PartialSelectorAnswers,
   type RunSize,
 } from "@/lib/automation-selector";
+
+const QUESTION_COUNT = 8;
 
 function subscribeLocation(callback: () => void): () => void {
   window.addEventListener("popstate", callback);
@@ -36,19 +38,108 @@ function getServerSearchSnapshot(): string {
   return "";
 }
 
+function pillClass(active: boolean): string {
+  return `rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-[var(--accent-band)] focus-within:ring-offset-1 ${
+    active
+      ? "border-[var(--accent-band)] bg-[var(--accent-band)] text-[var(--accent-band-on)]"
+      : "border-[var(--border-default)] bg-[var(--surface-page)] text-[var(--ink-body)] hover:border-[var(--border-strong)]"
+  }`;
+}
+
+interface RadioOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+interface QuestionGroupProps<T extends string> {
+  name: string;
+  eyebrow: string;
+  question: string;
+  note?: string;
+  options: readonly RadioOption<T>[];
+  value: T | undefined;
+  onChange: (value: T) => void;
+}
+
+/**
+ * One mutually exclusive question. The radiogroup is labelled by the question
+ * text (not the eyebrow), and the options are native radios so arrow-key
+ * navigation, roving tab stop and `aria-checked` come from the platform.
+ */
+function QuestionGroup<T extends string>({
+  name,
+  eyebrow,
+  question,
+  note,
+  options,
+  value,
+  onChange,
+}: QuestionGroupProps<T>) {
+  const questionId = `${name}-question`;
+  const noteId = `${name}-note`;
+
+  return (
+    <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
+      <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
+        {eyebrow}
+      </legend>
+      <p id={questionId} className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
+        {question}
+      </p>
+      {note && (
+        <p id={noteId} className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
+          {note}
+        </p>
+      )}
+      <div
+        role="radiogroup"
+        aria-labelledby={questionId}
+        aria-describedby={note ? noteId : undefined}
+        className="mt-3 flex flex-wrap gap-2"
+      >
+        {options.map((option) => {
+          const checked = value === option.value;
+          return (
+            <label key={option.value} className={pillClass(checked)}>
+              <input
+                type="radio"
+                name={name}
+                value={option.value}
+                checked={checked}
+                onChange={() => onChange(option.value)}
+                className="sr-only"
+              />
+              {option.label}
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
 export default function AutomationSelector() {
   const urlSearch = useSyncExternalStore(
     subscribeLocation,
     getSearchSnapshot,
     getServerSearchSnapshot,
   );
-  const urlAnswers = useMemo(
-    () => decodeSelectorParams(urlSearch),
-    [urlSearch],
-  );
+  const urlAnswers = useMemo(() => decodeSelectorParams(urlSearch), [urlSearch]);
   const [userOverrides, setUserOverrides] =
     useState<PartialSelectorAnswers | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Back and Forward move the URL, so the URL has to win again. Without this
+  // reset the local override shadows the address bar for the rest of the visit
+  // and history navigation appears to do nothing.
+  useEffect(() => {
+    function handlePopState() {
+      setUserOverrides(null);
+      setCopied(false);
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   const answers: PartialSelectorAnswers = useMemo(
     () => (userOverrides !== null ? userOverrides : urlAnswers),
@@ -56,6 +147,7 @@ export default function AutomationSelector() {
   );
 
   const answeredCount = Object.values(answers).filter(Boolean).length;
+  const remainingCount = QUESTION_COUNT - answeredCount;
   const complete = isCompleteAnswers(answers);
 
   const recommendation = useMemo(
@@ -114,15 +206,18 @@ export default function AutomationSelector() {
     trackEvent("automation_selector_share", { pattern: recommendation.id });
   }
 
-  const pillClass = (active: boolean) =>
-    `rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-      active
-        ? "border-[var(--accent-band)] bg-[var(--accent-band)] text-[var(--accent-band-on)]"
-        : "border-[var(--border-default)] bg-[var(--surface-page)] text-[var(--ink-body)] hover:border-[var(--border-strong)]"
-    }`;
-
   return (
     <div className="space-y-8">
+      {/*
+        One visually hidden live region for the whole tool. It announces
+        progress and the headline of the result, never the thousand-word card.
+      */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {recommendation
+          ? `Recommendation ready: ${recommendation.title}. ${recommendation.entryPointLabel}.`
+          : `${answeredCount} of ${QUESTION_COUNT} answered, ${remainingCount} remaining.`}
+      </p>
+
       {/* Quick Presets */}
       <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card-soft)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -156,243 +251,115 @@ export default function AutomationSelector() {
       {/* Main 2-column decision workbench */}
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:items-start">
         <div className="space-y-4">
-          {/* Q1: Modality */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              01 &middot; Input Modality
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              What kind of input triggers this workflow?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "structured", label: "Structured CRM / API Fields" },
-                  { value: "unstructured", label: "Unstructured Docs / Emails" },
-                  { value: "conversational", label: "Conversational Back-and-Forth" },
-                ] as const satisfies readonly { value: Modality; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.modality === opt.value}
-                  onClick={() => setField("modality", opt.value)}
-                  className={pillClass(answers.modality === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<Modality>
+            name="modality"
+            eyebrow="01 &middot; Input Modality"
+            question="What kind of input triggers this workflow?"
+            options={[
+              { value: "structured", label: "Structured CRM / API Fields" },
+              { value: "unstructured", label: "Unstructured Docs / Emails" },
+              { value: "conversational", label: "Conversational Back-and-Forth" },
+            ]}
+            value={answers.modality}
+            onChange={(value) => setField("modality", value)}
+          />
 
-          {/* Q2: Commit Atomicity */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              02 &middot; Commit Semantics
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              How strict are database rollback and duplicate prevention guarantees?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "atomic-required", label: "All-or-Nothing Rollback + Idempotency" },
-                  { value: "duplicates-tolerable", label: "Partial Success / Idempotent Replay OK" },
-                ] as const satisfies readonly { value: CommitAtomic; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.commitAtomic === opt.value}
-                  onClick={() => setField("commitAtomic", opt.value)}
-                  className={pillClass(answers.commitAtomic === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<CommitSemantics>
+            name="commitSemantics"
+            eyebrow="02 &middot; Commit Semantics"
+            question="If one record in this batch fails, must the whole batch roll back, or should the good records commit and the failures be retried?"
+            options={[
+              { value: "all-or-nothing", label: "Whole batch rolls back (default)" },
+              { value: "partial-success-and-retry", label: "Good rows commit, failures retried" },
+            ]}
+            value={answers.commitSemantics}
+            onChange={(value) => setField("commitSemantics", value)}
+          />
 
-          {/* Q3: Run Size */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              03 &middot; Records Per Run
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              How many records execute in a single run or batch (not per day)?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "hundreds", label: "Hundreds (<=1k / run)" },
-                  { value: "thousands", label: "Thousands (1k-10k / run)" },
-                  { value: "tens-of-thousands-plus", label: "Tens of Thousands+ (10k+ / run)" },
-                ] as const satisfies readonly { value: RunSize; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.runSize === opt.value}
-                  onClick={() => setField("runSize", opt.value)}
-                  className={pillClass(answers.runSize === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<RunSize>
+            name="runSize"
+            eyebrow="03 &middot; Records Per Run"
+            question="How many records execute in a single run or batch (not per day)?"
+            options={[
+              { value: "hundreds", label: "Hundreds (<=1k / run)" },
+              { value: "thousands", label: "Thousands (1k-10k / run)" },
+              { value: "tens-of-thousands-plus", label: "Tens of Thousands+ (10k+ / run)" },
+            ]}
+            value={answers.runSize}
+            onChange={(value) => setField("runSize", value)}
+          />
 
-          {/* Q4: External System Boundary */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              04 &middot; System Boundary
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              How does this process interact outside Salesforce?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "none", label: "Inside Salesforce Only" },
-                  { value: "needs-response", label: "Outbound Callout Waiting on Response" },
-                  { value: "notify-only", label: "Fire-and-Forget Event / Notification" },
-                  { value: "multi-system-owns-process", label: "Multiple Systems Own Process (iPaaS)" },
-                ] as const satisfies readonly { value: ExternalBoundary; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.external === opt.value}
-                  onClick={() => setField("external", opt.value)}
-                  className={pillClass(answers.external === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<ExternalBoundary>
+            name="external"
+            eyebrow="04 &middot; System Boundary"
+            question="How does this process interact outside Salesforce?"
+            options={[
+              { value: "none", label: "Inside Salesforce Only" },
+              { value: "needs-response", label: "Outbound Callout Waiting on Response" },
+              { value: "notify-only", label: "Fire-and-Forget Event / Notification" },
+              { value: "multi-system-owns-process", label: "Multiple Systems Own Process (iPaaS)" },
+            ]}
+            value={answers.external}
+            onChange={(value) => setField("external", value)}
+          />
 
-          {/* Q5: Human Decision / Approvals */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              05 &middot; Human Approval Gate
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              Does the workflow pause for formal human sign-off?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "none", label: "No Human Approval Needed" },
-                  { value: "single-approver", label: "Single Approver Sign-Off" },
-                  { value: "multi-stage", label: "Multi-Stage / Parallel Approvals" },
-                ] as const satisfies readonly { value: HumanDecision; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.humanDecision === opt.value}
-                  onClick={() => setField("humanDecision", opt.value)}
-                  className={pillClass(answers.humanDecision === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<HumanDecision>
+            name="humanDecision"
+            eyebrow="05 &middot; Human Approval Gate"
+            question="Does the workflow pause for formal human sign-off?"
+            options={[
+              { value: "none", label: "No Human Approval Needed" },
+              { value: "single-approver", label: "Single Approver Sign-Off" },
+              { value: "multi-stage", label: "Multi-Stage / Parallel Approvals" },
+            ]}
+            value={answers.humanDecision}
+            onChange={(value) => setField("humanDecision", value)}
+          />
 
-          {/* Q6: AI Entitlement */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              06 &middot; Agentforce / AI Entitlement
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              Does your Salesforce org already carry an Agentforce / AI consumption entitlement?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "yes", label: "Yes — Entitlement Active" },
-                  { value: "no", label: "No — Platform Licences Only" },
-                  { value: "unknown", label: "Not Sure Yet" },
-                ] as const satisfies readonly { value: AiEntitlement; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.aiEntitlement === opt.value}
-                  onClick={() => setField("aiEntitlement", opt.value)}
-                  className={pillClass(answers.aiEntitlement === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<AiEntitlement>
+            name="aiEntitlement"
+            eyebrow="06 &middot; Agentforce / AI Entitlement"
+            question="Does your Salesforce org already carry an Agentforce / AI consumption entitlement?"
+            options={[
+              { value: "yes", label: "Yes, entitlement active" },
+              { value: "no", label: "No, platform licences only" },
+              { value: "unknown", label: "Not sure yet" },
+            ]}
+            value={answers.aiEntitlement}
+            onChange={(value) => setField("aiEntitlement", value)}
+          />
 
-          {/* Q7: Maintainer */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              07 &middot; Ongoing Maintainer Team
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              Who owns maintenance after launch?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "admins", label: "Salesforce Admins Only" },
-                  { value: "developers", label: "Apex Developers" },
-                  { value: "both", label: "Hybrid Admins + Developers" },
-                ] as const satisfies readonly { value: MaintainerTeam; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.maintainer === opt.value}
-                  onClick={() => setField("maintainer", opt.value)}
-                  className={pillClass(answers.maintainer === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<MaintainerTeam>
+            name="maintainer"
+            eyebrow="07 &middot; Maintainer Team (modifier)"
+            question="Who owns maintenance after launch?"
+            note="This shapes the guidance and the team handoff, not the routed pattern."
+            options={[
+              { value: "admins", label: "Salesforce Admins Only" },
+              { value: "developers", label: "Apex Developers" },
+              { value: "both", label: "Hybrid Admins + Developers" },
+            ]}
+            value={answers.maintainer}
+            onChange={(value) => setField("maintainer", value)}
+          />
 
-          {/* Q8: Object Density */}
-          <fieldset className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-5">
-            <legend className="px-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--accent-band)]">
-              08 &middot; Object Automation Density
-            </legend>
-            <p className="mt-1 text-sm font-semibold text-[var(--ink-heading)]">
-              What automation already exists on the primary target object?
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {(
-                [
-                  { value: "none", label: "Clean Object (No Prior Triggers)" },
-                  { value: "flows-only", label: "Existing Record-Triggered Flows Only" },
-                  { value: "existing-apex-trigger", label: "Existing Apex Trigger Handler" },
-                ] as const satisfies readonly { value: ObjectDensity; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={answers.density === opt.value}
-                  onClick={() => setField("density", opt.value)}
-                  className={pillClass(answers.density === opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <QuestionGroup<ObjectDensity>
+            name="density"
+            eyebrow="08 &middot; Object Automation Density"
+            question="What automation already exists on the primary target object?"
+            options={[
+              { value: "none", label: "Clean Object (No Prior Triggers)" },
+              { value: "flows-only", label: "Existing Record-Triggered Flows Only" },
+              { value: "existing-apex-trigger", label: "Existing Apex Trigger Handler" },
+            ]}
+            value={answers.density}
+            onChange={(value) => setField("density", value)}
+          />
         </div>
 
         {/* Recommendation Card (gated until all 8 questions are answered) */}
         <aside
-          role="status"
-          aria-live="polite"
+          aria-label="Recommendation"
           className="lg:sticky lg:top-24 rounded-2xl border border-[var(--border-default)] border-t-[4px] border-t-[var(--accent-band)] bg-[var(--surface-card)] p-6 sm:p-7 shadow-[var(--shadow-card)]"
         >
           {!recommendation ? (
@@ -410,7 +377,10 @@ export default function AutomationSelector() {
                 Answer all eight constraints to see your first-pass pattern
               </h2>
               <p className="text-sm leading-relaxed text-[var(--ink-muted)]">
-                Nothing is pre-selected. Choose each constraint on the left—or pick one of the example scenarios above—to inspect the recommended Salesforce entry point, commit lane, object density guardrails, and licensing notes.
+                Nothing is pre-selected. Choose each answer on the left, or pick
+                one of the example scenarios above, to inspect the recommended
+                Salesforce entry point, commit lane, object density guardrails and
+                licensing notes.
               </p>
 
               <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card-soft)] p-3.5 text-xs leading-relaxed text-[var(--ink-muted)]">
@@ -452,6 +422,18 @@ export default function AutomationSelector() {
                 {recommendation.summary}
               </p>
 
+              <div className="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card-soft)] p-3.5">
+                <div className="font-mono text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--accent-band)]">
+                  Entry Point
+                </div>
+                <div className="mt-1 text-xs font-semibold text-[var(--ink-heading)]">
+                  {recommendation.entryPointLabel}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
+                  {recommendation.entryPointDetail}
+                </p>
+              </div>
+
               {recommendation.stepWorkLabel && (
                 <div className="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card-soft)] p-3.5">
                   <div className="font-mono text-[10.5px] font-bold uppercase tracking-[0.06em] text-[var(--accent-band)]">
@@ -472,12 +454,12 @@ export default function AutomationSelector() {
                 </div>
               )}
 
-              {recommendation.batchAtomicWarning && (
+              {recommendation.batchTransactionWarning && (
                 <div
                   role="note"
                   className="mt-4 rounded-xl border border-[var(--accent-band)]/40 bg-[var(--accent-band)]/10 p-3.5 text-xs font-medium leading-relaxed text-[var(--ink-heading)]"
                 >
-                  {recommendation.batchAtomicWarning}
+                  {recommendation.batchTransactionWarning}
                 </div>
               )}
 
@@ -491,6 +473,12 @@ export default function AutomationSelector() {
                   </span>
                   <p className="mt-0.5 text-[var(--ink-muted)]">
                     {recommendation.commitLaneGuidance}
+                  </p>
+                  <p className="mt-1 text-[var(--ink-muted)]">
+                    <span className="font-mono font-bold uppercase tracking-[0.06em] text-[var(--ink-heading)]">
+                      Commit Engine:{" "}
+                    </span>
+                    {recommendation.commitEngineLabel}
                   </p>
                 </div>
 
@@ -512,9 +500,9 @@ export default function AutomationSelector() {
                   </p>
                 )}
 
-                {recommendation.aiLowConfidenceGuidance && (
+                {recommendation.aiGuidance && (
                   <p className="text-[var(--ink-muted)]">
-                    {recommendation.aiLowConfidenceGuidance}
+                    {recommendation.aiGuidance}
                   </p>
                 )}
 
