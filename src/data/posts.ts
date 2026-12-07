@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "supabase-cli-v3-target-defaults-2026",
+    "title": "Which Database Did Your Deploy Just Write To?",
+    "excerpt": "Supabase CLI v3 flipped the default target, added a consent gate, and inverted config precedence. One of the new failure modes still exits 0.",
+    "category": "React & Web Dev",
+    "categoryColor": "react",
+    "categoryGradient": "from-emerald to-emerald-dark",
+    "date": "December 7, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "10 min read",
+    "featured": false,
+    "tags": [
+      "Web Development",
+      "Supabase",
+      "PostgreSQL",
+      "CI",
+      "Tooling",
+      "Migrations"
+    ],
+    "bannerImage": "/banners/supabase-cli-v3-target-defaults-2026.webp",
+    "ogImage": "/banners/supabase-cli-v3-target-defaults-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "state-of-the-stack-december-2026",
     "title": "November Moved the Guardrails Outside the Agent",
     "excerpt": "Salesforce put a number on the agent meter, AWS shipped rules a model cannot rewrite, and after nine days of new frontier models, one lab stopped the clock.",

@@ -238,6 +238,7 @@ export default async function SeriesPage({ params }: Props) {
           </Link>
 
           <div
+            data-seasonal-hero="true"
             className={`rounded-2xl overflow-hidden relative bg-gradient-to-br ${s.gradient} p-8 pb-7 shadow-lg shadow-navy/10`}
           >
             <div
@@ -311,7 +312,10 @@ export default async function SeriesPage({ params }: Props) {
             catalogCourse.course.course_tags?.length ||
             catalogCourse.prerequisites.length ||
             catalogCourse.course.recommended_background)) && (
-          <div className="max-w-[1120px] mx-auto px-6 pt-8 pb-2">
+          <div
+            data-seasonal-mask="true"
+            className="max-w-[1120px] mx-auto px-6 pt-8 pb-2"
+          >
             <div className="grid gap-6 md:grid-cols-2">
               {catalogCourse.course.learning_outcomes?.length ? (
                 <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card-soft)] p-6">
@@ -375,7 +379,10 @@ export default async function SeriesPage({ params }: Props) {
         )}
 
         {/* Syllabus — unified timeline and on-course tracker (zero-duplication). */}
-        <div className="max-w-[1120px] mx-auto px-6 py-8 pb-4">
+        <div
+          data-seasonal-mask="true"
+          className="max-w-[1120px] mx-auto px-6 py-8 pb-4"
+        >
           {baseLessons.length > 0 ? (
             <div className="grid gap-10 grid-cols-[minmax(0,1fr)]">
               <Suspense fallback={null}>
