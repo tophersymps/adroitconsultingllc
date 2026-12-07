@@ -86,4 +86,48 @@ describe("ProfileLearnerHub", () => {
       "/atlas",
     );
   });
+
+  it("falls back to the series route when nextLessonSlug and nextLessonTitle are null", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/continue-learning") {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  seriesSlug: "agentic-ai",
+                  seriesName: "Agentic AI Foundations",
+                  gradient: "from-navy to-navy-light",
+                  nextLessonSlug: null,
+                  nextLessonTitle: null,
+                  totalLessons: 90,
+                  completedCount: 10,
+                  percent: 11,
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ readContent: { blog: [], lesson: [] }, completedLessons: [], quizStats: {} }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+
+    render(<ProfileLearnerHub />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Agentic AI Foundations")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/Next:/i)).toBeNull();
+    expect(screen.getByRole("link", { name: /View course/i })).toHaveAttribute(
+      "href",
+      "/atlas/agentic-ai",
+    );
+  });
 });

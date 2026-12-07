@@ -102,38 +102,49 @@ export default function ProfileLearnerHub() {
           <div className="font-mono text-[10.5px] font-bold uppercase tracking-[0.08em] text-[var(--ink-faint)]">
             Continue Where You Left Off
           </div>
-          {items.map((item) => (
-            <div
-              key={item.seriesSlug}
-              className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card-soft)] p-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-bold text-[var(--ink-primary)]">
-                    {item.seriesName}
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold text-[var(--ink-muted)]">
-                    {item.completedCount}/{item.totalLessons} ({item.percent}%)
-                  </span>
-                </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-sunken)]">
-                  <div
-                    className="h-full rounded-full bg-[var(--accent)]"
-                    style={{ width: `${Math.min(100, Math.max(0, item.percent))}%` }}
-                  />
-                </div>
-                <div className="mt-1.5 truncate text-xs text-[var(--ink-muted)]">
-                  Next: {item.nextLessonTitle}
-                </div>
-              </div>
-              <Link
-                href={`/atlas/${item.seriesSlug}/${item.nextLessonSlug}`}
-                className="inline-flex flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)] transition-colors no-underline"
+          {items.map((item) => {
+            const resumeHref = item.nextLessonSlug
+              ? `/atlas/${item.seriesSlug}/${item.nextLessonSlug}`
+              : `/atlas/${item.seriesSlug}`;
+            const resumeLabel = item.nextLessonSlug
+              ? "Resume"
+              : "View course";
+
+            return (
+              <div
+                key={item.seriesSlug}
+                className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card-soft)] p-4 sm:flex-row sm:items-center sm:justify-between"
               >
-                Resume &rarr;
-              </Link>
-            </div>
-          ))}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                      {item.seriesName}
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold text-[var(--ink-muted)]">
+                      {item.completedCount}/{item.totalLessons} ({item.percent}%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-sunken)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)]"
+                      style={{ width: `${Math.min(100, Math.max(0, item.percent))}%` }}
+                    />
+                  </div>
+                  {item.nextLessonTitle ? (
+                    <div className="mt-1.5 truncate text-xs text-[var(--ink-muted)]">
+                      Next: {item.nextLessonTitle}
+                    </div>
+                  ) : null}
+                </div>
+                <Link
+                  href={resumeHref}
+                  className="inline-flex flex-shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--accent-hover)] transition-colors no-underline"
+                >
+                  {resumeLabel} &rarr;
+                </Link>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card-soft)] p-4 text-xs text-[var(--ink-muted)] flex flex-wrap items-center justify-between gap-3">
