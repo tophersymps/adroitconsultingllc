@@ -131,13 +131,11 @@ components:
     textColor: "#FFFFFF"
     rounded: "{rounded.lg}"
     typography: "{typography.body-sm}"
-    padding: "12px 20px"
   secondary-action:
     backgroundColor: "#FFFFFF"
     textColor: "{colors.navy}"
     rounded: "{rounded.lg}"
     typography: "{typography.body-sm}"
-    padding: "12px 20px"
   blog-card:
     backgroundColor: "#FFFFFF"
     textColor: "{colors.navy}"
@@ -150,7 +148,6 @@ components:
     backgroundColor: "{colors.gray-100}"
     textColor: "{colors.charcoal}"
     rounded: "{rounded.lg}"
-    padding: "20px 24px"
   callout-proof:
     backgroundColor: "{colors.emerald-light}"
     textColor: "#047857"
