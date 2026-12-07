@@ -20,9 +20,6 @@ import {
 } from "@/lib/feature-flags";
 
 export async function readSiteFeaturesUncached(): Promise<FeatureFlagsMap> {
-  if (!process.env.DATABASE_URL) {
-    return { ...DEFAULT_FEATURE_FLAGS };
-  }
   const { data, error } = await listSiteFeatures();
   if (error) {
     return { ...DEFAULT_FEATURE_FLAGS };
