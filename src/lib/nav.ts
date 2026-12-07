@@ -48,6 +48,7 @@ export const NAV: SiteNavModel = {
     ],
     services: [
       { label: "Salesforce Platform Strategy", href: "platform-strategy" },
+      { label: "Salesforce Automation Selector", href: "/tools/automation-selector" },
       { label: "Operational Intelligence", href: "operational-intelligence" },
       { label: "Digital Experience", href: "digital-experience" },
       { label: "Architecture Blueprints", href: "/blueprints" },

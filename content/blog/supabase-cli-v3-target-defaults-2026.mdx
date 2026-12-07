@@ -1,0 +1,173 @@
+---
+title: "Which Database Did Your Deploy Just Write To?"
+slug: supabase-cli-v3-target-defaults-2026
+excerpt: "Supabase CLI v3 flipped the default target, added a consent gate, and inverted config precedence. One of the new failure modes still exits 0."
+category: "React & Web Dev"
+categoryColor: react
+categoryGradient: "from-emerald to-emerald-dark"
+date: "December 7, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "10 min read"
+tags: [Web Development, Supabase, PostgreSQL, CI, Tooling, Migrations]
+bannerImage: "/banners/supabase-cli-v3-target-defaults-2026.webp"
+ogImage: "/banners/supabase-cli-v3-target-defaults-2026-og.jpg"
+---
+
+Your pipeline runs at 2am. It starts a local Supabase stack so the test suite has a database, applies the migrations, deploys the functions, and reports green. It has done this for two years.
+
+This morning the run is green and your staging project is exactly where it was yesterday.
+
+Nothing in the repository changed. The install channel did. On November 2, 2026, Supabase CLI v3.0.0 became what npm, Scoop, the Linux packages, and `supabase/setup-cli` install by default, and Homebrew followed a day later.[^1]
+
+In v2, a bare `supabase db push` reached the linked project. In v3 it reaches the local stack unless you pass `--remote`. Supabase's migration guide spells out the consequence for a job that starts a stack for tests: that bare command "succeeds against that stack and never touches your project."[^2]
+
+So the job exits 0. The migration, the backfill, the RLS change sit in a container that gets torn down with the runner.
+
+<TLDR>
+
+- Supabase CLI v3 flips the default target: database commands hit the local stack unless you pass `--remote`, and a CI job that starts a stack can apply your migrations there and report success.
+- Hosted changes now need consent. Without `--yes`, an unattended run fails with `HostedMutationConsentRequiredError`, and piped answers no longer count.
+- Config precedence inverted, environment variables now beat `[remotes.*]` blocks, and local stacks need Postgres 15 or newer. Check `config diff` and stop your stack before you upgrade.
+
+</TLDR>
+
+That is the shape of this upgrade. Not a crash you can search for, but a command that keeps doing a reasonable thing in the wrong place.
+
+## The migration that never left the laptop
+
+Why does a command that worked for two years pick the wrong database on a Tuesday? Because the default changed, and the default was the whole instruction.
+
+The interesting failure is never the error message. It is the afternoon spent debugging a UI that reads the old schema, and the hour after that when the log finally shows a `Target:` line pointing at a container.
+
+v3 replaces four target flags with one rule. Every command that can run against the local stack does, unless `--remote` says otherwise.
+
+Pass nothing and the command hits the local stack. Pass `--remote` and it hits the linked project. Pass `--remote=<ref>`, `--remote=<branch>`, or a `postgres://` URL and it hits that target, with the URL form limited to database commands.[^2]
+
+Commands that cannot run locally keep their old habit. `functions deploy`, `secrets set`, and `config push` only exist against a hosted project, so they still default to the linked one.
+
+Two syntax details will bite you once. `--remote` works on its own, so a value attaches with an equals sign, and `--remote staging` is not `--remote=staging`. When a command also takes an argument, put the flag last, the way the docs write it: `supabase db pull add_profiles --remote`.
+
+The old `--linked`, `--project-ref`, and `--db-url` flags still parse and warn, and they disappear in v4.[^2]
+
+`SUPABASE_PROJECT_ID` also stopped selecting a project. It now only decides what a bare `--remote` points at, which quietly changes the meaning of a variable plenty of pipelines set and forget.[^4]
+
+The log holds the answer either way. Every v3 command that resolves a target prints a single line to stderr before it acts:
+
+```
+Target: local stack (127.0.0.1:54322) · default; pass --remote for My Project (abcdefghijklmnopqrst)
+```
+
+That second clause is the part worth reading. It names the choice nobody made explicitly, which is the nearest thing to a linter this problem gets. Grep one night's logs for `Target:` and you will know whether the deploy went where the team thinks.
+
+![Three command kinds and what each reaches with no flag: database commands go local, deploy commands still reach the linked project](</diagrams/supabase-cli-v3-target-defaults-2026/1-target-matrix.png>)
+
+## Consent is a dependency now
+
+Suppose the flag gets fixed tonight. The next unattended run stops with a name you have not seen:
+
+```
+HostedMutationConsentRequiredError
+```
+
+Every command that changes a hosted project asks first in v3, and the default answer is No. Pressing Enter declines. That includes `db push`, `migration repair`, `secrets set`, `functions deploy`, and `config push`. When the run cannot ask, the command fails and changes nothing.[^4]
+
+What counts as "cannot ask"? More than a missing terminal. The CLI refuses to prompt when stdin or stdout is not a TTY, when the output format is machine readable (`--output-format json`, `-o yaml`, `-o env`), and when it detects an AI coding agent driving the command.
+
+Agents never get a prompt even inside a real terminal. The error names the action, names the target, and tells the agent to ask you before it passes `--yes`.
+
+Piping no longer works. `echo y | supabase db push` was the trick most of your CI files used, and in v3 the CLI never reads stdin for consent.
+
+The supported answer is `--yes`, or an exported `SUPABASE_YES=1`. There is one trap in the variable.
+
+If any `.env`, `.env.local`, or `.env.<NODE_ENV>` file in your working directory defines `SUPABASE_YES` at all, the CLI ignores the shell export, because it cannot tell the shell apart from the file. Put consent on the command line and the log will say `Confirmed by --yes`, next to the change it approved.
+
+The machine-readable rule is the one that catches careful teams. A helper script that runs `supabase functions deploy -o json` and parses the output cannot be prompted, even with a human sitting in front of the laptop.
+
+If you wrote that script, `--yes` belongs in it as part of the contract, not as a convenience someone adds when a run is failing.
+
+![Two unattended runs: an unnamed target applies migrations to a throwaway stack and exits 0, while a named target is refused for missing consent](</diagrams/supabase-cli-v3-target-defaults-2026/2-two-failure-lanes.png>)
+
+A deploy that fails closed at 2am is annoying and honest. The dangerous pair is the silent one: a target nobody named, and a confirmation that never fired because the command never reached a hosted project. Of the four ways this release breaks a pipeline, two exit 0.
+
+## The config that outranks your config
+
+Target and consent are visible in the command line. Settings are not, and v3 changed which source wins.
+
+Which source wins when two of them disagree? Every value resolves in one order: a flag, then a shell environment variable, then a project env file, then the config file, then the default.[^4] A matched `[remotes.<name>]` block can override the base config, and that is the rung that moved.
+
+In v2, a matched remote block beat `SUPABASE_*` environment variables. In v3 your variable wins, and the CLI prints a warning that names both, for example `SUPABASE_DB_MAJOR_VERSION (shell) overrides db.major_version in [remotes.staging]`. Then `config push` sends those environment values to the hosted project.
+
+If CI exports `SUPABASE_AUTH_SITE_URL` or anything similar, and the config carries a production block, the first v3 push can change settings nobody edited.
+
+Run `supabase config diff` before that push. It changes nothing, and it labels every value with the source it came from, including the shape `(from SUPABASE_AUTH_SITE_URL in supabase/.env.local)`.[^4]
+
+One more inversion changes behaviour rather than precedence. `[auth.sms] enable_confirmations` was applied backwards in v2: `true` skipped the phone code, and `false` required it. v3 applies the setting as written.[^2]
+
+If the config says `true` because it meant "skip the code", the next `config push` turns phone confirmation on, and phone sign-ups will need a working SMS provider. `supabase init` writes `false`, which reads as off.
+
+The quietest change of the three lives in the config file itself. Since CLI 3.4.0 on November 24, `supabase init` writes `supabase/config.jsonc` for new projects instead of `config.toml`. Existing projects keep their TOML, and nothing converts unless someone runs `supabase config convert`. The keys inside are the same.[^5]
+
+The failure lands outside the CLI. Anything that reads `supabase/config.toml` directly, a CI step pulling `project_id`, a Dockerfile reading a port, a third-party tool, opens a file that no longer exists on a new project.
+
+A missing config is rarely an error in that kind of code. It falls through to defaults, and the tool keeps running with settings nobody chose.
+
+![The v3 precedence ladder, marking the rung where environment variables now beat a matched remote block and flow into config push](</diagrams/supabase-cli-v3-target-defaults-2026/3-precedence-ladder.png>)
+
+## The upgrade that hides your local data
+
+Everything so far happens on the hosted side. The upgrade also lands on your laptop, and that is where the data lives.
+
+If your project was created with `supabase init` before v2.108.0, it carries an `[inbucket]` section for the local email server. v3 will not load that config at all. `supabase start`, `stop`, `status`, and every `db` command fail with a message that names the fix:
+
+```
+[inbucket] in supabase/config.toml is no longer supported. Use [local_smtp] instead.
+```
+
+The fix is a rename, and the keys inside the section do not change. v2.108.0 and later already read `[local_smtp]`, so the edit can land on a version that still works, before the upgrade.[^2]
+
+Next is the one that looks like data loss. Local container and volume names are derived from `SUPABASE_PROJECT_ID` or, when the config has no `project_id`, from the project folder name.
+
+Upgrade without either and `supabase start` builds a fresh stack on a new volume. Your local database appears empty.
+
+Where did it go? It is not gone. It sits under the old name, and `docker volume ls --filter name=supabase_db_` will tell you what that name is. Set it as `project_id` in the config and restart.
+
+The simpler advice from Supabase is to run `supabase stop` before you upgrade, or set `project_id` first.[^2]
+
+The second half of this arrived on December 1, when CLI 3.5.0 dropped Postgres 14 for local stacks and made `supabase start` refuse a volume created by a different major version.[^3]
+
+If the config pins `db.major_version = 14`, raise it to 15 or 17 before the stack will come up.
+
+Rebuilding a local database is usually cheap, since it is a schema plus seed rows. If you keep a dataset that never gets reset, dump it first. There is no second chance once `start` refuses the volume.
+
+Schema tooling moved in the same window. pg-delta is the default diff engine now, so the SQL that `db diff` and `db pull` generate can change on the first run.
+
+If your team edits files in `supabase/schemas` and runs `db diff`, that loop no longer reads them. The replacement is `supabase db schema declarative sync`.[^2]
+
+If you adopted declarative schemas when [we covered the engine change in October](/field-notes/supabase-declarative-schemas-pg-delta-2026), this is the part of the upgrade that touches daily work rather than the pipeline.
+
+![The local upgrade order, with the three points where v3 refuses a step: the mail section, the volume name, and the Postgres major](</diagrams/supabase-cli-v3-target-defaults-2026/4-upgrade-order.png>)
+
+<KeyTakeaways>
+
+- A bare `db push` in v3 targets the local stack. A job that starts a stack for tests can apply your migrations there and exit 0 while production stays untouched.
+- Consent is now part of the interface: unattended hosted changes need `--yes`, machine-readable output and agent runs never prompt, and piped answers are ignored.
+- Environment variables now beat `[remotes.*]` blocks, so run `config diff` before the first push, and stop your stack before upgrading so v3 does not leave your local data under a different volume name.
+
+</KeyTakeaways>
+
+Three things to do, in order:
+
+1. Pick your version on purpose. `version: v2.stable` on `supabase/setup-cli@v3` buys you time, and an unpinned channel already installs v3 today. A lockfile at the repository root that pins `supabase` also decides what the action installs.
+2. Walk every unattended call. Add `--remote=<ref>` where a command must reach a hosted project, add `--yes` to every mutation, delete each `echo y |`, and read the `Target:` line in one green run before you trust it.
+3. Look before you push. `supabase db push --dry-run --remote` prints the roles, migrations, and seed files it would apply and asks nothing; `supabase config diff` shows what a push would send. Run both against production once, and the first real push is boring.
+
+[^1]: Supabase, "Breaking Change: Supabase CLI v3 is local by default and confirms hosted changes" (v3.0.0 on 2026-11-02, install channels, rollout timeline). [supabase.com](https://supabase.com/changelog/supabase-cli-v3)
+
+[^2]: Supabase Docs, "Migrating to Supabase CLI v3" (target matrix, CI quick reference, `[inbucket]` rename, local container names, pg-delta default). [supabase.com](https://supabase.com/docs/guides/local-development/cli/migrating-to-v3)
+
+[^3]: Supabase CLI, release v3.5.0, 2026-12-01 (Postgres 14 removal, volumes from another major refused). [github.com](https://github.com/supabase/cli/releases/tag/v3.5.0)
+
+[^4]: Supabase Docs, "Running commands against local and hosted projects" (three command kinds, the `Target:` line, consent and agent rules, config precedence, `config diff`). [supabase.com](https://supabase.com/docs/guides/local-development/local-and-hosted-projects)
+
+[^5]: Supabase, "supabase init creates config.jsonc for new projects" (CLI 3.4.0, 2026-11-24; tools that read config.toml). [supabase.com](https://supabase.com/changelog/supabase-cli-config-jsonc-default)

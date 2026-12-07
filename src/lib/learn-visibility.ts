@@ -49,6 +49,7 @@ import { isGuestVisibleCourse } from "@/lib/access";
 import { PUBLICLY_LAUNCHED_SERIES } from "@/lib/atlas-launch";
 import { getAllSeries, toLearnCardSeries } from "@/lib/learn";
 import { buildSearchDocs } from "@/lib/search-docs";
+import { getSiteFeatures } from "@/lib/feature-flags-server";
 import type { LearnCardSeries, LearningSeries } from "@/data/types";
 import type {
   AccessModel,
@@ -198,5 +199,11 @@ export async function getGuestVisibleCardSeries(): Promise<LearnCardSeries[]> {
  * `GET /api/search`; never shipped as a prop.
  */
 export async function getGuestSearchDocs(): Promise<SearchDoc[]> {
-  return buildSearchDocs(await getGuestVisibleSeries());
+  const [visibleSeries, features] = await Promise.all([
+    getGuestVisibleSeries(),
+    getSiteFeatures(),
+  ]);
+  return buildSearchDocs(visibleSeries, {
+    includeAutomationSelector: features.salesforce_automation_selector,
+  });
 }

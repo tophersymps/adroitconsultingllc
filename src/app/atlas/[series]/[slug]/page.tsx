@@ -281,6 +281,7 @@ export default async function LessonPage({ params }: Props) {
           ? "article-body max-w-[720px] w-full mx-auto pb-16"
           : "article-body max-w-[720px] mx-auto px-6 pb-16"
       }
+      data-seasonal-mask="true"
     >
       <MDXArticle mdx={mdxBody} sources="split" headingIds />
 
@@ -335,7 +336,10 @@ export default async function LessonPage({ params }: Props) {
 
       <main id="main" className="flex-1">
         {/* Lesson hero */}
-        <div className="max-w-[720px] mx-auto px-6 pt-10 pb-0">
+        <div
+          data-seasonal-hero="true"
+          className="max-w-[720px] mx-auto px-6 pt-10 pb-0"
+        >
           <Link
             href={`/atlas/${series}`}
             className="inline-flex items-center gap-1.5 text-gray-500 text-xs font-medium no-underline mb-5 hover:text-navy transition-colors duration-150"

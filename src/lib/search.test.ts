@@ -72,8 +72,26 @@ describe("search — searchDocs", () => {
     lessonDoc("apex-101", "Apex 101", "salesforce-architect", ["Apex"]),
   ];
 
+  it("files an interactive tool under its own group instead of the blueprint shelf", () => {
+    const toolDoc: SearchDoc = {
+      type: "tool",
+      title: "Flow vs. Apex Architecture Selector",
+      href: "/tools/automation-selector",
+      group: "Tools",
+      snippet: "Interactive eight-question selector.",
+      meta: "Interactive tool",
+      terms: ["selector", "tool"],
+    };
+    const res = searchDocs([...docs, toolDoc], "selector");
+    expect(res.tools).toHaveLength(1);
+    expect(res.tools[0]).toMatchObject({ type: "tool", group: "Tools" });
+    expect(res.blueprints).toHaveLength(0);
+    expect(res.total).toBe(1);
+  });
+
   it("returns empty results for empty query", () => {
     expect(searchDocs(docs, "")).toEqual({
+      tools: [],
       blueprints: [],
       posts: [],
       series: [],

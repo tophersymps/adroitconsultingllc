@@ -80,6 +80,7 @@ export default async function BlogPostPage({ params }: Props) {
           ? "article-body max-w-[720px] w-full mx-auto pb-16"
           : "article-body max-w-[720px] mx-auto px-6 pb-16"
       }
+      data-seasonal-mask="true"
     >
       <MDXArticle mdx={mdxBody} headingIds />
     </article>
@@ -96,7 +97,10 @@ export default async function BlogPostPage({ params }: Props) {
 
       <main id="main" className="flex-1">
         {/* Post Hero */}
-        <div className="max-w-[720px] mx-auto px-6 pt-10 pb-0">
+        <div
+          data-seasonal-hero="true"
+          className="max-w-[720px] mx-auto px-6 pt-10 pb-0"
+        >
           <BackLink />
 
           {/* Author row */}
@@ -159,7 +163,10 @@ export default async function BlogPostPage({ params }: Props) {
 
         {/* Post Banner — real image when present, gradient fallback */}
         {post.bannerImage && (
-          <div className="max-w-[920px] mx-auto px-6 py-6">
+          <div
+            data-seasonal-hero="true"
+            className="max-w-[920px] mx-auto px-6 py-6"
+          >
             <div className="relative rounded-2xl overflow-hidden shadow-lg shadow-navy/10 ring-1 ring-gray-200 dark:ring-[var(--border-default)]">
               <BannerImage
                 post={post}

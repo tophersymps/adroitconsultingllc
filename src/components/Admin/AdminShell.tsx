@@ -35,6 +35,7 @@ const NAV: NavSection[] = [
   { href: "/admin/courses", label: "Courses" },
   { section: "System", href: "/admin/analytics", label: "Analytics" },
   { href: "/admin/email", label: "Email Digest" },
+  { href: "/admin/features", label: "Site Features" },
   { href: "/admin/audit", label: "Audit Log" },
   { href: "/admin/offers", label: "Offers · Coupons" },
 ];

@@ -4,6 +4,11 @@ import { ThemeProvider } from "@/components/Theme/ThemeProvider";
 import SeasonalEffects from "./SeasonalEffects";
 import SeasonalToggle from "./SeasonalToggle";
 import { SEASONAL_STORAGE_KEY, writeSeasonalEnabled } from "@/lib/seasonal";
+import { DEFAULT_FEATURE_FLAGS } from "@/lib/feature-flags";
+import {
+  __resetFeatureFlagsCacheForTests,
+  setCachedFeatureFlags,
+} from "@/lib/hooks/useFeatureFlags";
 
 let mockPathname = "/";
 vi.mock("next/navigation", () => ({
@@ -34,12 +39,14 @@ describe("SeasonalEffects", () => {
     window.localStorage.clear();
     window.history.replaceState({}, "", "/");
     installMatchMedia(false);
+    __resetFeatureFlagsCacheForTests();
   });
 
   afterEach(() => {
     vi.useRealTimers();
     window.history.replaceState({}, "", "/");
     vi.restoreAllMocks();
+    __resetFeatureFlagsCacheForTests();
   });
 
   it("renders a full-intensity seasonal canvas on landing pages", () => {
@@ -54,6 +61,8 @@ describe("SeasonalEffects", () => {
     expect(canvas?.getAttribute("data-season")).toBe("winter");
     expect(canvas?.getAttribute("data-intensity")).toBe("full");
     expect(canvas?.getAttribute("aria-hidden")).toBe("true");
+    expect(canvas?.className).toContain("z-30");
+    expect(canvas?.className).not.toContain("z-40");
   });
 
   it("uses subtle intensity on reading pages and turns off on exams, cram, admin, and labs", () => {
@@ -163,5 +172,22 @@ describe("SeasonalEffects", () => {
       expect(sw).toBeDisabled();
       expect(sw).toHaveAttribute("aria-checked", "false");
     }
+  });
+
+  it("hides canvas and toggles site-wide when admin seasonal_effects flag is false", () => {
+    window.history.replaceState({}, "", "/?season=winter");
+    setCachedFeatureFlags({
+      ...DEFAULT_FEATURE_FLAGS,
+      seasonal_effects: false,
+    });
+    const { container } = render(
+      <ThemeProvider>
+        <SeasonalEffects />
+        <SeasonalToggle variant="footer" />
+        <SeasonalToggle variant="settings" />
+      </ThemeProvider>,
+    );
+    expect(container.querySelector("canvas")).toBeNull();
+    expect(screen.queryAllByRole("switch")).toHaveLength(0);
   });
 });

@@ -24,6 +24,7 @@ export default function HeroSection({
 }: HeroProps) {
   return (
     <section
+      data-seasonal-hero="true"
       className={`relative overflow-hidden bg-[var(--surface-band)] ${
         compact ? "py-20 lg:py-28" : "py-28 lg:py-40"
       }`}

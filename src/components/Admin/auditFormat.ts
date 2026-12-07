@@ -2,6 +2,7 @@ import type {
   AdminCourseListRow,
   AdminUserListRow,
 } from "@/shared/contracts-course-catalog";
+import { getFeatureFlagDefinition } from "@/lib/feature-flags";
 
 export const AUDIT_ACTION_TAG: Record<string, string> = {
   "course.launch": "LAUNCH",
@@ -23,6 +24,7 @@ export const AUDIT_ACTION_TAG: Record<string, string> = {
   "user.delete_soft": "DELETE_SOFT",
   "user.delete_hard": "DELETE_HARD",
   "user.restore": "RESTORE",
+  "feature.toggle": "FEATURE",
 };
 
 export function resolveAuditActorLabel(
@@ -82,6 +84,11 @@ export function resolveAuditTargetLabel(
     }
     const c = coursesById.get(target_id) ?? coursesBySlug.get(target_id);
     if (c) return `bulk · ${c.course.title || c.course.series_slug}`;
+  }
+
+  if (target_type === "feature") {
+    const def = getFeatureFlagDefinition(target_id);
+    return def ? `${def.label} (${def.key})` : `feature · ${target_id}`;
   }
 
   return `${target_type} · ${target_id.slice(0, 36)}`;
