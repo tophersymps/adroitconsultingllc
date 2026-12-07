@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import Link from "next/link";
 import Script from "next/script";
 import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
@@ -54,6 +55,31 @@ function FieldLabel({
 const inputClass =
   "mt-1.5 block w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-3 text-base text-[var(--ink-body)] placeholder:text-[var(--ink-faint)] transition-colors focus:border-[var(--ink-icon-chip)] focus:ring-2 focus:ring-[var(--ink-icon-chip)]/40 focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]";
 
+const selectClass =
+  "w-full appearance-none rounded-lg border border-[var(--border-default)] bg-[var(--surface-card)] pl-4 pr-10 py-3 text-base leading-normal cursor-pointer transition-colors hover:border-[var(--border-strong)] focus:border-[var(--ink-icon-chip)] focus:ring-2 focus:ring-[var(--ink-icon-chip)]/40 focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] disabled:cursor-not-allowed disabled:opacity-60";
+
+function SelectChevron() {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 right-3.5 flex items-center text-[var(--ink-faint)]"
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </span>
+  );
+}
+
 type Status = "idle" | "submitting" | "success" | "error";
 
 function subscribeLocation(callback: () => void): () => void {
@@ -88,6 +114,7 @@ export default function Contact() {
   const [status, setStatus] = useState<Status>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedServiceOverride, setSelectedServiceOverride] = useState<string | null>(null);
+  const [timelineValue, setTimelineValue] = useState("");
   const [messageOverride, setMessageOverride] = useState<string | null>(null);
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
 
@@ -175,6 +202,7 @@ export default function Contact() {
         return;
       }
 
+      setTimelineValue("");
       setStatus("success");
     } catch {
       setErrorMsg(
@@ -201,15 +229,16 @@ export default function Contact() {
       />
 
       <SectionContainer>
-        <div className="mx-auto max-w-2xl">
-          <ScrollReveal>
-            <p className="text-lg leading-relaxed text-[var(--ink-muted)]">
-              Planning a Salesforce project, an automation program, AI adoption,
-              or digital experience work? Adroit helps you define scope, set
-              priorities, and pick the right first move. Start the conversation
-              below.
-            </p>
-          </ScrollReveal>
+        <div className="mx-auto max-w-6xl lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-12 lg:items-start">
+          <div className="min-w-0">
+            <ScrollReveal>
+              <p className="text-lg leading-relaxed text-[var(--ink-muted)]">
+                Planning a Salesforce project, an automation program, AI adoption,
+                or digital experience work? Adroit helps you define scope, set
+                priorities, and pick the right first move. Start the conversation
+                below.
+              </p>
+            </ScrollReveal>
 
           {status === "success" ? (
             <ScrollReveal direction="none">
@@ -310,31 +339,48 @@ export default function Contact() {
                 <div className="grid gap-6 sm:grid-cols-2">
                   <div>
                     <FieldLabel htmlFor="service" required>Service Interest</FieldLabel>
-                    <select
-                      id="service"
-                      name="service"
-                      required
-                      value={serviceValue}
-                      onChange={(e) => setSelectedServiceOverride(e.target.value)}
-                      aria-invalid={status === "error" || undefined}
-                      aria-describedby={status === "error" ? "contact-form-error" : undefined}
-                      disabled={isSubmitting}
-                      className={inputClass}
-                    >
-                      <option value="">Select a service</option>
-                      {SERVICE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
+                    <div className="relative mt-1.5">
+                      <select
+                        id="service"
+                        name="service"
+                        required
+                        value={serviceValue}
+                        onChange={(e) => setSelectedServiceOverride(e.target.value)}
+                        aria-invalid={status === "error" || undefined}
+                        aria-describedby={status === "error" ? "contact-form-error" : undefined}
+                        disabled={isSubmitting}
+                        className={`${selectClass} ${
+                          serviceValue ? "text-[var(--ink-body)]" : "text-[var(--ink-faint)]"
+                        }`}
+                      >
+                        <option value="">Select a service</option>
+                        {SERVICE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                      <SelectChevron />
+                    </div>
                   </div>
                   <div>
                     <FieldLabel htmlFor="timeline">Project Timeline</FieldLabel>
-                    <select id="timeline" name="timeline" disabled={isSubmitting} className={inputClass}>
-                      <option value="">Select timeline</option>
-                      {TIMELINE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
+                    <div className="relative mt-1.5">
+                      <select
+                        id="timeline"
+                        name="timeline"
+                        value={timelineValue}
+                        onChange={(e) => setTimelineValue(e.target.value)}
+                        disabled={isSubmitting}
+                        className={`${selectClass} ${
+                          timelineValue ? "text-[var(--ink-body)]" : "text-[var(--ink-faint)]"
+                        }`}
+                      >
+                        <option value="">Select timeline</option>
+                        {TIMELINE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                      <SelectChevron />
+                    </div>
                   </div>
                 </div>
 
@@ -378,23 +424,72 @@ export default function Contact() {
               </form>
             </ScrollReveal>
           )}
+          </div>
 
-          <ScrollReveal delay={0.2}>
-            <div className="mt-10 space-y-2 text-sm text-[var(--ink-faint)]">
-              <p>We respond within one business day.</p>
-              <p>
-                Your information is handled confidentially and used only to
-                evaluate your inquiry.
+          <aside
+            aria-label="What to expect"
+            className="mt-12 lg:mt-0 lg:sticky lg:top-24 space-y-6"
+          >
+            <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card)] p-6 shadow-sm">
+              <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--accent-band)]">
+                How We Start
+              </div>
+              <h2 className="mt-2 text-lg font-bold tracking-tight text-[var(--ink-heading)]">
+                What happens after you reach out
+              </h2>
+
+              <ol className="mt-5 space-y-4">
+                <li className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-icon-chip)] font-mono text-xs font-bold text-[var(--ink-icon-chip)]">
+                    1
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--ink-heading)]">
+                      Response within one business day
+                    </div>
+                    <p className="mt-0.5 text-sm leading-relaxed text-[var(--ink-muted)]">
+                      A principal architect reviews your note directly — no automated sales sequences.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-icon-chip)] font-mono text-xs font-bold text-[var(--ink-icon-chip)]">
+                    2
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--ink-heading)]">
+                      Short intro conversation
+                    </div>
+                    <p className="mt-0.5 text-sm leading-relaxed text-[var(--ink-muted)]">
+                      We walk through your goals, constraints, and timing to see whether we are the right fit.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-icon-chip)] font-mono text-xs font-bold text-[var(--ink-icon-chip)]">
+                    3
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--ink-heading)]">
+                      Tailored next step, only if it fits
+                    </div>
+                    <p className="mt-0.5 text-sm leading-relaxed text-[var(--ink-muted)]">
+                      If working together makes sense, we outline an approach scoped to your actual environment; otherwise we will point you in a helpful direction.
+                    </p>
+                  </div>
+                </li>
+              </ol>
+
+              <p className="mt-5 border-t border-[var(--border-subtle)] pt-4 text-xs leading-relaxed text-[var(--ink-faint)]">
+                Your information is handled confidentially and used only to evaluate your inquiry.
               </p>
             </div>
-          </ScrollReveal>
 
-          <ScrollReveal delay={0.3}>
-            <div className="mt-12 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card-soft)] p-8">
-              <h2 className="text-lg font-semibold text-[var(--ink-heading)]">
+            <div className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card-soft)] p-6">
+              <h2 className="text-base font-semibold text-[var(--ink-heading)]">
                 Prefer direct outreach?
               </h2>
-              <p className="mt-2 text-base text-[var(--ink-muted)]">
+              <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
                 Email us at{" "}
                 <a
                   href={`mailto:${NAV.contactEmail}`}
@@ -402,10 +497,18 @@ export default function Contact() {
                 >
                   {NAV.contactEmail}
                 </a>{" "}
-                and include your current platform stack and timeline.
+                with a brief summary of your goals and timing.
               </p>
+              <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
+                <Link
+                  href="/blueprints"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent-band)] hover:underline no-underline"
+                >
+                  Browse Architecture Blueprints &rarr;
+                </Link>
+              </div>
             </div>
-          </ScrollReveal>
+          </aside>
         </div>
       </SectionContainer>
     </MarketingPage>
