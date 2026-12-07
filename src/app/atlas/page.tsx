@@ -224,20 +224,22 @@ export default async function LearnLandingPage() {
             }}
           />
           <div className="max-w-[1120px] mx-auto px-6 pt-14 pb-24 relative hero-fade-in">
-            <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[var(--accent)] uppercase tracking-[0.08em] mb-[18px]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-              Adroit Academy
+            <div data-seasonal-hero="true">
+              <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[var(--accent)] uppercase tracking-[0.08em] mb-[18px]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                Adroit Academy
+              </div>
+              <h1 className="text-[clamp(2.5rem,5vw,3.25rem)] font-extrabold tracking-[-0.03em] leading-[1.05] text-[var(--ink-primary)] mb-4 bg-gradient-to-r from-[var(--ink-primary)] to-[var(--surface-inverse-hover)] dark:to-[#94A3B8] bg-clip-text text-transparent">
+                The Atlas
+              </h1>
+              <p className="text-[17px] text-[var(--ink-muted)] max-w-[560px] leading-relaxed">
+                Certifications, multi-level Tracks, and standalone Learning Paths
+                — published daily, read in order, tracked to completion.
+              </p>
             </div>
-            <h1 className="text-[clamp(2.5rem,5vw,3.25rem)] font-extrabold tracking-[-0.03em] leading-[1.05] text-[var(--ink-primary)] mb-4 bg-gradient-to-r from-[var(--ink-primary)] to-[var(--surface-inverse-hover)] dark:to-[#94A3B8] bg-clip-text text-transparent">
-              The Atlas
-            </h1>
-            <p className="text-[17px] text-[var(--ink-muted)] max-w-[560px] leading-relaxed">
-              Certifications, multi-level Tracks, and standalone Learning Paths
-              — published daily, read in order, tracked to completion.
-            </p>
 
             {/* Section/group filters + search + card grid (client orchestrator) */}
-            <div className="mt-8">
+            <div className="mt-8" data-seasonal-mask="true">
               <LearnHub
                 courses={courses}
                 gate={gate}
