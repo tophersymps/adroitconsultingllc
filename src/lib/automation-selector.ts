@@ -1,7 +1,7 @@
 import type { BlueprintSlug } from "@/lib/blueprints";
 
 export type Modality = "structured" | "unstructured" | "conversational";
-export type CommitAtomic = "atomic-required" | "duplicates-tolerable";
+export type CommitSemantics = "all-or-nothing" | "partial-success-and-retry";
 export type RunSize = "hundreds" | "thousands" | "tens-of-thousands-plus";
 export type ExternalBoundary =
   | "none"
@@ -15,7 +15,7 @@ export type ObjectDensity = "none" | "flows-only" | "existing-apex-trigger";
 
 export interface AutomationSelectorAnswers {
   modality: Modality;
-  commitAtomic: CommitAtomic;
+  commitSemantics: CommitSemantics;
   runSize: RunSize;
   external: ExternalBoundary;
   humanDecision: HumanDecision;
@@ -30,7 +30,10 @@ export const SELECTOR_PARAM_VERSION = "2";
 
 export const SELECTOR_QUESTION_OPTIONS = {
   modality: ["structured", "unstructured", "conversational"] as readonly Modality[],
-  commitAtomic: ["atomic-required", "duplicates-tolerable"] as readonly CommitAtomic[],
+  commitSemantics: [
+    "all-or-nothing",
+    "partial-success-and-retry",
+  ] as readonly CommitSemantics[],
   runSize: ["hundreds", "thousands", "tens-of-thousands-plus"] as readonly RunSize[],
   external: [
     "none",
@@ -42,7 +45,14 @@ export const SELECTOR_QUESTION_OPTIONS = {
   aiEntitlement: ["yes", "no", "unknown"] as readonly AiEntitlement[],
   maintainer: ["admins", "developers", "both"] as readonly MaintainerTeam[],
   density: ["none", "flows-only", "existing-apex-trigger"] as readonly ObjectDensity[],
-};
+} as const;
+
+/**
+ * Questions whose answers change the disclosure copy but not the routed
+ * pattern. The UI labels these as modifier inputs rather than constraints, and
+ * the invariant suite pins the list so a question cannot silently stop routing.
+ */
+export const SELECTOR_MODIFIER_QUESTION_KEYS = ["maintainer"] as const;
 
 export type AutomationPatternId =
   | "flow-record-triggered"
@@ -51,16 +61,38 @@ export type AutomationPatternId =
   | "flow-invocable-apex"
   | "apex-queueable"
   | "apex-batch"
-  | "ai-assisted"
-  | "middleware-out-of-scope";
+  | "ai-assisted";
 
-export type CommitLaneId = "apex-savepoint" | "standard-dml";
+export type CommitLaneId =
+  | "declarative-single-transaction"
+  | "apex-partial-success";
+
+export type CommitEngineId =
+  | "flow-dml"
+  | "apex-invocable"
+  | "apex-queueable"
+  | "apex-batch";
+
+/**
+ * How the recommendation treats the object's record-triggered entry point.
+ * Only record-triggered flows, record-triggered approval orchestrations and
+ * record-triggered agent topics are entry points; scheduled flows, batch jobs
+ * and queueables add none.
+ */
+export type EntryPointStatementId =
+  | "new-entry-point"
+  | "extends-existing-handler"
+  | "invoked-by-existing-handler"
+  | "no-record-triggered-entry-point";
 
 export type ExternalModifierId =
   | "none"
   | "needs-response"
+  | "flow-async-path"
   | "platform-events"
-  | "middleware";
+  | "middleware-boundary";
+
+export type ApprovalModifierId = "none" | "single-approver" | "multi-stage";
 
 export interface WhyFitBullet {
   constraint: string;
@@ -74,21 +106,27 @@ export interface AutomationRecommendation {
   tagline: string;
   summary: string;
   scopeNotice: string;
+  entryPoint: EntryPointStatementId;
+  entryPointLabel: string;
+  entryPointDetail: string;
   stepWorkBucket: AutomationPatternId | null;
   stepWorkLabel: string | null;
   commitLane: CommitLaneId;
   commitLaneLabel: string;
   commitLaneGuidance: string;
+  commitEngine: CommitEngineId;
+  commitEngineLabel: string;
+  prescribesApex: boolean;
   externalModifier: ExternalModifierId;
   externalModifierLabel: string | null;
+  approvalModifier: ApprovalModifierId;
   approvalModifierLabel: string | null;
   licensingCaveat: string;
-  entitlementGuidance: string;
   maintainerWarning: string | null;
   maintainerGuidance: string;
   densityGuidance: string;
-  batchAtomicWarning: string | null;
-  aiLowConfidenceGuidance: string | null;
+  batchTransactionWarning: string | null;
+  aiGuidance: string | null;
   whyThisFits: readonly WhyFitBullet[];
   watchOuts: readonly string[];
   blueprintSlug: BlueprintSlug;
@@ -116,7 +154,7 @@ export const SELECTOR_PRESETS: readonly SelectorPreset[] = [
     summary: "Structured fields inside Salesforce at modest volume (no new code)",
     answers: {
       modality: "structured",
-      commitAtomic: "duplicates-tolerable",
+      commitSemantics: "all-or-nothing",
       runSize: "hundreds",
       external: "none",
       humanDecision: "none",
@@ -128,10 +166,10 @@ export const SELECTOR_PRESETS: readonly SelectorPreset[] = [
   {
     id: "discount-approval",
     label: "Multi-Stage Deal Approval",
-    summary: "Parallel/staged human sign-off via Flow Approval Processes",
+    summary: "Staged human sign-off via Flow Approval Processes",
     answers: {
       modality: "structured",
-      commitAtomic: "atomic-required",
+      commitSemantics: "all-or-nothing",
       runSize: "hundreds",
       external: "none",
       humanDecision: "multi-stage",
@@ -143,10 +181,10 @@ export const SELECTOR_PRESETS: readonly SelectorPreset[] = [
   {
     id: "case-triage-ai",
     label: "Inbound Case Triage (AI-Assisted)",
-    summary: "Unstructured email classification with deterministic Flow/Apex commit",
+    summary: "Unstructured email classification with deterministic commit",
     answers: {
       modality: "unstructured",
-      commitAtomic: "atomic-required",
+      commitSemantics: "all-or-nothing",
       runSize: "hundreds",
       external: "none",
       humanDecision: "single-approver",
@@ -158,10 +196,10 @@ export const SELECTOR_PRESETS: readonly SelectorPreset[] = [
   {
     id: "bulk-erp-batch",
     label: "Nightly Bulk Data Run (10k+)",
-    summary: "Tens of thousands of records per run processed asynchronously",
+    summary: "Tens of thousands of records per run processed in chunks",
     answers: {
       modality: "structured",
-      commitAtomic: "duplicates-tolerable",
+      commitSemantics: "all-or-nothing",
       runSize: "tens-of-thousands-plus",
       external: "notify-only",
       humanDecision: "none",
@@ -174,12 +212,9 @@ export const SELECTOR_PRESETS: readonly SelectorPreset[] = [
 
 interface PatternTemplate {
   id: AutomationPatternId;
-  badge: string;
   title: string;
   tagline: string;
   summary: string;
-  usesApex: boolean;
-  isAi: boolean;
   blueprintSlug: BlueprintSlug;
   blueprintTitle: string;
   serviceName: "Salesforce Platform Strategy" | "Operational Intelligence";
@@ -189,136 +224,94 @@ interface PatternTemplate {
   watchOuts: readonly string[];
 }
 
+const PLATFORM_SERVICE = {
+  blueprintSlug: "salesforce-agentforce-readiness" as BlueprintSlug,
+  blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
+  serviceName: "Salesforce Platform Strategy" as const,
+  serviceHref: "/platform-strategy" as const,
+  fieldNotesHref: "/field-notes?category=sf",
+  fieldNotesLabel: "Explore Salesforce Field Notes",
+};
+
 const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
   "flow-record-triggered": {
     id: "flow-record-triggered",
-    badge: "Declarative · Included in Platform",
     title: "Record-Triggered Flow",
-    tagline: "Keep structured single-org mutations declarative without adding Apex.",
+    tagline: "Keep structured, single-org record work declarative.",
     summary:
-      "You probably do not need custom code or AI here. With structured CRM fields, modest per-run volume, and no external callouts or human approval stages, a single Record-Triggered Flow keeps maintenance in admin hands.",
-    usesApex: false,
-    isAi: false,
-    blueprintSlug: "salesforce-agentforce-readiness",
-    blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
-    serviceName: "Salesforce Platform Strategy",
-    serviceHref: "/platform-strategy",
-    fieldNotesHref: "/field-notes?category=sf",
-    fieldNotesLabel: "Explore Salesforce Field Notes",
+      "Structured CRM fields with a confined transaction. One record-triggered flow owns the save, commits inside the same transaction, and keeps the build in declarative hands. When an external callout is involved, it runs on the flow's asynchronous path.",
+    ...PLATFORM_SERVICE,
     watchOuts: [
-      "Flow runs in the same transaction budget as everything else that fires — you avoid writing Apex, not spending limits.",
-      "One entry point per object. The cascade risk is a second flow or trigger re-firing on a record this one updated.",
+      "A flow runs inside the same transaction budget as everything else that fires on the save. You avoid writing Apex, not spending limits.",
+      "One entry point per object. The cascade risk is a second flow or trigger re-firing on a record that this one updated.",
     ],
   },
   "flow-scheduled": {
     id: "flow-scheduled",
-    badge: "Declarative · Scheduled Execution",
     title: "Scheduled Flow or Scheduled Path",
-    tagline: "Defer thousands-per-run structured updates out of interactive saves.",
+    tagline: "Move thousands of records per run out of the user's save.",
     summary:
-      "Your structured workload touches thousands of records per run inside Salesforce without needing synchronous external responses. Using Scheduled Flows or Record-Triggered Scheduled Paths smooths governor contention outside user saves.",
-    usesApex: false,
-    isAi: false,
-    blueprintSlug: "salesforce-agentforce-readiness",
-    blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
-    serviceName: "Salesforce Platform Strategy",
-    serviceHref: "/platform-strategy",
-    fieldNotesHref: "/field-notes?category=sf",
-    fieldNotesLabel: "Explore Salesforce Field Notes",
+      "Thousands of structured records per run cannot be processed inside one interactive save. A scheduled flow, or a scheduled path on the existing record-triggered flow, spreads the work across batches that each commit on their own.",
+    ...PLATFORM_SERVICE,
     watchOuts: [
-      "Flow runs in the same transaction budget as everything else that fires — you avoid writing Apex, not spending limits.",
-      "Keep entry criteria narrow so scheduled batches do not touch rows already updated by upstream processes.",
+      "Scheduled work is not a second record-triggered entry point, so it may run alongside an existing record-triggered flow.",
+      "Keep entry criteria narrow so a scheduled batch does not re-touch rows that an upstream process already updated.",
     ],
   },
   "flow-approval": {
     id: "flow-approval",
-    badge: "Spring '25 Orchestration · Included",
     title: "Flow Approval Processes",
-    tagline: "Coordinate staged human sign-offs first; run step work via the inner pattern.",
+    tagline: "Put staged human sign-off in an approval orchestration.",
     summary:
-      "Human sign-off belongs in Salesforce Flow Approval Processes (Spring '25 autolaunched and record-triggered orchestrations with stages, steps, queue/user/group work items, recall paths, and Approval Trace) rather than starting in async Apex.",
-    usesApex: false,
-    isAi: false,
-    blueprintSlug: "salesforce-agentforce-readiness",
-    blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
-    serviceName: "Salesforce Platform Strategy",
-    serviceHref: "/platform-strategy",
-    fieldNotesHref: "/field-notes?category=sf",
-    fieldNotesLabel: "Explore Salesforce Field Notes",
+      "Multi-stage sign-off is the process, so the approval layer is the entry point. Flow Approval Processes give you stages, steps, queue, user and group work items, recall paths and an Approval Trace. Each approval step runs a screen flow for the approver, or an autolaunched flow for background work.",
+    ...PLATFORM_SERVICE,
     watchOuts: [
-      "Separate approval routing (stages, recall, escalation) from the automated work executing inside each step.",
-      "One entry point per object. The cascade risk is a second flow or trigger re-firing on a record this one updated.",
+      "An approval step runs a screen flow or an autolaunched flow. It cannot run a scheduled flow, so heavy work has to be offloaded asynchronously from the step.",
+      "Keep approval routing (stages, recall, escalation) separate from the automated work inside each step.",
     ],
   },
   "flow-invocable-apex": {
     id: "flow-invocable-apex",
-    badge: "Hybrid · Single Entry Point",
     title: "Flow + Invocable Apex (Hybrid)",
-    tagline: "Respect the existing Apex trigger handler without adding a second entry point.",
+    tagline: "Extend the existing Apex trigger handler instead of competing with it.",
     summary:
-      "This object already carries an Apex trigger. Avoid stacking another independent entry point alongside it: consolidate inside the existing orchestration or invoke targeted Apex methods cleanly from Flow.",
-    usesApex: true,
-    isAi: false,
-    blueprintSlug: "salesforce-agentforce-readiness",
-    blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
-    serviceName: "Salesforce Platform Strategy",
-    serviceHref: "/platform-strategy",
-    fieldNotesHref: "/field-notes?category=sf",
-    fieldNotesLabel: "Explore Salesforce Field Notes",
+      "An Apex trigger already owns this object. The new record-triggered work belongs inside that handler: extend the handler, or have it invoke an autolaunched flow or an invocable Apex method. Adding a second record-triggered entry point on the same object is the failure mode.",
+    ...PLATFORM_SERVICE,
     watchOuts: [
-      "Never add a second entry point (an unmanaged trigger alongside independent record-triggered Flows) on the same object.",
-      "Bulkify Invocable methods cleanly; Flow passes a List of request wrappers across interview batches.",
+      "Never add a second record-triggered entry point on an object that already has an Apex trigger. That includes a new record-triggered flow, a record-triggered approval orchestration and a record-triggered agent topic.",
+      "Bulkify invocable methods. A flow passes a list of request wrappers, so the Apex method has to accept and return collections.",
     ],
   },
   "apex-queueable": {
     id: "apex-queueable",
-    badge: "High Density / Transaction Control",
-    title: "Apex Queueable + Finalizer",
-    tagline: "Async callouts with responses, chaining, and Finalizer retry recovery.",
+    title: "Apex Queueable",
+    tagline: "Wait for an external response without holding the user's transaction open.",
     summary:
-      "Your workload either waits on external API responses or needs explicit asynchronous transaction control with chaining (up to 50 System.enqueueJob calls per transaction) and Queueable Finalizer retry handling.",
-    usesApex: true,
-    isAi: false,
-    blueprintSlug: "salesforce-agentforce-readiness",
-    blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
-    serviceName: "Salesforce Platform Strategy",
-    serviceHref: "/platform-strategy",
-    fieldNotesHref: "/field-notes?category=sf",
-    fieldNotesLabel: "Explore Salesforce Field Notes",
+      "The process has to wait for an external API response, which cannot happen after uncommitted DML in the same transaction. A Queueable job moves the callout off the save, and a Finalizer gives the failed job a retry path with its own record of what happened.",
+    ...PLATFORM_SERVICE,
     watchOuts: [
-      "Do not perform DML before an external callout in the same transaction; enqueue async work or commit after responses.",
-      "Queueable shares the daily async cap (250,000 executions or 200 × licences) and allows 50 enqueues per sync transaction.",
+      "Do not perform DML before an external callout in the same transaction. Commit first, or enqueue the callout as its own job.",
+      "Queueable shares the daily async limit and allows a bounded number of enqueues per synchronous transaction. Chain deliberately and watch the limit.",
     ],
   },
   "apex-batch": {
     id: "apex-batch",
-    badge: "High Density / Transaction Control",
     title: "Apex Batch",
-    tagline: "Isolate tens-of-thousands+ record sweeps within 5-job concurrency bounds.",
+    tagline: "Chunk a ten-thousand-record run into transactions that actually fit.",
     summary:
-      "Processing tens of thousands of records in a single sweep exceeds synchronous and Flow interview tolerances. Batch Apex chunks records across start/execute/finish scopes without exceeding per-transaction limits (up to 5 concurrent jobs; no native cross-chunk savepoints).",
-    usesApex: true,
-    isAi: false,
-    blueprintSlug: "salesforce-agentforce-readiness",
-    blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
-    serviceName: "Salesforce Platform Strategy",
-    serviceHref: "/platform-strategy",
-    fieldNotesHref: "/field-notes?category=sf",
-    fieldNotesLabel: "Explore Salesforce Field Notes",
+      "Tens of thousands of records in one run exceed what a single transaction or a single flow interview can hold. Batch Apex splits the run into chunks across start, execute and finish, and each chunk commits on its own. The chunk, not the run, is the unit of transaction.",
+    ...PLATFORM_SERVICE,
     watchOuts: [
-      "Apex Batch enforces 5 concurrent batch jobs org-wide, cannot chain endlessly without finish orchestration, and cannot use Database.setSavepoint.",
-      "Monitor daily async limits (250,000 executions or 200 × licences) when scheduling recurring high-volume jobs.",
+      "A batch run is not one transaction. A failed chunk does not roll back chunks that already committed, and Database.setSavepoint is not available inside batch.",
+      "Batch Apex enforces a small org-wide concurrency limit and shares the daily async limit. Schedule recurring runs against both.",
     ],
   },
   "ai-assisted": {
     id: "ai-assisted",
-    badge: "AI Proposes · Code Commits",
     title: "AI-Assisted (AI Proposes, Deterministic Code Commits)",
-    tagline: "Confine probabilistic language models to extraction/triage; let deterministic code mutate state.",
+    tagline: "Confine the model to extraction and triage. Deterministic code commits.",
     summary:
-      "Unstructured text or conversational triage justifies an AI lane, provided the model never writes directly to production data. The AI proposes schema-validated outputs via dynamic grounding and permission-aware retrieval with zero data retention (Einstein Trust Layer), while Flow or Apex performs every commit.",
-    usesApex: false,
-    isAi: true,
+      "Unstructured text or conversational intent justifies a model in the proposal stage, provided the model never writes to production data. The model returns schema-validated fields with a confidence score, and a deterministic commit step performs every insert and update.",
     blueprintSlug: "workflow-automation-ai-guardrails",
     blueprintTitle: "Workflow Automation & AI Guardrail Blueprint",
     serviceName: "Operational Intelligence",
@@ -326,28 +319,8 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
     fieldNotesHref: "/field-notes?category=ai",
     fieldNotesLabel: "Explore AI Systems Field Notes",
     watchOuts: [
-      "Never permit autonomous prompt loops to retry state-changing API calls without an idempotency key on the target record.",
-      "Audit Permission Sets before enabling dynamic grounding so permission-aware retrieval cannot surface unintended rows.",
-    ],
-  },
-  "middleware-out-of-scope": {
-    id: "middleware-out-of-scope",
-    badge: "Outside Salesforce-Only Build",
-    title: "Middleware / iPaaS Orchestration (MuleSoft)",
-    tagline: "Multi-system ownership belongs outside a single CRM org boundary.",
-    summary:
-      "When no single system owns the end-to-end process, trying to force cross-platform orchestration purely inside Salesforce Flow or Apex turns the CRM into brittle middleware. Use an integration layer such as MuleSoft to coordinate cross-system state, leaving Salesforce focused on domain records and approvals.",
-    usesApex: false,
-    isAi: false,
-    blueprintSlug: "workflow-automation-ai-guardrails",
-    blueprintTitle: "Workflow Automation & AI Guardrail Blueprint",
-    serviceName: "Operational Intelligence",
-    serviceHref: "/operational-intelligence",
-    fieldNotesHref: "/field-notes?category=ai",
-    fieldNotesLabel: "Explore AI Systems Field Notes",
-    watchOuts: [
-      "This pattern sits outside a Salesforce-only build — include integration architecture and iPaaS ownership upfront.",
-      "Enforce idempotency keys (external IDs) on Salesforce target objects for safe replay from middleware.",
+      "Never let a model retry a state-changing call without an idempotency key on the target record.",
+      "Audit permission sets before enabling retrieval so the model cannot surface rows the user is not allowed to see.",
     ],
   },
 };
@@ -357,7 +330,7 @@ export function isCompleteAnswers(
 ): partial is AutomationSelectorAnswers {
   return Boolean(
     partial.modality &&
-      partial.commitAtomic &&
+      partial.commitSemantics &&
       partial.runSize &&
       partial.external &&
       partial.humanDecision &&
@@ -367,230 +340,415 @@ export function isCompleteAnswers(
   );
 }
 
-/** Resolve inner execution pattern (R3–R9) cleanly, reused for step work inside approvals. */
-export function resolveStepWorkBucket(
+/** The AI proposal lane needs unstructured or conversational input and an entitlement. */
+function hasAiProposalLane(answers: AutomationSelectorAnswers): boolean {
+  return answers.modality !== "structured" && answers.aiEntitlement !== "no";
+}
+
+function isBatchVolume(answers: AutomationSelectorAnswers): boolean {
+  return answers.runSize === "tens-of-thousands-plus";
+}
+
+function needsExternalResponse(answers: AutomationSelectorAnswers): boolean {
+  return answers.external === "needs-response";
+}
+
+/**
+ * Primary pattern. Order matters and encodes three review findings:
+ *  - density owns the entry point, so an existing Apex handler is never
+ *    undercut by a new record-triggered entry point;
+ *  - middleware is a boundary modifier, not a bucket, so an integration answer
+ *    never swallows the Salesforce-side pattern or the approval layer;
+ *  - an org without an AI entitlement never lands in the AI lane.
+ */
+export function resolvePrimaryBucket(
   answers: AutomationSelectorAnswers,
 ): AutomationPatternId {
   if (
-    answers.modality === "conversational" ||
-    answers.modality === "unstructured"
+    hasAiProposalLane(answers) &&
+    !isBatchVolume(answers) &&
+    !needsExternalResponse(answers)
   ) {
     return "ai-assisted";
   }
-  if (answers.runSize === "tens-of-thousands-plus") {
+
+  // A multi-stage gate is the process itself when the input is structured, or
+  // when no AI lane is available to carry the proposal stage.
+  if (
+    answers.humanDecision === "multi-stage" &&
+    (answers.modality === "structured" || answers.aiEntitlement === "no")
+  ) {
+    return "flow-approval";
+  }
+
+  if (isBatchVolume(answers) && !needsExternalResponse(answers)) {
     return "apex-batch";
   }
-  if (answers.external === "needs-response") {
+
+  if (needsExternalResponse(answers)) {
+    // An admin-only team gets the declarative callout: a record-triggered flow
+    // with a Run Asynchronously path, which Salesforce requires for a callout
+    // after a record save. A developer or hybrid team keeps Queueable plus a
+    // Finalizer, which retries on its own. An object whose Apex handler already
+    // owns the save keeps the handler and enqueues from there, and a run of tens
+    // of thousands stays async.
+    if (
+      answers.maintainer === "admins" &&
+      answers.density !== "existing-apex-trigger" &&
+      !hasAiProposalLane(answers) &&
+      !isBatchVolume(answers)
+    ) {
+      return "flow-record-triggered";
+    }
     return "apex-queueable";
   }
-  if (answers.runSize === "thousands") {
-    return "flow-scheduled";
-  }
+
+  // Density guard: an existing Apex trigger handler already owns the object.
   if (answers.density === "existing-apex-trigger") {
     return "flow-invocable-apex";
   }
+
+  if (answers.runSize === "thousands") {
+    return "flow-scheduled";
+  }
+
   return "flow-record-triggered";
+}
+
+/**
+ * Work executed inside an approval step. An approval step runs a screen flow
+ * or an autolaunched flow, never a scheduled flow, so thousands-per-run work
+ * becomes an autolaunched step flow with an async offload or a batch enqueue.
+ */
+export function resolveStepWorkBucket(
+  answers: AutomationSelectorAnswers,
+): AutomationPatternId {
+  if (hasAiProposalLane(answers)) return "ai-assisted";
+  if (isBatchVolume(answers)) return "apex-batch";
+  if (needsExternalResponse(answers)) return "apex-queueable";
+  if (answers.density === "existing-apex-trigger") return "flow-invocable-apex";
+  return "flow-record-triggered";
+}
+
+function resolveCommitEngine(
+  bucket: AutomationPatternId,
+  answers: AutomationSelectorAnswers,
+): CommitEngineId {
+  if (bucket === "apex-batch") return "apex-batch";
+  if (bucket === "apex-queueable") return "apex-queueable";
+  if (bucket === "flow-invocable-apex") return "apex-invocable";
+  // An existing Apex trigger handler owns the commit on this object.
+  if (answers.density === "existing-apex-trigger") return "apex-invocable";
+  // Partial success is the only commit answer that requires Apex by itself.
+  if (answers.commitSemantics === "partial-success-and-retry") {
+    return "apex-invocable";
+  }
+  return "flow-dml";
+}
+
+const COMMIT_ENGINE_LABELS: Record<CommitEngineId, string> = {
+  "flow-dml": "Record-triggered Flow DML (no Apex in the commit path)",
+  "apex-invocable": "Invocable Apex method called from the entry point",
+  "apex-queueable": "Apex Queueable job",
+  "apex-batch": "Apex Batch chunk",
+};
+
+function resolveEntryPoint(
+  bucket: AutomationPatternId,
+  answers: AutomationSelectorAnswers,
+): EntryPointStatementId {
+  const isAsyncShape = bucket === "apex-batch" || bucket === "apex-queueable";
+
+  if (answers.density === "existing-apex-trigger") {
+    if (bucket === "flow-invocable-apex") return "extends-existing-handler";
+    if (isAsyncShape) return "no-record-triggered-entry-point";
+    return "invoked-by-existing-handler";
+  }
+
+  if (answers.density === "flows-only") {
+    if (isAsyncShape) return "no-record-triggered-entry-point";
+    if (bucket === "flow-approval") return "invoked-by-existing-handler";
+    if (bucket === "flow-scheduled") return "extends-existing-handler";
+    return "extends-existing-handler";
+  }
+
+  if (isAsyncShape || bucket === "flow-scheduled") {
+    return "no-record-triggered-entry-point";
+  }
+
+  return "new-entry-point";
+}
+
+const ENTRY_POINT_LABELS: Record<EntryPointStatementId, string> = {
+  "new-entry-point": "New entry point",
+  "extends-existing-handler": "Extends the existing entry point",
+  "invoked-by-existing-handler": "Invoked by the existing entry point",
+  "no-record-triggered-entry-point": "No record-triggered entry point added",
+};
+
+const ENTRY_POINT_DETAILS: Record<EntryPointStatementId, string> = {
+  "new-entry-point":
+    "The object has no automation yet, so one record-triggered entry point is chosen deliberately and nothing else may fire on the same save.",
+  "extends-existing-handler":
+    "The object already carries automation for this save. Extend that entry point rather than adding a second trigger, flow or approval orchestration.",
+  "invoked-by-existing-handler":
+    "The existing entry point invokes this work. A record-triggered flow can call an autolaunched flow, and an Apex handler can start an autolaunched approval orchestration through a flow interview.",
+  "no-record-triggered-entry-point":
+    "Scheduled flows, batch jobs and queueables are async or time-based. They are not record-triggered entry points, so they do not compete with whatever already fires on the save.",
+};
+
+const STEP_WORK_LABELS: Record<AutomationPatternId, string> = {
+  "flow-record-triggered": "Autolaunched step flow with a deterministic record update",
+  "flow-scheduled": "Autolaunched step flow with an asynchronous offload",
+  "flow-approval": "Screen flow step with an autolaunched follow-up",
+  "flow-invocable-apex": "Autolaunched step flow calling an invocable Apex method",
+  "apex-queueable": "Autolaunched step flow that enqueues Queueable work after approval",
+  "apex-batch": "Autolaunched step flow that enqueues a Batch job for the volume",
+  "ai-assisted": "Autolaunched step flow calling the extraction model before a deterministic commit",
+};
+
+function resolveExternalModifier(
+  answers: AnswersWithOptionalBucket,
+): ExternalModifierId {
+  if (answers.external === "multi-system-owns-process") return "middleware-boundary";
+  if (answers.external === "notify-only") return "platform-events";
+  if (answers.external === "needs-response") {
+    return answers.bucket === "apex-queueable" ? "needs-response" : "flow-async-path";
+  }
+  return "none";
+}
+
+type AnswersWithOptionalBucket = AutomationSelectorAnswers & {
+  bucket: AutomationPatternId;
+};
+
+function resolveExternalModifierLabel(
+  modifier: ExternalModifierId,
+): string | null {
+  if (modifier === "middleware-boundary") {
+    return "Boundary: external middleware orchestrates the cross-state work, while Salesforce keeps the contract: an External ID upsert, an outbound CDC or Platform Event, and a record lock while the process is open.";
+  }
+  if (modifier === "platform-events") {
+    return "Modifier: publish a Platform Event after the commit from a staging record. Delivery above the baseline allocation needs an add-on entitlement.";
+  }
+  if (modifier === "flow-async-path") {
+    return "Modifier: the callout runs on the flow's Run Asynchronously path, after the triggering record is committed. Salesforce does not allow a callout while a record save is still uncommitted, and the async path is its declarative answer for an admin-maintained integration.";
+  }
+  if (modifier === "needs-response") {
+    return "Modifier: the process waits on an external response, so the callout runs from a Queueable job after the commit, never with uncommitted DML in the same transaction. A Finalizer gives the failed job a retry path.";
+  }
+  return null;
+}
+
+function resolveApprovalModifierLabel(
+  answers: AutomationSelectorAnswers,
+): string | null {
+  if (answers.humanDecision === "multi-stage") {
+    return "Approval layer: multi-stage sign-off in a Flow approval orchestration with stages, steps and recall paths.";
+  }
+  if (answers.humanDecision === "single-approver") {
+    return "Approval layer: one Flow approval work item before the final commit.";
+  }
+  return null;
 }
 
 export function evaluateAutomationArchitecture(
   answers: AutomationSelectorAnswers,
 ): AutomationRecommendation {
-  let primaryId: AutomationPatternId;
-  if (answers.external === "multi-system-owns-process") {
-    primaryId = "middleware-out-of-scope";
-  } else if (
-    answers.humanDecision === "multi-stage" ||
-    (answers.humanDecision === "single-approver" &&
-      answers.modality === "structured")
-  ) {
-    primaryId = "flow-approval";
-  } else {
-    primaryId = resolveStepWorkBucket(answers);
-  }
-
+  const primaryId = resolvePrimaryBucket(answers);
   const template = PATTERN_TEMPLATES[primaryId];
   const stepWorkBucket =
     primaryId === "flow-approval" ? resolveStepWorkBucket(answers) : null;
-  const stepTemplate = stepWorkBucket ? PATTERN_TEMPLATES[stepWorkBucket] : null;
+
+  const commitEngine = resolveCommitEngine(stepWorkBucket ?? primaryId, answers);
+  const prescribesApex = commitEngine !== "flow-dml";
 
   const commitLane: CommitLaneId =
-    answers.commitAtomic === "atomic-required" ? "apex-savepoint" : "standard-dml";
+    answers.commitSemantics === "partial-success-and-retry"
+      ? "apex-partial-success"
+      : "declarative-single-transaction";
+
   const commitLaneLabel =
-    commitLane === "apex-savepoint"
-      ? "Apex Service Layer + Database.setSavepoint + External ID Idempotency"
-      : "Standard Declarative / Partial-Success DML";
+    commitLane === "apex-partial-success"
+      ? "Apex partial commit with retry + External ID idempotency key"
+      : "Single transaction, all or nothing + External ID idempotency key";
+
   const commitLaneGuidance =
-    commitLane === "apex-savepoint"
-      ? "`Database.setSavepoint` makes one transaction all-or-nothing; retries across transactions need an idempotency key on the target record."
-      : "Standard Flow DML or partial-success `Database.insert/update(..., false)` handles mutations without savepoint rollback ceremony.";
+    commitLane === "apex-partial-success"
+      ? "Apex is required only because some rows must commit while others fail. `Database.insert(records, false)` returns the failed rows instead of throwing, and a savepoint plus rollback to that savepoint keeps the good rows when a later step fails. The External ID key keeps the retry idempotent."
+      : "An Apex transaction and a flow interview are all-or-nothing by default: either every row commits or the whole transaction rolls back. No savepoint or partial-DML handling is needed. Keep callouts out of this transaction and carry an External ID key so a replay across transactions cannot duplicate records.";
 
-  const batchAtomicWarning =
-    (primaryId === "apex-batch" || stepWorkBucket === "apex-batch") &&
-    commitLane === "apex-savepoint"
-      ? "Batch Apex cannot use `Database.setSavepoint` across chunks — chunk the atomic unit rather than batching the transaction."
+  const entryPoint = resolveEntryPoint(primaryId, answers);
+
+  const externalModifier = resolveExternalModifier({ ...answers, bucket: primaryId });
+  const externalModifierLabel = resolveExternalModifierLabel(externalModifier);
+
+  const approvalModifier: ApprovalModifierId =
+    answers.humanDecision === "multi-stage"
+      ? "multi-stage"
+      : answers.humanDecision === "single-approver"
+        ? "single-approver"
+        : "none";
+  const approvalModifierLabel = resolveApprovalModifierLabel(answers);
+
+  const stepWorkLabel = stepWorkBucket
+    ? `${STEP_WORK_LABELS[stepWorkBucket]} (${
+        commitLane === "apex-partial-success"
+          ? "Apex partial-commit"
+          : "single transaction"
+      })`
+    : null;
+
+  const batchTransactionWarning =
+    commitEngine === "apex-batch"
+      ? commitLane === "apex-partial-success"
+        ? "Each batch chunk commits on its own and Database.setSavepoint is not available inside batch. Treat the chunk as the atomic unit and let the External ID key absorb replays of a failed chunk."
+        : "A batch run is never one transaction. The whole run cannot be all-or-nothing, so either the volume comes down to one transaction or the business has to accept that a failed chunk leaves earlier chunks committed."
       : null;
 
-  const externalModifier: ExternalModifierId =
-    answers.external === "multi-system-owns-process"
-      ? "middleware"
-      : answers.external === "notify-only"
-        ? "platform-events"
-        : answers.external === "needs-response"
-          ? "needs-response"
-          : "none";
+  const aiGuidance = (() => {
+    if (primaryId === "ai-assisted") {
+      return answers.modality === "conversational"
+        ? "Conversational guardrail: scope narrow agent topics and permission sets, validate invocable action parameters, and escalate ambiguous intent to a human queue."
+        : "Extraction guardrail: require strict JSON schema plus a confidence score, and route low-confidence parses to a human review queue instead of committing them.";
+    }
+    if (answers.modality !== "structured" && answers.aiEntitlement === "no") {
+      return "No AI entitlement: extract deterministically with validation rules, formulas and regex in Flow or Apex, and route unmatched documents to a review queue. That queue is the number to watch for an Agentforce upgrade.";
+    }
+    return null;
+  })();
 
-  const externalModifierLabel =
-    externalModifier === "platform-events"
-      ? "Modifier · Platform Events (staging record + Platform Event published after commit; add-on volume entitlement applies above baseline)"
-      : externalModifier === "needs-response"
-        ? stepWorkBucket === "apex-batch" || primaryId === "apex-batch"
-          ? "Modifier · External API Responses require `Database.AllowsCallouts` on Batch or downstream Queueable workers"
-          : "Modifier · External API Responses isolated via Queueable async callouts + `Finalizer` retry"
-        : externalModifier === "middleware"
-          ? "Boundary · Outside a Salesforce-only build (MuleSoft / iPaaS coordinates state across systems)"
-          : null;
-
-  const approvalModifierLabel =
-    primaryId === "ai-assisted" && answers.humanDecision === "single-approver"
-      ? "Human-in-the-Loop · Single-approver Flow Approval work item / exception queue before final commit"
-      : null;
-
-  const prescribesApex =
-    template.usesApex ||
-    Boolean(stepTemplate?.usesApex) ||
-    commitLane === "apex-savepoint";
-
-  const involvesAi = template.isAi || Boolean(stepTemplate?.isAi);
-  let licensingCaveat: string;
-  if (primaryId === "middleware-out-of-scope") {
-    licensingCaveat =
-      answers.modality === "structured"
-        ? "Requires external middleware / iPaaS entitlement (such as MuleSoft) in addition to Salesforce platform licences. Flow and Apex inside Salesforce are included."
-        : "Requires middleware / iPaaS entitlement plus an Agentforce consumption SKU (Flex Credits, per-conversation, or metered per-user add-on; confirm entitlement with your Salesforce AE).";
-  } else if (involvesAi) {
-    licensingCaveat =
-      answers.aiEntitlement === "no"
-        ? "Requires an Agentforce SKU entitlement (Flex Credits, per-conversation, or metered per-user add-on; a trial/free tier exists for evaluation) — confirm licensing with your Salesforce AE before scoping build."
-        : answers.aiEntitlement === "unknown"
-          ? "Verify org entitlement before build: Agentforce is a consumption SKU (Flex Credits, per-conversation, or metered per-user add-on; confirm current entitlements with your Salesforce AE)."
-          : "Entitlement confirmed — monitor Agentforce consumption usage (Flex Credits or conversation credits) alongside dynamic grounding volume during pilot.";
-  } else {
-    licensingCaveat =
-      externalModifier === "platform-events"
-        ? "Flow and Apex are included in core Salesforce platform licences; high-volume Platform Event delivery above baseline requires an add-on entitlement."
-        : "Flow and Apex are included in standard Salesforce platform licences (no separate AI consumption SKU required).";
+  const licensingParts = [
+    "Flow and Apex are included in Enterprise Edition and above.",
+  ];
+  if (approvalModifier !== "none") {
+    licensingParts.push(
+      "Flow Approval Processes (orchestration) are included in Enterprise Edition and above.",
+    );
   }
-
-  const entitlementGuidance =
-    answers.aiEntitlement === "yes"
-      ? "Active AI entitlement confirmed"
-      : answers.aiEntitlement === "no"
-        ? "No active AI entitlement — factor SKU approval or deterministic fallback"
-        : "AI entitlement unverified — check org licences before committing AI scope";
+  if (primaryId === "ai-assisted") {
+    licensingParts.push(
+      answers.aiEntitlement === "unknown"
+        ? "Verify the Agentforce entitlement before build: it is a consumption SKU (Flex Credits, per-conversation, or a metered per-user add-on)."
+        : "Agentforce consumption is confirmed for this org. Track Flex Credits or conversation credits against extraction volume during the pilot.",
+    );
+  }
+  if (answers.aiEntitlement === "no" && answers.modality !== "structured") {
+    licensingParts.push(
+      "No Agentforce SKU is required for this route. Agentforce becomes the upgrade path if unmatched extraction volume outgrows the deterministic rules, and the SKU is confirmed then, not now.",
+    );
+  }
+  if (externalModifier === "platform-events") {
+    licensingParts.push(
+      "High-volume Platform Event delivery above the baseline allocation needs an add-on entitlement.",
+    );
+  }
+  if (externalModifier === "middleware-boundary") {
+    licensingParts.push(
+      "An external middleware (iPaaS) entitlement sits alongside the Salesforce licences; the Salesforce-side Flow and Apex are included.",
+    );
+  }
+  const licensingCaveat = licensingParts.join(" ");
 
   const maintainerWarning =
     answers.maintainer === "admins" && prescribesApex
-      ? "Maintainer alert: This design introduces Apex (" +
-        (commitLane === "apex-savepoint" && !template.usesApex && !stepTemplate?.usesApex
-          ? "savepoint commit layer"
-          : "async/invocable Apex") +
-        ") for an admin-only team — plan developer handoff, CI tests, and ongoing maintenance."
+      ? `Maintainer alert: this design needs ${
+          commitEngine === "apex-batch"
+            ? "Apex Batch"
+            : commitEngine === "apex-queueable"
+              ? "Apex Queueable"
+              : "invocable Apex"
+        } for an admin-only team. Plan a developer handoff, unit tests for the Apex, and ongoing maintenance.`
       : null;
 
   const maintainerGuidance =
     answers.maintainer === "admins"
-      ? "Team posture: Admin-maintained — prefer declarative Flow boundaries and keep any required Invocable Apex strictly encapsulated."
+      ? "Team posture: admin-maintained. Prefer declarative boundaries and keep any required invocable Apex strictly encapsulated."
       : answers.maintainer === "developers"
-        ? "Team posture: Developer-staffed — team can own unit-tested Apex domains, Finalizers, and CI gates."
-        : "Team posture: Hybrid Admin + Developer team — split declarative orchestration from Apex service commits cleanly.";
+        ? "Team posture: developer-staffed. The team can own unit-tested Apex domains, Finalizers and CI gates."
+        : "Team posture: hybrid admin and developer. Split declarative orchestration from Apex commits cleanly.";
 
   const densityGuidance =
     answers.density === "existing-apex-trigger"
-      ? "Existing Apex trigger detected on object — extend the single trigger handler or route through Flow + Invocable Apex; never add a second entry point."
+      ? "An Apex trigger handler already owns this object. Extend that handler and invoke the new work from it. Do not add a record-triggered flow, a record-triggered approval orchestration or a record-triggered agent topic to the same object."
       : answers.density === "flows-only"
-        ? "Flows already exist on this object — consolidate under one entry point per object. The cascade risk is a second flow or trigger re-firing on a record this one updated."
-        : "Clean object automation surface — establish one entry point per object from day one.";
-
-  const aiLowConfidenceGuidance = involvesAi
-    ? answers.modality === "conversational"
-      ? "Conversational guardrail: scope narrow Agentforce topics + Permission Sets, validate invocable action parameters cleanly, and escalate ambiguous intent to a human queue."
-      : "Unstructured guardrail: extract strict JSON schema + confidence score; route low-confidence parses to human review instead of guessing DML commits."
-    : null;
+        ? "Record-triggered flows already exist on this object. Extend the existing flow rather than adding a second entry point."
+        : "The object has no automation yet, so one entry point can be chosen deliberately.";
 
   const whyThisFits: WhyFitBullet[] = [];
 
   if (answers.modality === "structured") {
     whyThisFits.push({
       constraint: "modality=structured",
-      text: "Structured fields eliminate prompt ambiguity and keep rule evaluation fast and predictable.",
+      text: "Structured CRM or API fields make rule evaluation predictable and testable.",
     });
-  } else if (answers.modality === "conversational") {
+  } else if (answers.aiEntitlement === "no") {
     whyThisFits.push({
-      constraint: "modality=conversational",
-      text: "Conversational intent inside Salesforce fits bounded Agentforce topics backed by dynamic grounding and Einstein Trust Layer zero data retention.",
+      constraint: `modality=${answers.modality}`,
+      text: "Unstructured input without an AI entitlement means deterministic extraction: validation rules, formulas and regex, with unmatched documents routed to a review queue.",
     });
   } else {
     whyThisFits.push({
-      constraint: "modality=unstructured",
-      text: "Unstructured documents or emails justify an AI extraction lane that proposes validated schema fields before deterministic writes.",
+      constraint: `modality=${answers.modality}`,
+      text: "Unstructured input justifies a model in the proposal stage that returns schema-validated fields before any deterministic write.",
     });
   }
 
   if (answers.humanDecision === "multi-stage") {
     whyThisFits.push({
       constraint: "humanDecision=multi-stage",
-      text: "Multi-stage sign-off maps directly to Spring '25 Flow Approval Processes (parallel steps, recall paths, and Approval Trace).",
+      text: "Multi-stage sign-off maps to a Flow approval orchestration with stages, steps and recall paths.",
     });
   } else if (answers.humanDecision === "single-approver") {
     whyThisFits.push({
       constraint: "humanDecision=single-approver",
-      text: "Single-approver gate assigns a tracked Flow Approval work item without pushing approval state into custom async Apex.",
+      text: "One approval work item gives the gate a tracked owner without custom approval state in Apex.",
     });
   }
 
-  if (answers.commitAtomic === "atomic-required") {
+  if (answers.commitSemantics === "all-or-nothing") {
     whyThisFits.push({
-      constraint: "commitAtomic=atomic-required",
-      text: "Atomic requirement selects `Database.setSavepoint` inside the transaction plus an external-ID idempotency key for cross-transaction retries.",
+      constraint: "commitSemantics=all-or-nothing",
+      text: "All-or-nothing is the default transaction behaviour, so the commit needs no extra rollback handling.",
     });
   } else {
     whyThisFits.push({
-      constraint: "commitAtomic=duplicates-tolerable",
-      text: "Duplicates-tolerable tolerance avoids unnecessary multi-object rollback locks.",
+      constraint: "commitSemantics=partial-success-and-retry",
+      text: "Partial success needs `Database.insert(records, false)` in Apex so good rows commit while failed rows come back for retry.",
     });
   }
 
   if (answers.runSize === "tens-of-thousands-plus") {
     whyThisFits.push({
       constraint: "runSize=tens-of-thousands-plus",
-      text: "Tens-of-thousands+ records per run stay safely within transaction limits via chunked async sweeps.",
+      text: "A run this large exceeds one transaction and one flow interview, so the run is chunked and each chunk commits separately.",
     });
   } else if (answers.runSize === "thousands") {
     whyThisFits.push({
       constraint: "runSize=thousands",
-      text: "Thousands of records per run stay below Batch thresholds when deferred out of interactive user saves.",
+      text: "Thousands per run need the work deferred out of the user's save so the save stays inside its transaction budget.",
     });
   } else {
     whyThisFits.push({
       constraint: "runSize=hundreds",
-      text: "Modest volume (hundreds per run) leaves headroom inside standard 100 SOQL / 150 DML per-transaction budgets.",
+      text: "Hundreds of records per run stay inside the synchronous transaction budgets.",
     });
   }
 
   if (answers.external === "multi-system-owns-process") {
     whyThisFits.push({
       constraint: "external=multi-system-owns-process",
-      text: "Multi-system ownership keeps cross-platform orchestration in an iPaaS/MuleSoft tier instead of overloading Salesforce.",
+      text: "Cross-system state is orchestrated outside Salesforce, so Salesforce keeps only the contract: External ID upsert, outbound event and record lock.",
     });
   } else if (answers.external === "needs-response") {
     whyThisFits.push({
       constraint: "external=needs-response",
-      text: "Waiting on external API responses requires isolating callouts from uncommitted Salesforce DML transactions.",
+      text: "A synchronous external response moves the callout out of the record transaction and into an async job.",
     });
   } else if (answers.external === "notify-only") {
     whyThisFits.push({
       constraint: "external=notify-only",
-      text: "Fire-and-forget outbound notification works cleanly via a staging record + Platform Event published after commit.",
+      text: "Fire-and-forget notification fits a Platform Event published after the commit.",
     });
   }
 
@@ -598,38 +756,60 @@ export function evaluateAutomationArchitecture(
     constraint: `density=${answers.density}`,
     text:
       answers.density === "existing-apex-trigger"
-        ? "Existing Apex trigger constraint keeps orchestration anchored to one entry point instead of adding competing triggers or flows."
+        ? "The existing Apex trigger handler stays the single entry point, so the new work is invoked from it."
         : answers.density === "flows-only"
-          ? "Existing Flow footprint allows consolidating criteria under one entry point per object."
-          : "No conflicting entry points exist on the target object, allowing a clean single-entry design.",
+          ? "Existing record-triggered flows are extended rather than duplicated."
+          : "No conflicting entry points exist on the target object, so one entry point can be chosen.",
   });
 
-  const stepWorkLabel = stepTemplate
-    ? `${stepTemplate.title} (${commitLane === "apex-savepoint" ? "with Apex Savepoint commit" : "with standard DML"})`
-    : null;
+  const badge = (() => {
+    const commitWord = prescribesApex ? "Apex commit" : "Flow commit";
+    switch (primaryId) {
+      case "ai-assisted":
+        return `AI proposes · ${prescribesApex ? "Apex commits" : "Flow commits"}`;
+      case "flow-invocable-apex":
+        return "Hybrid · Single entry point";
+      case "apex-queueable":
+        return "Apex · Async callouts";
+      case "apex-batch":
+        return "Apex · Chunked sweep";
+      case "flow-approval":
+        return `Approval orchestration · ${commitWord}`;
+      case "flow-scheduled":
+        return `Scheduled entry point · ${commitWord}`;
+      default:
+        return `Declarative entry point · ${commitWord}`;
+    }
+  })();
 
   return {
     id: template.id,
-    badge: template.badge,
+    badge,
     title: template.title,
     tagline: template.tagline,
     summary: template.summary,
     scopeNotice: SCOPE_NOTICE_LINE,
+    entryPoint,
+    entryPointLabel: ENTRY_POINT_LABELS[entryPoint],
+    entryPointDetail: ENTRY_POINT_DETAILS[entryPoint],
     stepWorkBucket,
     stepWorkLabel,
     commitLane,
     commitLaneLabel,
     commitLaneGuidance,
+    commitEngine,
+    commitEngineLabel: COMMIT_ENGINE_LABELS[commitEngine],
+    prescribesApex,
     externalModifier,
     externalModifierLabel,
+    approvalModifier,
     approvalModifierLabel,
     licensingCaveat,
-    entitlementGuidance,
     maintainerWarning,
     maintainerGuidance,
     densityGuidance,
-    batchAtomicWarning,
-    aiLowConfidenceGuidance,
+    batchTransactionWarning,
+    aiGuidance,
     whyThisFits,
     watchOuts: template.watchOuts,
     blueprintSlug: template.blueprintSlug,
@@ -647,7 +827,7 @@ export function encodeSelectorParams(
   const sp = new URLSearchParams();
   sp.set("v", SELECTOR_PARAM_VERSION);
   sp.set("m", answers.modality);
-  sp.set("c", answers.commitAtomic);
+  sp.set("c", answers.commitSemantics);
   sp.set("r", answers.runSize);
   sp.set("e", answers.external);
   sp.set("h", answers.humanDecision);
@@ -678,7 +858,7 @@ export function decodeSelectorParams(search: string): PartialSelectorAnswers {
 
   const out: PartialSelectorAnswers = {};
   const m = pickValid(sp.get("m"), SELECTOR_QUESTION_OPTIONS.modality);
-  const c = pickValid(sp.get("c"), SELECTOR_QUESTION_OPTIONS.commitAtomic);
+  const c = pickValid(sp.get("c"), SELECTOR_QUESTION_OPTIONS.commitSemantics);
   const r = pickValid(sp.get("r"), SELECTOR_QUESTION_OPTIONS.runSize);
   const e = pickValid(sp.get("e"), SELECTOR_QUESTION_OPTIONS.external);
   const h = pickValid(sp.get("h"), SELECTOR_QUESTION_OPTIONS.humanDecision);
@@ -687,7 +867,7 @@ export function decodeSelectorParams(search: string): PartialSelectorAnswers {
   const d = pickValid(sp.get("d"), SELECTOR_QUESTION_OPTIONS.density);
 
   if (m) out.modality = m;
-  if (c) out.commitAtomic = c;
+  if (c) out.commitSemantics = c;
   if (r) out.runSize = r;
   if (e) out.external = e;
   if (h) out.humanDecision = h;
@@ -704,7 +884,7 @@ export function buildSelectorContextSummary(
 ): string {
   const fields = [
     `modality=${answers.modality ?? "unanswered"}`,
-    `commit=${answers.commitAtomic ?? "unanswered"}`,
+    `commit=${answers.commitSemantics ?? "unanswered"}`,
     `run_size=${answers.runSize ?? "unanswered"}`,
     `external=${answers.external ?? "unanswered"}`,
     `human_decision=${answers.humanDecision ?? "unanswered"}`,
@@ -721,5 +901,5 @@ export function buildSelectorContextSummary(
     recommendation.stepWorkLabel
       ? ` -> step work: ${recommendation.stepWorkLabel}`
       : ""
-  }. Constraints: ${fields}.`;
+  }. Entry point: ${recommendation.entryPointLabel}. Constraints: ${fields}.`;
 }
