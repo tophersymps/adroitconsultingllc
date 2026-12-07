@@ -7,7 +7,22 @@
  * true, making the "Thank you for your inquiry" success panel unreachable.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 // Marketing chrome renders real HTML via framer-motion; stub it to keep the
 // test focused on the contact form branch logic and avoid motion/effect deps.
@@ -148,5 +163,50 @@ describe("/contact submit status announcement (t_befe5aac F2)", () => {
       (screen.getByLabelText(/Message \/ Business Context/i) as HTMLTextAreaElement).value,
     ).toBe("Score 18/20 Automate First");
     window.history.replaceState(null, "", "/contact");
+  });
+});
+
+describe("/contact picklist polish and static sidebar", () => {
+  it("renders single-line appearance-none select controls with custom chevron padding", () => {
+    render(<Contact />);
+    const service = screen.getByLabelText(/Service Interest/i);
+    const timeline = screen.getByLabelText(/Project Timeline/i);
+
+    expect(service.className).toContain("appearance-none");
+    expect(service.className).toContain("pr-10");
+    expect(timeline.className).toContain("appearance-none");
+    expect(timeline.className).toContain("pr-10");
+
+    fireEvent.change(timeline, { target: { value: "30-60 Days" } });
+    expect((timeline as HTMLSelectElement).value).toBe("30-60 Days");
+  });
+
+  it("renders a static commitment-free sidebar that stays unchanged across Service Interest selections", () => {
+    render(<Contact />);
+    const aside = screen.getByRole("complementary", { name: "What to expect" });
+
+    const initialText = aside.textContent ?? "";
+    expect(initialText).toContain("What happens after you reach out");
+    expect(initialText).toContain("Response within one business day");
+    expect(initialText).toContain("Short intro conversation");
+    expect(initialText).toContain("Tailored next step, only if it fits");
+    expect(initialText).toContain("Prefer direct outreach?");
+    expect(
+      within(aside).getByRole("link", { name: /Browse Architecture Blueprints/i }),
+    ).toHaveAttribute("href", "/blueprints");
+
+    expect(initialText).not.toMatch(/2-Week|Fixed-Scope|\$/i);
+
+    const service = screen.getByLabelText(/Service Interest/i);
+    for (const option of [
+      "Salesforce Platform Strategy",
+      "Operational Intelligence",
+      "Digital Experience",
+      "AI & Agentforce",
+      "Multiple Services",
+    ]) {
+      fireEvent.change(service, { target: { value: option } });
+      expect(aside.textContent).toBe(initialText);
+    }
   });
 });
