@@ -45,7 +45,7 @@ A criterion is only half a decision. The other half is the match method, which d
 
 Exact is available for all objects and fields, and it is case insensitive. Maryanne, maryanne, MARYANNE, and MaryAnne are all an exact match, because the comparison ignores letter case.[^3] Exact is your deterministic backbone: an enterprise identifier or a loyalty number compared exactly will only link records that genuinely share the value.
 
-Exact Normalized goes further. Before comparing, it cleans trailing spaces, inconsistent formatting, and special characters, and it is supported on specific fields rather than everywhere: email address on the Contact Point Email object, formatted phone number on Contact Point Phone, the address lines, state, and country on Contact Point Address, and first name on Individual.[^3] An email like `<MichelleNoris@gmail.com>` and `"MichelleNoris"@gmail.com` both normalize to `michellenoris@gmail.com`, so they match. A phone number written as `+1 (650) 277-9500` and as `+1 650 277-9500` both normalize to `+16502779500`. Exact Normalized matches formatting differences that Exact would reject.
+Exact Normalized goes further. Before comparing, it cleans trailing spaces, inconsistent formatting, and special characters, and it is supported on specific fields rather than everywhere: email address on the Contact Point Email object, formatted phone number on Contact Point Phone, the address lines, state, and country on Contact Point Address, and first name on Individual.[^3] An email like `<MichelleNoris@gmail.com>` and `"MichelleNoris"@gmail.com` both normalize to `michellenoris@gmail.com`, so they match. A phone number written as `+1 (650) 277-9500` and as `+1 650 277-9500` both normalize to the same eleven digits, `16502779500`, with the spaces, dashes and parentheses stripped before the comparison. Exact Normalized matches formatting differences that Exact would reject.
 
 Fuzzy is the permissive family. It uses an AI language model, built on a bidirectional encoder language model and trained on data from over 150 countries, to match common misspellings, diacritical marks, nicknames, and cultural variants.[^3] The model works against a confidence threshold, and the three precision levels let you choose how loose the comparison runs. Low precision matches only loose similarities, like Lisa and Liza. Medium precision adds initials, gender variants, and shuffled names. High precision reaches across nicknames, punctuation, and cross-cultural spellings, so Catherine matches Katherine and William matches Bill.
 
@@ -65,7 +65,7 @@ It is worth stating what reconciliation is not. The reconciliation process deter
 
 ### The three reconciliation settings
 
-The platform gives you three settings, and the exam expects you to know when each one wins.[^4]
+Each answers a different question, and the exam tests which one to reach for.[^4]
 
 Last Updated selects the value from the most recently updated record. It works only when the Last Modified Date field is mapped from the data stream, because the rule reads the Last Modified Date field on your primary data model object to decide which record is newest. If two matching records carry the same last updated date and time, the value is chosen alphabetically.[^4] Reach for Last Updated on fields where recency really signals correctness, such as a current address that people update when they move.
 
@@ -75,27 +75,19 @@ Source Priority sorts your data lake objects in the order of most to least prefe
 
 ![Three cards set out the Last Updated, Most Frequent and Source Priority reconciliation rules side by side with how each one picks a value, its tiebreak, and when to reach for it, followed by notes that contact points are excluded and that reconciliation is display only.](</diagrams/day-28-hu-1c-match-and-reconciliation-rules-in-practice-criteri/3-reconciliation-settings.png>)
 
-Here is the walkthrough for configuring the whole thing in Data 360.
-
-1. Open Data 360, then Identity Resolutions, then your ruleset, and open Match Rules to add a rule with the criteria that define a match.
-2. For each criterion, choose the match method: Exact, Exact Normalized, or Fuzzy at high, medium, or low precision, confirming the method is available for that object and field.
-3. Open Reconciliation Rules, set the default object level rule, then add field specific overrides for fields such as name or an identifier.
-4. For ID fields, prefer Source Priority so identifiers stay stable, and use Last Updated only when the Last Modified Date field is mapped.
-5. Publish and run the ruleset, then compare the consolidation rate, tightening criteria or precision for false merges and loosening them for duplicates.
-
 A worked example ties the settings together. Suppose a unified profile pulls a first name from three sources: Samantha from a billing system, Sam from a mobile app, and Samantha from a support system. If the field's rule is Last Updated and the mobile app record was touched most recently, the profile shows Sam. If the rule is Source Priority and billing is ranked above the app, the profile shows Samantha, and it keeps showing Samantha until the priority order changes, not until someone edits a record.
 
 ![A worked scenario shows one first name arriving as Samantha, Sam and Samantha from three source systems, then the unified profile field displaying Sam under a Last Updated rule and Samantha under Source Priority with billing ranked above the app.](</diagrams/day-28-hu-1c-match-and-reconciliation-rules-in-practice-criteri/4-worked-example-reconciliation.png>)
 
 ### Normalization for matching is not the same as data cleaning
 
-Two ideas get confused here, and separating them prevents a whole class of wrong answers. Exact Normalized and the fuzzy methods transform values for comparison only. Salesforce is explicit: data is transformed for matching purposes when the Fuzzy and Exact Normalized match methods are selected, but the reformatted data is not stored in unified profiles, and the format of the value stored in a unified profile is based on source data and determined by reconciliation rules.[^3] A match method does not reformat what the customer sees. It reformats only the copy that gets compared.
+Conflating them produces a whole class of wrong answers, and the fix costs one definition. Exact Normalized and the fuzzy methods transform values for comparison only. Salesforce is explicit: data is transformed for matching purposes when the Fuzzy and Exact Normalized match methods are selected, but the reformatted data is not stored in unified profiles, and the format of the value stored in a unified profile is based on source data and determined by reconciliation rules.[^3] A match method does not reformat what the customer sees. It reformats only the copy that gets compared.
 
 Data cleaning during harmonization is the other step entirely. Cleaning happens earlier, when you shape the stream before it becomes a data model object, and it changes the data that actually lands in Data 360. The practical risk runs both ways. Expecting a match method to fix what is displayed is wrong, because display comes from source data plus reconciliation. Expecting reconciliation to explain why two records did not match is also wrong, because matching is governed by match rules and methods, a different engine with different settings. When someone asks why a profile looks a certain way, ask whether they mean the match set or the displayed value, and route the question to the right rule.
 
 ### Match rules do not stack by priority
 
-A tempting mental model is that match rules have an order, and the first rule that fires wins and suppresses the rest. That is not how a ruleset works. The ruleset links records when any rule activates, and the grouping is the union of those links. If rule one links A to B and rule two links B to C, the unified profile contains A, B, and C, because both links are real and the profile is the joined group. Rules widen coverage; they do not compete.
+It is tempting to imagine an ordered list where the first rule to fire wins and suppresses the rest. That is not how a ruleset works. The ruleset links records when any rule activates, and the grouping is the union of those links. If rule one links A to B and rule two links B to C, the unified profile contains A, B, and C, because both links are real and the profile is the joined group. Rules widen coverage; they do not compete.
 
 Attribute conflicts are resolved per field by reconciliation, not by match order. The rule that happened to connect two records does not get to decide whose name or address survives on the profile. That is the job of the reconciliation setting on each field. This matters in a design review, because a stakeholder will often ask to make one system's values win by putting its rule first. The correct answer is to leave the rule order alone and set Source Priority on the fields that system should own.
 
