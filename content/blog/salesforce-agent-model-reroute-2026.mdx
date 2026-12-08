@@ -1,0 +1,181 @@
+---
+title: "Agentforce Reroutes the Model Under a Running Agent"
+slug: salesforce-agent-model-reroute-2026
+excerpt: "Salesforce reroutes requests for a retired model instead of failing them, so a model change reaches production with no deploy and no failed call to alert on."
+category: "Salesforce"
+categoryColor: sf
+categoryGradient: "from-sky to-sky-dark"
+date: "December 8, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "10 min read"
+tags: [Salesforce, Agentforce, LLM, Model Deprecation, Testing, Agent Script, Operations]
+bannerImage: "/banners/salesforce-agent-model-reroute-2026.webp"
+ogImage: "/banners/salesforce-agent-model-reroute-2026-og.jpg"
+---
+
+Your service agent answers a case at 09:14 on December 12 and the summary runs six sentences. Yesterday it ran three. The escalation it used to raise on refund requests never fires, and the customer gets an apology instead of a callback.
+
+Nothing deployed. The deployment log is empty, the metadata is the version shipped in November, and the test suite that passed before that release still passes on the org.
+
+That gap is what this article is about. Agentforce resolves the reasoning model at request time, and Salesforce retires models on a calendar no customer controls. When a model goes, the platform does not return an error to your agent. It reroutes the request to a replacement and answers anyway.
+
+The next date is December 11. Requests for GPT-5, GPT-5 Mini and O3 are routed elsewhere from that day, so if an agent still points at one of them, the swap has already happened.[^1]
+
+<TLDR>
+
+- Salesforce reroutes a deprecated model's requests to a replacement instead of failing them, so a model change reaches production with no deploy and no failed call to alert on.
+- The December 11 reroute sends GPT-5 traffic to three different models depending on region setting and whether the work is batch, so one date can split a single agent across models.
+- Pin the model in Agent Script, re-run a scored suite against the replacement before the date, and move background processes onto cheaper models so the next swap touches less of the agent.
+
+</TLDR>
+
+## December 11 is a deploy you did not schedule
+
+Salesforce documents its model lifecycle in four steps. An owner announces a deprecation, and the announcement names a shutdown date. The model stays usable until that date. After it, requests are rerouted to a replacement.[^2]
+
+Read the reroute table in the developer guide and the pattern holds: every retired name maps to a live model, never to an error.[^2]
+
+So the call returns 200, the JSON parses, and every integration reports healthy.
+
+The December 11 note is the most detailed of the current batch, and it shows why the word reroute understates the change.[^1] GPT-5 requests move to GPT-5.6 Sol. GPT-5 Mini requests move to Salesforce Koa Express. O3 requests move to GPT-5.6 Sol.
+
+Then two conditions split the traffic again. Koa Express processes requests in the U.S. only at launch, so if your org has Enable In-Region Model Requests Only turned on and a home outside the U.S., GPT-5 Mini requests go to GPT-5.6 Luna instead.
+
+Batch adds the second split. Neither GPT-5.6 Sol nor Koa Express supports batch processing, so batch jobs that ran on GPT-5 or GPT-5 Mini are routed to GPT-5.4.[^1]
+
+One deprecated name, four destinations. That is the part that costs you a weekend. Alerts watch for failures, and a reroute produces none. Latency drifts, token counts drift, the answer changes shape, and all of it reads as normal variance until someone opens a transcript.
+
+![The December 11 reroute: GPT-5 family and O3 requests fan out to four models by region and batch status](</diagrams/salesforce-agent-model-reroute-2026/1-reroute-fanout.png>)
+
+The dates are published, which is the good news. After December 11, Claude Sonnet 4.5 requests move on January 20, 2027, Gemini 3.6 Flash on March 1, Gemini 3.7 Flash on March 31, and the GPT-4o and GPT-4.1 families on April 14.[^3][^4][^5]
+
+So which model is your agent talking to today? If the answer is the org default, the honest answer is a mix that Salesforce assembles, and the next change to it arrives the same way this one did.
+
+## Which model your agent uses is set in three places
+
+The org default hides its behavior behind a friendly name. The developer guide describes Salesforce Default as "a managed mix of trusted models (currently including GPT-4o)", optimized by Salesforce for accuracy, trust and performance.[^2]
+
+A mix is not a pin. When the mix changes, the agent changes, and nothing in the org metadata records the swap. The other org option at least names a model: AWS-Hosted runs Anthropic Claude Sonnet 4 on Amazon Bedrock.[^2]
+
+Pinning helps, and a pin is a timer rather than a lock, as we set out in [Pinning a Model Is a Timer, Not a Lock](/field-notes/model-version-pinning-drift-2026). Agentforce adds a third mechanism to the two in that piece. The platform reroutes a retired model's traffic on its own timetable.
+
+A reroute is not a failure, so your monitoring stays quiet and the call succeeds.
+
+So what is actually under your control? Three things, and all of them live in Agent Script. A model_config block sets the model for an agent or a subagent, and the precedence fits in one sentence: a subagent's model overrides the agent's, and the agent's overrides the org default.[^6]
+
+```text
+model_config:
+    model: "model://sfdc_ai__DefaultBedrockAnthropicClaude45Haiku"
+    params:
+        temperature: 0.7
+        max_tokens: 2000
+```
+
+Two things in that block do different jobs. The model name is the dependency. The params are behavior you can tune without swapping it, and the guide puts temperature and top_p between 0 and 1, with max_tokens in the hundreds or thousands.[^6]
+
+Now the awkward part. The same page recommends GPT 4.1, Claude Haiku 4.5 or Gemini 3.5 Flash, because Salesforce has tested those three with agents. It also warns that some supported models are not suitable for your agent or its tools.[^6]
+
+GPT 4.1 is one of the four models rerouted on April 14, 2027.[^5] The safest-looking recommendation on the page carries an expiry date.
+
+That is not a reason to avoid it. It is a reason to write the date next to the decision, the way a major version sits next to a dependency. A model choice without a date is one that will surprise you later.
+
+The guide also carries a cheap technique most teams skip: test model selections by running different models in different versions of the same agent.[^6] Clone the agent, change one model_config, and suddenly you have two versions to score instead of an opinion.
+
+![Where a model is chosen: org default, agent model_config, subagent override, and the processors block](</diagrams/salesforce-agent-model-reroute-2026/2-model-precedence.png>)
+
+## Re-test against the replacement with the same suite
+
+Your old regression suite will not catch this, because it was written against behavior. Run it after a swap and it passes, which is exactly what happened in the opening scene.
+
+Testing Center is the tool for the other kind of test. It runs batch evaluations of an agent across conversation scenarios, or of a prompt template across a CSV of inputs. Cases can be generated, hand-written or pushed in through the API.[^7][^8]
+
+Quality comes from scorers, in three tiers. Default scorers are Response, Subagent Assertion and Action Assertion: the right subagent was selected, the right action fired, the response was acceptable.
+
+Quality scorers add Completeness, Coherence, Conciseness, Latency and Instruction Adherence. Custom scorers cover what a deployment needs and the defaults do not, such as brand voice, domain accuracy, tone or compliance.[^8]
+
+Which scorer moves first when the model changes? Start with the assertions. Action selection depends on how the new model weighs your descriptions against each other, and slightly different weighting is enough to send the tenth case to the plausible neighbor.
+
+That is a prediction rather than a measurement, so run the suite and let the scores say so.
+
+The trap sits in multi-agent testing. A conversation-level test targets the orchestrator: you pick the orchestrator agent, add the Agent Handoff scorer, and upload cases in a CSV, because test case generation is not available for multi-agent testing.
+
+Subagents Assertion and Actions Assertion then apply to the orchestrator only, not to connected subagents. To assert anything about a subagent, build a separate suite aimed at that subagent.[^9]
+
+So a passing orchestrator suite can show clean handoffs while a subagent still calls an action with the wrong arguments. If your agent orchestrates, that is two suites, not one.
+
+Two operational constraints before planning a run. Tests consume requests and credits, and testing agents can modify CRM data, which is why the documentation tells you to use Testing Center in a sandbox.[^7]
+
+![Test scope: an orchestrator suite scores the handoff, while each subagent needs its own suite for action assertions](</diagrams/salesforce-agent-model-reroute-2026/3-test-scope.png>)
+
+## Configure background processes onto smaller models
+
+Here is the leverage. An agent is not one model call. Agentforce runs background processes before and after each subagent's reasoning loop.
+
+One answers simple messages before reasoning starts. One decides what to do with a message that arrives while the agent is still responding. One checks that the answer is grounded in its sources. One writes the progress messages.[^10]
+
+By default those run on the agent's reasoning model, or on the org default if the agent names none. They rarely need it, so as shipped, your progress-message writer runs on the same model that decides refunds.
+
+The processors block gives them smaller models and different parameters without touching the loop that reasons.[^10]
+
+```text
+model_config:
+    model: "model://sfdc_ai__DefaultGPT41"
+
+processors:
+    model_config:
+        model: "model://sfdc_ai__DefaultBedrockAnthropicClaude45Haiku"
+```
+
+A model can also be set per process. The groundedness check is the obvious candidate, since it is a narrow classification task. The process writing progress messages needs only enough model to phrase a status line.[^10]
+
+Two rules before you write the block. Parameters can be set on input.short_circuit, input.concurrency_judge, output.groundedness and output.progress_indicators, but not in the default processors.model_config.
+
+An out-of-range or wrong-typed value is ignored, with the process falling back to its own setting. A typo therefore fails silently.[^10]
+
+Why does this matter for a reroute? Because every model named in the script is a surface that can be reasoned about, and every process left on the default inherits the swap.
+
+Groundedness on a small model you chose means a change to the reasoning model no longer touches the check that filters bad answers.
+
+Salesforce already runs this pattern inside its own agents. Some templates use EinsteinHyperClassifier, a Salesforce-owned model, for subagent classification in the Agent Router.
+
+The guide credits it with faster classification and higher accuracy on specialized constraints and negative instructions. Its limits are real: no before_reasoning or after_reasoning, and only the transition utility as a tool.[^6]
+
+Three of those four background jobs are routing, checking and phrasing. The most capable model is the wrong tool for all three, and the same instinct drives the [determinism ladder](/field-notes/agentforce-determinism-ladder-2026): the more of an agent that can be named, the less of it a vendor's next reroute can move.
+
+![One request, five model calls: the reasoning loop keeps the validated model while four background processes run smaller ones](</diagrams/salesforce-agent-model-reroute-2026/4-agent-model-tiers.png>)
+
+<KeyTakeaways>
+
+- A retired model does not fail the agent. The request reroutes, so the change lands with nothing in monitoring that turns red.
+- The org default is a managed mix. If the model name has to mean something, set model_config in Agent Script and record that model's reroute date beside the decision.
+- Re-run a scored suite against the replacement before the date, and test subagents in their own suite because orchestrator assertions do not reach them.
+- Background processes can run on smaller models, which keeps the next swap away from the parts of the agent that filter and phrase.
+
+</KeyTakeaways>
+
+Before the next date, three things:
+
+1. Inventory every model API name the org references, in agents, prompt templates and Apex callouts, and check each against the published reroute table.
+2. Clone the agent, point model_config at the replacement, and run a Testing Center suite against both versions until the scorers, not memory, describe the difference.
+3. Move the four background processes onto a small model, then re-run the suite once to confirm the cheap models did not cost accuracy.
+
+[^1]: Salesforce, [GPT-5 Family (GPT-5, GPT-5-Mini) and O3 Reroute Date Approaching](https://help.salesforce.com/s/articleView?id=release-notes.rn_einstein_models_gpt_5_reroute.htm&language=en_US&release=264&type=5), Winter '27 Release Notes. Names the December 11, 2026 date, the replacement for each model, the U.S.-only launch limit on Koa Express, the in-region override to GPT-5.6 Luna, and the batch fallback to GPT-5.4.
+
+[^2]: Salesforce, [Supported Models](https://developer.salesforce.com/docs/ai/agentforce/guide/supported-models.html), Agentforce Developer Guide. Defines the deprecation and reroute process, describes Salesforce Default as a managed mix "currently including GPT-4o", names AWS-Hosted as Claude Sonnet 4 on Amazon Bedrock, and carries the reroute table.
+
+[^3]: Salesforce, [Claude Sonnet 4.5 Reroute Date Approaching](https://help.salesforce.com/s/articleView?id=release-notes.rn_einstein_models_claude_sonnet_45_reroute.htm&language=en_US&release=264&type=5), Winter '27 Release Notes. Gives the January 20, 2027 reroute date.
+
+[^4]: Salesforce, [Gemini 3.6 Flash and 3.7 Flash Reroute Date Approaching](https://help.salesforce.com/s/articleView?id=release-notes.rn_einstein_models_gemini_6_7_reroute.htm&language=en_US&release=264&type=5), Winter '27 Release Notes. Gives the March 1 and March 31, 2027 reroute dates.
+
+[^5]: Salesforce, [OpenAI GPT-4o and GPT-4.1 Family Reroute Date Approaching](https://help.salesforce.com/s/articleView?id=release-notes.rn_einstein_models_openai_4o_41_family_reroute.htm&language=en_US&release=264&type=5), Winter '27 Release Notes. Gives the April 14, 2027 reroute date and names GPT-5.6 Luna as the replacement for all four models.
+
+[^6]: Salesforce, [Configure Reasoning Models in Agent Script](https://developer.salesforce.com/docs/ai/agentforce/guide/ascript-model.html), Agentforce Developer Guide. Backs the model_config parameters and their ranges, the subagent-over-agent-over-org precedence, the recommended model list, the technique of running different models in different versions, and the EinsteinHyperClassifier limits.
+
+[^7]: Salesforce, [Agentforce Testing Center](https://help.salesforce.com/s/articleView?id=ai.agent_testing_center.htm&type=5&language=en_US), Salesforce Help. Covers the two test types, the credit cost of a run, and the sandbox requirement because tests can modify CRM data.
+
+[^8]: Salesforce, [Build and Test Observability Tools](https://help.salesforce.com/s/articleView?id=ai.agentforce_observability_build_test_tools.htm&language=en&type=5), Salesforce Help. Carries the scorer tiers used here: default, quality and custom, with each tier's individual scorers.
+
+[^9]: Salesforce, [Test Multi-Agent Orchestration Conversations Before You Deploy in Testing Center](https://help.salesforce.com/s/articleView?id=release-notes.rn_agentforce_testing_multi_agent.htm&language=en_US&release=264&type=5), Winter '27 Release Notes. Backs the orchestrator target, the Agent Handoff scorer, the CSV upload, and the rule that Subagents Assertion and Actions Assertion do not reach connected subagents.
+
+[^10]: Salesforce, [Configure Background Process Models in Agent Script](https://developer.salesforce.com/docs/ai/agentforce/guide/ascript-processor-models.html), Agentforce Developer Guide. Names the four configurable background processes, the default inheritance from the agent or org model, the per-process model_config, the parameter restrictions, and the silent fallback on an invalid value.

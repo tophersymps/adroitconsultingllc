@@ -2,6 +2,31 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "salesforce-agent-model-reroute-2026",
+    "title": "Agentforce Reroutes the Model Under a Running Agent",
+    "excerpt": "Salesforce reroutes requests for a retired model instead of failing them, so a model change reaches production with no deploy and no failed call to alert on.",
+    "category": "Salesforce",
+    "categoryColor": "sf",
+    "categoryGradient": "from-sky to-sky-dark",
+    "date": "December 8, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "10 min read",
+    "featured": false,
+    "tags": [
+      "Salesforce",
+      "Agentforce",
+      "LLM",
+      "Model Deprecation",
+      "Testing",
+      "Agent Script",
+      "Operations"
+    ],
+    "bannerImage": "/banners/salesforce-agent-model-reroute-2026.webp",
+    "ogImage": "/banners/salesforce-agent-model-reroute-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "supabase-cli-v3-target-defaults-2026",
     "title": "Which Database Did Your Deploy Just Write To?",
     "excerpt": "Supabase CLI v3 flipped the default target, added a consent gate, and inverted config precedence. One of the new failure modes still exits 0.",
