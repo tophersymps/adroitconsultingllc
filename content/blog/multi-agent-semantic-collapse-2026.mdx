@@ -1,0 +1,151 @@
+---
+title: "Your Agents Agree More After Every Round"
+slug: multi-agent-semantic-collapse-2026
+excerpt: "A Nature Machine Intelligence study finds multi-model loops vary their wording while converging in meaning, and thirteen fixes failed to stop it."
+category: "AI & Consulting"
+categoryColor: ai
+categoryGradient: "from-amber to-amber-dark"
+date: "December 9, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "10 min read"
+tags: [Multi-Agent Systems, Semantic Collapse, Diversity, Evaluation, Agent Architecture, LLM Engineering]
+bannerImage: "/banners/multi-agent-semantic-collapse-2026.webp"
+ogImage: "/banners/multi-agent-semantic-collapse-2026-og.jpg"
+---
+
+Forty rounds into a critique loop, the drafts stop changing their minds. Every version reads differently: new verbs, a sharper opening, the bullet order shuffled. The same three ideas come back wearing better clothes.
+
+If you have ever sat through a review where the language moved and the position did not, you know the shape. In a multi-agent system it is not a mood or a lazy model. It is measurable, it has a name, and the fixes most teams reach for do not touch it.
+
+On 1 December, Nature Machine Intelligence published a study of what happens when several large language models talk to each other across hundreds of rounds with no retraining.[^1] The short version: the text keeps getting more varied and the meaning keeps getting narrower.
+
+<TLDR>
+
+- Models in a closed conversation diverge in wording and converge in meaning, so unique-word counts and token spend rise while the actual options shrink.
+- Thirteen interventions, from temperature and prompting to personas, activation steering and extra agents, failed to restore semantic diversity.
+- Compare independent runs by output clusters and decision diffs, revise in sequence rather than simultaneously, and feed each round something the model did not write.
+
+</TLDR>
+
+## The wording kept moving. The meaning did not.
+
+Kong, Lai, Piao and Evans ran groups of models from DeepSeek, OpenAI, Microsoft and others, and let each one read the others' last reply before writing its own. Runs lasted between 200 and 1,000 rounds.[^1]
+
+The team measured two different things on every round. Lexical diversity counts distinct words and phrases. Semantic diversity measures how far apart the responses sit in embedding space, which is closer to how far apart the ideas are. The distinction matters because you probably track only the first.
+
+The two curves part company. Cumulative lexical diversity climbs for the whole run, so the models keep finding new ways to say things. Within-run semantic diversity rises a little at the start and then stops, and cross-run semantic diversity, the spread between three independent simulations of the same setup, behaves the same way.[^1]
+
+Your agents sound fresher every round. The set of ideas they can reach gets smaller.
+
+The mechanism is visible in the tokens. By round 200 the survival rate of tail tokens, the rare words that carry specific detail, had dropped to 0.17, while common head tokens stayed near one.[^1] The loop was sanding off the vocabulary that makes one answer distinguishable from another, and keeping the scaffolding your reviewers have already seen.
+
+What does that look like on a dashboard? Requests flat, tokens up, latency flat, error rate zero. The one number that moves is the one almost nobody plots, and every figure a team normally watches looks healthy. That is why this failure arrives in a review as a style note instead of an incident.
+
+The study also checked itself against people. Six Reddit threads on open-ended topics were paired with model continuations of the same length, 20,000 tokens, and the human threads stayed more diverse in both wording and meaning.[^3] This is not a tidy fact about synthetic chatter. It is a gap against what your own reviewers bring to the same question.
+
+So which of your monitors would have caught it? None that count words, tokens or errors. Every one of those improves or holds while the interesting part narrows.
+
+The failure catalogues are no better prepared. MAST, the most systematic annotation of multi-agent failures, sorts 1,642 execution traces into fourteen modes across seven frameworks: step repetition, conversation reset, agents holding information back, premature termination, incomplete verification.[^7] Each of those is a mistake you can point at, and the [structural failure data](/field-notes/multi-agent-failure-structural-2026) maps the same territory.
+
+There is no mode for a conclusion that repeats itself in new words, which is why your incident review can be thorough and still miss this.
+
+![On one run, lexical diversity climbs while semantic diversity flattens and rare tail tokens fall to 17 percent survival by round 200](</diagrams/multi-agent-semantic-collapse-2026/1-two-curves.png>)
+
+## Measure the meaning, not the wording
+
+Three comparisons do the work, and none of them needs the paper's full apparatus. Which one comes first? The cheapest.
+
+First, compare two independent runs on the same brief, not round 40 against round 1 of a single run. One run can look diverse because every round samples new phrasing; independence is exactly what the cross-run measure tests.[^1] Two runs with the same prompt and no shared history are the cheapest honest test you have.
+
+Second, embed the outputs and count distinct clusters instead of distinct words. If you count words, the number keeps rising and tells you nothing. The paper's measures are simple to state: a normalized Vendi score for each window of responses, and the cosine distance between neighbouring windows, which is a formal way of asking whether anything new happened.[^2]
+
+A cluster count that stays flat while the word count rises is the signature, and it is the same signal a reviewer's gut picks up as "these all sound alike". The replication code is public, so the exact computation is not a black box.[^9]
+
+Third, log the decision each agent made rather than the paragraph it wrote, because your logs probably hold the paragraph. Decisions are short, comparable and hard to paraphrase, so convergence shows up in a diff instead of hiding inside a rewrite. If two consecutive rounds produce the same decision with different prose, the prose is noise.
+
+In our own delivery pipeline the decision log and the diff are the artefacts we keep, for this reason. Prose review catches sloppiness. A decision diff catches sameness, and sameness is the failure that survives a clean review.
+
+The measurement is cheap enough to run weekly, and it answers a question [agent evaluation usually skips](/field-notes/agent-eval-infrastructure-2026): not whether the output is good, but whether it is still adding options.
+
+![Four steps: run the same brief twice, embed every output, count clusters, then compare that count with the word count](</diagrams/multi-agent-semantic-collapse-2026/2-measurement.png>)
+
+## Every knob you would reach for has already been tried
+
+The team tested thirteen interventions, spanning decoding parameters, prompt design, agent composition, activation engineering and reinforcement learning.[^1] None reliably restored semantic diversity. The list is worth reading, because it is the list you would work through in order.
+
+Temperature and output budgets change the surface. Removing retrieval memory raised lexical diversity and lowered both semantic measures.[^5]
+
+Instructions to diversify, and a structured coordination prompt, moved lexical numbers for individual models without a consistent semantic gain. Giving each agent a detailed scholar persona, Herbert Simon or Judea Pearl, did not raise diversity over time.[^4] Activation steering and diversity-targeted reinforcement learning moved individual measures without restoring diversity reliably across models and runs, which is the paper's own summary of all thirteen attempts.[^1]
+
+Adding agents does not help. Runs with one, three, five and ten agents show lexical diversity rising with the agent count while semantic diversity does not follow.[^6] Your tenth agent adds more ways to say the same thing, not more things to say.
+
+Periodic noise injection was tested as well, and so were two other orchestration frameworks, AutoGen and AgentSociety. Neither alternative meaningfully mitigated the convergence.[^6] Swapping the orchestration library changes the plumbing, not the dynamics.
+
+Why it happens is the part that matters for design. Each round conditions on the previous round's text, so the model samples from a distribution it has already narrowed.
+
+Autoregressive generation favours what is likely given what came before, and the loop turns "what came before" into a single narrowing history in place of the open world. The paper's mechanistic reading is consistent with an intrinsic property of the model, not a conformity bias you can prompt away.[^1]
+
+That is why tuning fails. Every knob you turn changes which words get sampled, and the words were never the problem. A prompt that asks for variety gets variety of phrasing, because that is what the instruction describes and what the model can see.
+
+Would a larger group, different decoding and firmer instructions fix it? The study tried all three, separately and together, and reported the same shape each time.
+
+![Closed rounds condition on their own output; an open round admits a measurement, document or answer the model did not write](</diagrams/multi-agent-semantic-collapse-2026/3-loop-port.png>)
+
+## Order the revisions, then open the loop
+
+On 4 December, a second study looked at the coordination layer rather than the text.[^8] Shun Cao ran 1,817 organizations of fourteen agents on three resource tasks: threshold provision, congestion and a renewable commons. The models were GPT-6 Luna and DeepSeek V4.1.
+
+Under simultaneous revision with full plan visibility, goal attainment fell below the baseline where agents act in isolation, by 41 percentage points for GPT-6 Luna and 15 for DeepSeek. If your agents revise in parallel off a shared board, you have the setup that produced those numbers. With sequential revision, attainment rose above 97 percent in congestion and the commons.[^8]
+
+That should be uncomfortable if you have ever built a shared plan board and expected the room to coordinate better. In congestion, agents did not scale their corrections to the number of people revising at once, so they overshot together, and a team-total dashboard did not stop it.
+
+In threshold provision, watching others drop out triggered more dropouts, and there the same dashboard helped.[^8] Identical information, opposite effect, because the failure had a different cause.
+
+Visibility is a policy, not a feature. Decide what agents can see, when they may revise, and which failure the setting is meant to prevent. If you cannot name the failure, you are decorating the loop.
+
+Three rules follow. Only the first is directly measured by these papers.
+
+**Revise in order.** One agent updates at a time, with the previous update visible. Simultaneous revision on shared state dropped outcomes below having no visibility at all.[^8]
+
+**Put something the model did not write into every round.** A measurement, a document, a user's answer, a fresh query result. Noise injection is not this: random perturbation without new information changed the surface and left the meaning where it was.[^6] What your loop lacks is input that did not come from it.
+
+**Bound the open-ended part.** If the job needs genuinely new options, do not run it as an open conversation. Generate candidates from independent briefs, each seeded from a different source, then select. A loop is good at converting a plan into an artefact and poor at inventing the plan's alternatives; the first study is the evidence for the second half.[^1]
+
+None of this says multi-agent systems are a mistake. They work when the work decomposes and each agent holds its own evidence.
+
+The failure here is specific: a loop whose only input is its own output, asked to stay interesting. That is a design choice, and you can see it in your architecture diagram before you see it in your logs.
+
+![Parallel revision drops attainment 41 and 15 points below isolation, while ordered revision clears 97 percent on two tasks](</diagrams/multi-agent-semantic-collapse-2026/4-revision-order.png>)
+
+<KeyTakeaways>
+
+- A closed loop of models converges in meaning while its wording diversifies, so the metrics most teams watch stay healthy.
+- Thirteen interventions across decoding, prompting, memory, agent count and frameworks failed to restore semantic diversity.
+- Compare independent runs by embedding clusters and decision diffs, revise sequentially, and give each round input the model did not write.
+
+</KeyTakeaways>
+
+Three things you can do this week:
+
+1. Run the same brief twice, independently, and embed both output sets. Compare cluster counts, then compare them against the word counts. If words rise and clusters do not, you have the signature.
+2. Replace any simultaneous plan-board revision with an ordered queue, one agent at a time, and re-run one task to see whether the outcome moves.
+3. Write down what enters each round from outside the loop. If the list is empty, either add a source or bound the task to conversion instead of invention.
+
+[^1]: Kong, Lai, Piao and Evans, [Multi-large language model systems exhibit robust semantic collapse](https://www.nature.com/articles/s42256-026-01345-2), Nature Machine Intelligence, published 1 December 2026 (DOI 10.1038/s42256-026-01345-2). Source for the 200 to 1,000 round design, the lexical-versus-semantic divergence in Fig. 1, the thirteen interventions and their failure, the intrinsic-property reading, and the Fig. 4 measure showing tail-token survival falling to 0.17 by round 200 while head-token survival stays near one.
+
+[^2]: Nature Machine Intelligence, [Extended Data Fig. 1, underlying per-model trajectories](https://www.nature.com/articles/s42256-026-01345-2/figures/5). Defines the four measures used here: cumulative lexical diversity, within-run semantic diversity, divergence degree as cosine distance between consecutive 10-round intervals, and the normalized Vendi score computed from pairwise cosine similarities of utterance embeddings.
+
+[^3]: Nature Machine Intelligence, [Extended Data Fig. 2, topic-matched human text](https://www.nature.com/articles/s42256-026-01345-2/figures/6). Six Reddit open-ended discussion topics paired with continuations from four model families at a matched 20,000-token budget; human text shows greater lexical and semantic diversity than the model continuations.
+
+[^4]: Nature Machine Intelligence, [Extended Data Fig. 3, prompt-based interventions](https://www.nature.com/articles/s42256-026-01345-2/figures/7). Compares default prompts against explicit diversification instructions, structured coordination rules, and an extended-background condition assigning each model instance a persona drawn from a prominent scholar's biography; neither intervention produced consistent semantic gains.
+
+[^5]: Nature Machine Intelligence, [Extended Data Fig. 4, memory removal and avoidance decoding](https://www.nature.com/articles/s42256-026-01345-2/figures/8). Removing retrieval memory increased lexical diversity while reducing both semantic measures, and history-conditioned avoidance decoding produced no reliable within-run gain.
+
+[^6]: Nature Machine Intelligence, [Extended Data Fig. 5, scaling, noise and alternative frameworks](https://www.nature.com/articles/s42256-026-01345-2/figures/9). One, three, five and ten agent systems, periodic noise injection, and replication in AutoGen and AgentSociety; agent count and noise raise lexical diversity without consistently raising semantic diversity, and neither alternative framework meaningfully mitigates convergence.
+
+[^7]: Ankit Pal, [Why Agents Fail: A Failure-Mode Taxonomy and Containment Framework for Production Multi-Agent Systems](https://www.preprints.org/manuscript/202612.0317), preprint, submitted 30 November 2026. Reports MAST's fourteen failure modes across 1,642 traces from seven frameworks, with category shares, and gives the six-family taxonomy used to crosswalk them.
+
+[^8]: Shun Cao, [Diagnosing Coordination Failures in Multi-Agent LLM Systems: Plan Visibility, Revision Timing, and Task-Specific Remedies](https://arxiv.org/abs/2612.06884), arXiv:2612.06884, submitted 4 December 2026. Source for the 1,817 organizations of fourteen agents, the 41 and 15 percentage point drops under simultaneous revision with full visibility, the above-97-percent attainment under sequential revision in congestion and the commons, and the task-specific mechanisms for each.
+
+[^9]: Kong and Lai, [Code for multi-LLM systems exhibit robust semantic collapse, v1.0.0](https://doi.org/10.5281/zenodo.23374539), Zenodo, 2026. The replication code and fixed version released under an MIT licence; the worked measurement in this article follows its four measures.
