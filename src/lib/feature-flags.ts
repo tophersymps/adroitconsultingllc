@@ -11,6 +11,7 @@ export const FEATURE_FLAGS_TAG = "site-features";
 
 export type FeatureFlagKey =
   | "salesforce_automation_selector"
+  | "workflow_savings_estimator"
   | "seasonal_effects";
 
 export type FeatureFlagCategory = "Tools" | "Site Experience";
@@ -45,6 +46,23 @@ export const FEATURE_FLAG_REGISTRY: readonly FeatureFlagDefinition[] = [
     previewHref: "/tools/automation-selector",
   },
   {
+    key: "workflow_savings_estimator",
+    label: "Workflow Savings Estimator",
+    description:
+      "Interactive workflow automation savings and FTE capacity estimator under Operational Intelligence (hidden by default until enabled).",
+    category: "Tools",
+    defaultEnabled: false,
+    affectedSurfaces: [
+      "Header Services menu",
+      "Mobile nav drawer",
+      "Footer Services links",
+      "Operational Intelligence page",
+      "Site search index",
+      "/tools/workflow-savings-estimator",
+    ],
+    previewHref: "/tools/workflow-savings-estimator",
+  },
+  {
     key: "seasonal_effects",
     label: "Seasonal Effects",
     description:
@@ -61,6 +79,7 @@ export const FEATURE_FLAG_REGISTRY: readonly FeatureFlagDefinition[] = [
 
 export const DEFAULT_FEATURE_FLAGS: FeatureFlagsMap = {
   salesforce_automation_selector: true,
+  workflow_savings_estimator: false,
   seasonal_effects: true,
 };
 

@@ -41,6 +41,7 @@ beforeEach(() => {
   getSiteFeaturesMock.mockReset();
   getSiteFeaturesMock.mockResolvedValue({
     salesforce_automation_selector: true,
+    workflow_savings_estimator: false,
     seasonal_effects: true,
   });
   anonymousClientMock.mockResolvedValue(
@@ -161,12 +162,25 @@ describe("GET /api/search", () => {
   it("excludes /tools/automation-selector when salesforce_automation_selector flag is off", async () => {
     getSiteFeaturesMock.mockResolvedValueOnce({
       salesforce_automation_selector: false,
+      workflow_savings_estimator: false,
       seasonal_effects: true,
     });
     const { body } = await getPayload();
     const hrefs = body.docs.map((d) => d.href);
     expect(hrefs).not.toContain("/tools/automation-selector");
+    expect(hrefs).not.toContain("/tools/workflow-savings-estimator");
     expect(hrefs).toContain("/blueprints/salesforce-agentforce-readiness");
+  });
+
+  it("includes /tools/workflow-savings-estimator when workflow_savings_estimator flag is on", async () => {
+    getSiteFeaturesMock.mockResolvedValueOnce({
+      salesforce_automation_selector: true,
+      workflow_savings_estimator: true,
+      seasonal_effects: true,
+    });
+    const { body } = await getPayload();
+    const hrefs = body.docs.map((d) => d.href);
+    expect(hrefs).toContain("/tools/workflow-savings-estimator");
   });
 
   /**

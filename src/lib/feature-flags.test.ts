@@ -19,6 +19,7 @@ describe("feature-flags registry", () => {
 
   it("validates known feature flag keys and rejects unknown keys", () => {
     expect(isFeatureFlagKey("salesforce_automation_selector")).toBe(true);
+    expect(isFeatureFlagKey("workflow_savings_estimator")).toBe(true);
     expect(isFeatureFlagKey("seasonal_effects")).toBe(true);
     expect(isFeatureFlagKey("unknown_flag")).toBe(false);
     expect(isFeatureFlagKey(null)).toBe(false);
@@ -40,6 +41,7 @@ describe("feature-flags registry", () => {
       ]),
     ).toEqual({
       salesforce_automation_selector: false,
+      workflow_savings_estimator: false,
       seasonal_effects: true,
     });
   });

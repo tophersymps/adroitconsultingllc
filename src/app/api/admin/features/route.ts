@@ -156,7 +156,12 @@ export async function PATCH(req: NextRequest) {
     revalidateTag(FEATURE_FLAGS_TAG, { expire: 0 });
     revalidatePath("/api/features");
     revalidatePath("/api/search");
-    revalidatePath("/tools/automation-selector");
+    revalidatePath("/operational-intelligence");
+    for (const def of FEATURE_FLAG_REGISTRY) {
+      if (def.previewHref) {
+        revalidatePath(def.previewHref);
+      }
+    }
   } catch {
     // Revalidation hooks may throw outside Next.js server runtime (e.g. Vitest).
   }

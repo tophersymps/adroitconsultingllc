@@ -37,9 +37,8 @@ function getServerSnapshot(): FeatureFlagsMap {
 }
 
 function flagsEqual(a: FeatureFlagsMap, b: FeatureFlagsMap): boolean {
-  return (
-    a.salesforce_automation_selector === b.salesforce_automation_selector &&
-    a.seasonal_effects === b.seasonal_effects
+  return (Object.keys(DEFAULT_FEATURE_FLAGS) as FeatureFlagKey[]).every(
+    (key) => a[key] === b[key],
   );
 }
 

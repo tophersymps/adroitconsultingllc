@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { buildMetadata } from "@/lib/seo";
+import FeatureGate from "@/components/FeatureGate";
 import HeroSection from "@/components/Marketing/sections/HeroSection";
 import SectionContainer from "@/components/Marketing/sections/SectionContainer";
 import ServiceModule from "@/components/Marketing/sections/ServiceModule";
@@ -167,6 +169,27 @@ export default function OperationalIntelligence() {
               routine, flag the exceptions, and give your teams the insight to
               act.
             </p>
+            <FeatureGate flag="workflow_savings_estimator">
+              <div className="mt-8 rounded-2xl border border-[var(--border-default)] bg-[var(--surface-card-soft)] p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--accent-band)]">
+                    Interactive Workload Model
+                  </div>
+                  <div className="mt-1 text-base font-bold text-[var(--ink-heading)]">
+                    Workflow Savings &amp; Capacity Estimator
+                  </div>
+                  <p className="mt-1 text-sm text-[var(--ink-muted)]">
+                    Estimate hours reclaimed and realistic savings potential—accounting for exceptions and human review.
+                  </p>
+                </div>
+                <Link
+                  href="/tools/workflow-savings-estimator"
+                  className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-band)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-band-on)] hover:bg-[var(--accent-band-hover)] transition-colors no-underline"
+                >
+                  Open Estimator &rarr;
+                </Link>
+              </div>
+            </FeatureGate>
           </div>
         </ScrollReveal>
       </SectionContainer>

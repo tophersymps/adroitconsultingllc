@@ -26,6 +26,7 @@ export default function Header() {
   const isHome = pathname === "/";
   const { user, isLoading, unavailable } = useAuth();
   const showAutomationSelector = useFeatureEnabled("salesforce_automation_selector");
+  const showSavingsEstimator = useFeatureEnabled("workflow_savings_estimator");
   const [isSigningOut, startTransition] = useTransition();
 
   function handleSignOut() {
@@ -146,6 +147,16 @@ export default function Header() {
                               Salesforce Automation Selector
                             </Link>
                           )}
+                          {s.href === "operational-intelligence" && showSavingsEstimator && (
+                            <Link
+                              href="/tools/workflow-savings-estimator"
+                              aria-current={serviceActive("/tools/workflow-savings-estimator") ? "page" : undefined}
+                              onClick={() => setServicesOpen(false)}
+                              className="ml-3 mb-1 border-l-2 border-[var(--border-subtle)] rounded-r-md pl-3 pr-2 py-1.5 text-[13px] font-medium text-[var(--ink-muted)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] no-underline aria-[current=page]:border-[var(--accent)] aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                            >
+                              Workflow Savings Estimator
+                            </Link>
+                          )}
                         </Fragment>
                       ))}
                       <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -253,6 +264,16 @@ export default function Header() {
                         onClick={() => setMobileOpen(false)}
                       >
                         Salesforce Automation Selector
+                      </Link>
+                    )}
+                    {s.href === "operational-intelligence" && showSavingsEstimator && (
+                      <Link
+                        href="/tools/workflow-savings-estimator"
+                        aria-current={serviceActive("/tools/workflow-savings-estimator") ? "page" : undefined}
+                        className="pl-6 text-[var(--ink-muted)] text-[13px] font-medium py-0.5 no-underline aria-[current=page]:text-[var(--ink-primary)] aria-[current=page]:font-semibold"
+                        onClick={() => setMobileOpen(false)}
+                      >
+                        Workflow Savings Estimator
                       </Link>
                     )}
                   </Fragment>

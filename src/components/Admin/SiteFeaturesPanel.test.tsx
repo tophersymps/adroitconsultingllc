@@ -31,6 +31,7 @@ describe("SiteFeaturesPanel", () => {
           features: INITIAL_ITEMS,
           flags: {
             salesforce_automation_selector: true,
+            workflow_savings_estimator: false,
             seasonal_effects: true,
           },
         }),
@@ -40,12 +41,13 @@ describe("SiteFeaturesPanel", () => {
         json: async () => ({
           ok: true,
           feature: {
-            ...INITIAL_ITEMS[1],
+            ...INITIAL_ITEMS.find((d) => d.key === "seasonal_effects")!,
             enabled: false,
             updatedAt: "2026-12-07T16:40:00.000Z",
           },
           flags: {
             salesforce_automation_selector: true,
+            workflow_savings_estimator: false,
             seasonal_effects: false,
           },
         }),
@@ -88,6 +90,7 @@ describe("SiteFeaturesPanel", () => {
           features: INITIAL_ITEMS,
           flags: {
             salesforce_automation_selector: true,
+            workflow_savings_estimator: false,
             seasonal_effects: true,
           },
         }),

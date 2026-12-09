@@ -123,10 +123,12 @@ describe("/api/admin/features", () => {
     expect(json.ok).toBe(true);
     expect(json.features.map((f) => f.key)).toEqual([
       "salesforce_automation_selector",
+      "workflow_savings_estimator",
       "seasonal_effects",
     ]);
     expect(json.flags).toEqual({
       salesforce_automation_selector: true,
+      workflow_savings_estimator: false,
       seasonal_effects: true,
     });
   });
@@ -187,6 +189,7 @@ describe("/api/admin/features", () => {
     expect(json.feature.enabled).toBe(false);
     expect(json.flags).toEqual({
       salesforce_automation_selector: false,
+      workflow_savings_estimator: false,
       seasonal_effects: true,
     });
 

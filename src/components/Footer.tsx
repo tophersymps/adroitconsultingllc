@@ -73,6 +73,10 @@ export default function Footer() {
                     <FeatureGate key={link.href} flag="salesforce_automation_selector">
                       <FooterLink href={link.href}>{link.label}</FooterLink>
                     </FeatureGate>
+                  ) : link.href === "/tools/workflow-savings-estimator" ? (
+                    <FeatureGate key={link.href} flag="workflow_savings_estimator">
+                      <FooterLink href={link.href}>{link.label}</FooterLink>
+                    </FeatureGate>
                   ) : (
                     <FooterLink key={link.href} href={link.href}>
                       {link.label}
