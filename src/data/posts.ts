@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "multi-agent-semantic-collapse-2026",
+    "title": "Your Agents Agree More After Every Round",
+    "excerpt": "A Nature Machine Intelligence study finds multi-model loops vary their wording while converging in meaning, and thirteen fixes failed to stop it.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 9, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "10 min read",
+    "featured": false,
+    "tags": [
+      "Multi-Agent Systems",
+      "Semantic Collapse",
+      "Diversity",
+      "Evaluation",
+      "Agent Architecture",
+      "LLM Engineering"
+    ],
+    "bannerImage": "/banners/multi-agent-semantic-collapse-2026.webp",
+    "ogImage": "/banners/multi-agent-semantic-collapse-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "salesforce-agent-model-reroute-2026",
     "title": "Agentforce Reroutes the Model Under a Running Agent",
     "excerpt": "Salesforce reroutes requests for a retired model instead of failing them, so a model change reaches production with no deploy and no failed call to alert on.",
