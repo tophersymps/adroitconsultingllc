@@ -27,6 +27,7 @@ export type SiteRoute =
   | ServiceSlug
   | "/blueprints"
   | "/tools/automation-selector"
+  | "/tools/workflow-savings-estimator"
   | "/contact"
   | "/privacy"
   | "/editorial-standards"

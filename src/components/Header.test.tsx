@@ -233,6 +233,9 @@ describe("Header disclosure Escape-close + focus management (t_befe5aac F1)", ()
     expect(
       screen.queryByRole("link", { name: "Salesforce Automation Selector" }),
     ).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Workflow Savings Estimator" }),
+    ).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Toggle menu" }));
     const drawer = screen.getByRole("navigation", { name: "Mobile" });
@@ -241,6 +244,34 @@ describe("Header disclosure Escape-close + focus management (t_befe5aac F1)", ()
         name: "Salesforce Automation Selector",
       }),
     ).toBeNull();
+    expect(
+      within(drawer).queryByRole("link", {
+        name: "Workflow Savings Estimator",
+      }),
+    ).toBeNull();
+    __resetFeatureFlagsCacheForTests();
+  });
+
+  it("shows Workflow Savings Estimator under Operational Intelligence when feature flag is enabled", async () => {
+    setCachedFeatureFlags({
+      ...DEFAULT_FEATURE_FLAGS,
+      workflow_savings_estimator: true,
+    });
+    const user = userEvent.setup();
+    renderHeader();
+
+    const services = screen.getByRole("button", { name: /services/i });
+    services.focus();
+    await user.keyboard("{Enter}");
+    expect(
+      screen.getByRole("link", { name: "Workflow Savings Estimator" }),
+    ).toHaveAttribute("href", "/tools/workflow-savings-estimator");
+
+    await user.click(screen.getByRole("button", { name: "Toggle menu" }));
+    const drawer = screen.getByRole("navigation", { name: "Mobile" });
+    expect(
+      within(drawer).getByRole("link", { name: "Workflow Savings Estimator" }),
+    ).toHaveAttribute("href", "/tools/workflow-savings-estimator");
     __resetFeatureFlagsCacheForTests();
   });
 });

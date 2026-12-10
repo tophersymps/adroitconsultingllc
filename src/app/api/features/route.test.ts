@@ -14,6 +14,7 @@ beforeEach(() => {
   getSiteFeaturesMock.mockReset();
   getSiteFeaturesMock.mockResolvedValue({
     salesforce_automation_selector: true,
+    workflow_savings_estimator: false,
     seasonal_effects: false,
   });
 });
@@ -39,6 +40,7 @@ describe("GET /api/features", () => {
       ok: true,
       features: {
         salesforce_automation_selector: true,
+        workflow_savings_estimator: false,
         seasonal_effects: false,
       },
     });

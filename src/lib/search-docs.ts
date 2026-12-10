@@ -40,6 +40,7 @@ function terms(...parts: (string | undefined | null)[]): string[] {
 
 export interface BuildSearchDocsOptions {
   includeAutomationSelector?: boolean;
+  includeSavingsEstimator?: boolean;
 }
 
 /**
@@ -85,6 +86,7 @@ export function buildSearchDocs(
   );
 
   const includeAutomationSelector = options.includeAutomationSelector !== false;
+  const includeSavingsEstimator = options.includeSavingsEstimator === true;
 
   const blueprintDocs: SearchDoc[] = [
     ...BLUEPRINTS.map((bp) => ({
@@ -118,6 +120,32 @@ export function buildSearchDocs(
               "tool",
               "interactive",
               "heuristic",
+            ),
+          },
+        ]
+      : []),
+    ...(includeSavingsEstimator
+      ? [
+          {
+            type: "tool" as const,
+            title: "Workflow Savings & Capacity Estimator",
+            href: "/tools/workflow-savings-estimator",
+            group: "Tools" as const,
+            snippet: snippet(
+              "Interactive operational model estimating annual workload savings and team hours reclaimed while accounting for exceptions and human review.",
+            ),
+            meta: "Operational Intelligence",
+            terms: terms(
+              "workflow",
+              "savings",
+              "capacity",
+              "estimator",
+              "automation",
+              "operations",
+              "revops",
+              "exceptions",
+              "fte",
+              "tool",
             ),
           },
         ]

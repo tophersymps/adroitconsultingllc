@@ -375,3 +375,36 @@ export function trackBlueprintDiagnosticClick(params: {
     tier: params.tier,
   });
 }
+
+/** A visitor selected a workflow preset inside the Savings & Capacity Estimator. */
+export function trackEstimatorPresetSelect(params: { preset: string }): void {
+  trackEvent("estimator_preset_select", {
+    preset: params.preset,
+  });
+}
+
+/** A visitor copied a shareable scenario URL or executive summary from the Estimator. */
+export function trackEstimatorShareCopy(params: {
+  kind: "link" | "summary";
+  annualSavings: number;
+  hoursReclaimed: number;
+}): void {
+  trackEvent("estimator_share_copy", {
+    kind: params.kind,
+    annual_savings: Math.round(params.annualSavings),
+    hours_reclaimed: Math.round(params.hoursReclaimed),
+  });
+}
+
+/** A visitor clicked through from the Savings Estimator to /contact. */
+export function trackEstimatorContactClick(params: {
+  signal: string;
+  annualSavings: number;
+  hoursReclaimed: number;
+}): void {
+  trackEvent("estimator_contact_click", {
+    signal: params.signal,
+    annual_savings: Math.round(params.annualSavings),
+    hours_reclaimed: Math.round(params.hoursReclaimed),
+  });
+}

@@ -205,5 +205,6 @@ export async function getGuestSearchDocs(): Promise<SearchDoc[]> {
   ]);
   return buildSearchDocs(visibleSeries, {
     includeAutomationSelector: features.salesforce_automation_selector,
+    includeSavingsEstimator: features.workflow_savings_estimator,
   });
 }
