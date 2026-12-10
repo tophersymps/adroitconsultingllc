@@ -2,6 +2,29 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "hermes-agent-v1-olympus-2026",
+    "title": "Hermes Left Beta. Here Is What Actually Changed",
+    "excerpt": "Hermes Agent 1.0.0 is out of beta. The redesign got the headlines; the sentences that matter are about restarts, caches and unattended agents.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 11, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "9 min read",
+    "featured": false,
+    "tags": [
+      "AI Agents",
+      "Hermes Agent",
+      "Release Notes",
+      "Operations",
+      "Prompt Caching"
+    ],
+    "bannerImage": "/banners/hermes-agent-v1-olympus-2026.webp",
+    "ogImage": "/banners/hermes-agent-v1-olympus-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "ingress-nginx-defaults-migration-2026",
     "title": "Ingress Migration: The Defaults Are the Migration",
     "excerpt": "Ingress-NGINX stopped receiving security patches in March. The migration was never the YAML: routing behavior lives in annotations and controller defaults.",
