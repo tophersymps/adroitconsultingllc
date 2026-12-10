@@ -2,6 +2,31 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "ingress-nginx-defaults-migration-2026",
+    "title": "Ingress Migration: The Defaults Are the Migration",
+    "excerpt": "Ingress-NGINX stopped receiving security patches in March. The migration was never the YAML: routing behavior lives in annotations and controller defaults.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 10, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "12 min read",
+    "featured": false,
+    "tags": [
+      "DevOps",
+      "Kubernetes",
+      "Ingress",
+      "Gateway API",
+      "Platform Engineering",
+      "Networking",
+      "Migration"
+    ],
+    "bannerImage": "/banners/ingress-nginx-defaults-migration-2026.webp",
+    "ogImage": "/banners/ingress-nginx-defaults-migration-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "multi-agent-semantic-collapse-2026",
     "title": "Your Agents Agree More After Every Round",
     "excerpt": "A Nature Machine Intelligence study finds multi-model loops vary their wording while converging in meaning, and thirteen fixes failed to stop it.",
