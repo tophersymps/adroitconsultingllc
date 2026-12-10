@@ -25,6 +25,30 @@ export const posts: BlogPost[] = [
     "status": "published"
   },
   {
+    "slug": "ai-construction-site-paperwork-2026",
+    "title": "Where AI Actually Helps on a Construction Site",
+    "excerpt": "Contractors lose about 14 hours a person a week to paperwork and hunting for information. Here are the three jobs AI does well, and the ones it must not touch.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 10, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "10 min read",
+    "featured": false,
+    "tags": [
+      "Construction",
+      "AI Agents",
+      "Field Operations",
+      "Daily Logs",
+      "Submittals",
+      "Document Management"
+    ],
+    "bannerImage": "/banners/ai-construction-site-paperwork-2026.webp",
+    "ogImage": "/banners/ai-construction-site-paperwork-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "ingress-nginx-defaults-migration-2026",
     "title": "Ingress Migration: The Defaults Are the Migration",
     "excerpt": "Ingress-NGINX stopped receiving security patches in March. The migration was never the YAML: routing behavior lives in annotations and controller defaults.",
