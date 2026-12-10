@@ -1,0 +1,88 @@
+---
+title: "Hermes Left Beta. Here Is What Actually Changed"
+slug: hermes-agent-v1-olympus-2026
+excerpt: "Hermes Agent 1.0.0 is out of beta. The redesign got the headlines; the sentences that matter are about restarts, caches and unattended agents."
+category: "AI & Consulting"
+categoryColor: ai
+categoryGradient: "from-amber to-amber-dark"
+date: "December 11, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "9 min read"
+tags: [AI Agents, Hermes Agent, Release Notes, Operations, Prompt Caching]
+bannerImage: "/banners/hermes-agent-v1-olympus-2026.webp"
+ogImage: "/banners/hermes-agent-v1-olympus-2026-og.jpg"
+---
+
+I read the Hermes 1.0 release notes twice, the way I read most release notes, looking for the one sentence that changes my week.
+
+It was not the redesign. The redesign is good and you should look at it after this. Hermes Agent 1.0.0 shipped on 8 December 2026 and the company that builds it stopped calling it a beta.[^1]
+
+The numbers in the release are enormous and mostly beside the point. Roughly 22,110 commits since 0.23.0, about 5,345 merged pull requests, 3,340 issues closed, around 2,300 contributors. Half of those pull requests are plugin catalog entries, and the notes say so themselves, which is the kind of honesty I like in a release page.
+
+**The short version**
+
+- Hermes Agent 1.0.0 is out of beta as of 8 December 2026, with a redesigned Desktop and Webapp and Cloud machines appearing on their own once you sign in.
+- What matters if you run agents for work is operational: start at login, add a channel without a restart, wait for your work before restarting, resume subagents after a crash, manage the prompt cache.
+- A canary build landed two days later, so 1.0 is stable rather than frozen. Read the guards before you move a production agent.
+
+## What leaving beta actually promises
+
+So what does leaving beta actually promise? Not features. It is a claim about what the software does on a bad day, and this release makes that claim in operational sentences that are easy to skim past.
+
+The first one: Hermes now starts at login on new installs, so routines and messaging bots keep working after a reboot without anyone opening the app. You can turn it off in setup or in Settings, and the notes promise that setup will not install a background service you did not ask for. I have run agents that forgot they existed after a restart, and the fix was a calendar reminder, which is not a fix.
+
+The second: add a bot token while Hermes is running and that channel connects within seconds, with no restart.
+
+The third is the one I would have paid for. When an update needs a restart, Hermes keeps answering and restarts once your work is done, instead of stopping mid-task on a timer. The old `hermes update --force` still kills everything at once if that is what you want.
+
+The fourth is quiet. A subagent that died in a crash, a restart or a usage limit can be continued in its own conversation and folder instead of starting over, and `delegation.auto_resume: true` makes that automatic. We wrote about what happens when a pipeline loses a worker mid-run and the rest of the system keeps spending ([multi-agent semantic collapse](/field-notes/multi-agent-semantic-collapse-2026)). Resuming is the cheaper version of that lesson.
+
+Then there is the prompt cache, the only item in the release with a number attached to your bill. Providers charge less for the cached part of a conversation, but the cache expires, and an expired cache means paying full price to send the same context again. Hermes now keeps a cache warm only while that is cheaper than re-sending, compacts an idle chat before its cache runs out, and shows a countdown in the status bar and in `/usage`.
+
+Nous says the caching work supports roughly 15% lower API spend.[^2] I have not measured that on our own account yet, and I will not repeat it as mine until I do. The behaviour is on by default with `prompt_caching.cache_ttl: auto`.
+
+Two smaller things deserve a line each, because they save the same kind of afternoon. `/mcp` now lists every MCP server in one screen, with individual tools you can turn on and off live, a reconnect button, and sign-in for Google, Microsoft Entra and monday.com. Restarted servers reconnect on their own, and a broken one backs off instead of respawning forever, which is the failure mode I have cleaned up by hand more than once.
+
+And a turn Hermes starts on its own, a routine, a wake-up, a background job, now refuses merges, releases and pushes to `main` however the command is spelled. Only an admin can turn on `/yolo`, and only in a private chat. That reads to me like the release admitting what everyone who runs agents already knows: the dangerous turn is the one nobody is watching.
+
+![Table comparing five agent behaviours before and after 1.0: update mid-job, adding a channel, a subagent crash, the prompt cache, and unattended turns](</diagrams/hermes-agent-v1-olympus-2026/1-operational-changes.png>)
+
+## How to check your agent before you upgrade
+
+Four checks, in the order I would run them. None of them appear in the highlight reel, and each one is a reason a migration goes badly.
+
+Start with a job longer than a coffee, and trigger an update while it runs. The polite restart is the headline change for anyone with scheduled work, and it changes timing rather than eliminating it. If your routine assumes a hard restart window, that assumption just became wrong, and you want to find out on a test box rather than at 2am.
+
+Then measure the cache for a week before you trust the 15%. Take `/usage` from one normal week and one upgraded week, and compare the two. Your traffic pattern decides whether a warm cache saves money or simply keeps a conversation alive longer than it should. We have written about prefix reuse and why cache-aware routing changes the bill ([cache-aware routing](/field-notes/kv-cache-aware-routing-prefix-reuse-2026)), and the same arithmetic applies here.
+
+Next, decide about remote desktop access on purpose. A Cloud or SSH agent can now run terminal commands and edit files on the computer where Desktop is open, which is both useful and a large permission. It is off by default. When you turn it on, choose Ask every time before you choose Always allow, and note that dangerous-command approvals still apply and API keys are stripped from what it runs.
+
+Finally, check the plugins before you check the agent. The catalog went from 1,051 entries to 2,918, and the Verified tier from 9 to 20. A plugin written against 0.22 is not automatically broken by 1.0, but nobody has automatically tested it either, and the release promises plugin authors a warning when a core change breaks them, not a guarantee.
+
+There is one more migration path worth knowing about, because it is the one people get wrong. Settings, Backup and Transfer can save a whole agent to a single file, move it onto a Cloud machine in two clicks, and undo the move. On a headless server, `hermes cloud transfer` does the same over SSH. Moving an agent is not the same as copying a folder, so I would export, move, and run one real job on the other side before I deleted anything.
+
+![Four upgrade checks in cards: a long job run across a restart, a week of cache cost, remote desktop permission, and plugin reality rather than version numbers](</diagrams/hermes-agent-v1-olympus-2026/2-four-checks.png>)
+
+What breaks on the day you upgrade? Usually not the agent. It is the job that assumed a restart window, the plugin nobody re-tested, and the cache that expires on a schedule you never looked at.
+
+One more thing I noticed, because it is the kind of thing I look for. The 1.0 release was published with two test suites waived, and the note names both and says why: a core Gemini end-to-end test expected a provider that had moved into the Google plugin, and a Windows x64 update harness read an empty folder after a successful relaunch. Both were signed off with the product path verified. I read that as a company being straight about a large migration, not as a siren, but it tells you what kind of release this is.
+
+## The part that is still moving
+
+Is the line frozen? It is not. Two days after 1.0, a canary build shipped.[^3] The 1.0.0 tag is stable, the canary is where the next week of fixes lands, and if you need to know which one you are running, read the version string rather than the installer.
+
+![Timeline from the 1 December patch to the 10 December canary, with panels contrasting a pinned stable tag against a followed canary line](</diagrams/hermes-agent-v1-olympus-2026/3-release-window.png>)
+
+The rest of the release is ecosystem arithmetic. Nearly three times as many plugins, a Verified tier that more than doubled, new frontier models in the pickers, an in-app browser that can fill a saved login without showing the model your password. All of it is real. None of it answers the question you actually have this week.
+
+Should you move the whole fleet on Thursday? No. Take one agent that nobody depends on, upgrade it on a Thursday, and run a long job across the restart. Watch the cache countdown for a week while the old install sits there as a way back. Then decide about the fleet.
+
+Here is what I could not verify. I read the release notes, the commit summary, the day-after canary and the announcement posts. I did not migrate a production fleet, and I did not run the cache for a week, so the 15% is Nous's number and not mine. Perry would have cut this paragraph. I kept it because a reporter who does not tell you where he stopped is writing advertising.
+
+Out of beta is a statement about the software. The mileage is still yours.
+
+[^1]: Nous Research, "Hermes Agent v1.0.0, The Olympus Release", 8 December 2026. Out of beta; ~22,110 commits and ~5,345 merged PRs since v0.23.0, about half of them plugin catalog entries; ~3,340 issues closed; ~2,300 contributors; test suites waived at publish with reasons named; starts at login, live channel add, restart after work completes, subagent resume, self-managing prompt cache; plugin catalog 1,051 to 2,918 entries and Verified tier 9 to 20. [github.com](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0)
+[^2]: Nous Research, "We're officially out of beta: Hermes Agent 1.0.0 is here", 8 December 2026. States multi-machine group chats, prompt caching optimisations for roughly 15% lower API spend, permissioned desktop access for remote and Cloud agents, local-to-cloud migration and installer bundles for roughly 50x faster updates. [x.com](https://x.com/NousResearch/status/2130395444509323555)
+[^3]: Nous Research, Hermes Agent canary release `canary.20261210T065530Z-v1.0.0`, 10 December 2026. [github.com](https://github.com/NousResearch/hermes-agent/releases)
+[^4]: Nous Research, Hermes Agent news index, including the 9 December 2026 Desktop and Webapp announcement. [hermes-ai.net](https://hermes-ai.net/news/hermes-agent/)

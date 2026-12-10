@@ -2,6 +2,157 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### Admin Site Features Console and Feature Flags
+
+**What** - Added `public.site_features` (`supabase/migrations/neon/012_site_features.sql`) with server-side caching (`src/lib/feature-flags-server.ts`), public cached `GET /api/features`, admin-only `GET / PATCH /api/admin/features`, and a new **Site Features** page (`/admin/features`) under `AdminShell`. Wired two initial toggles: `salesforce_automation_selector` (Header dropdown, Mobile drawer, Footer Services, `GET /api/search`, and 404 gate on `/tools/automation-selector`) and `seasonal_effects` (`SeasonalEffects` canvas and `SeasonalToggle` in Footer and `/settings`).
+
+**Why** - Allows administrators to enable or hide individual site tools and ambient seasonal animations directly from `/admin/features` with audit logging (`feature.toggle`) and immediate cache revalidation, without a code deploy.
+
+**Verified** - Applied and verified `012_site_features.sql` on Neon branch `dev-admin-ux` (`rowsecurity = true`, 0 client policies, 2 seeded rows); ran Vitest unit/route/component suites, `npx next typegen`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
+
+**Known Issues** - None. Requires applying `supabase/migrations/neon/012_site_features.sql` to `production` at deploy time.
+
+### Added
+- Launched the interactive "Flow vs. Apex vs. Agentforce?" Architecture Selector (`/tools/automation-selector`): eight constraints across seven routed patterns (Record-Triggered Flow, Schedule-Triggered Flow, Flow Approval Processes, Flow + Invocable Apex, Apex Queueable, Apex Batch, AI-Assisted) with an explicit entry-point statement, commit lane and engine, external boundary modifier, maintainer and object-density guidance, licensing caveats, versioned (`?v=2`) shareable URLs, a dynamic OpenGraph card and a pre-filled `/contact` handoff.
+- Surfaced "Salesforce Automation Selector" nested under Salesforce Platform Strategy in the Header Services dropdown, mobile drawer, Footer Services column, and `/api/search` index under its own `tool` result type.
+
+### Changed
+- Commit semantics follow the platform: an all-or-nothing commit stays declarative because an Apex transaction and a flow interview are atomic by default, while partial success with retry is the only branch that needs Apex (`Database.insert(records, false)` or a savepoint rollback) plus an External ID idempotency key.
+- Middleware is a boundary modifier rather than a dead-end bucket, so an iPaaS answer keeps the Salesforce-side pattern and never drops the approval layer.
+- Object density owns the entry-point decision: an object whose Apex trigger handler already fires on the save gets work invoked by that handler, never a competing record-triggered entry point.
+- An org without an Agentforce entitlement gets a deterministic route instead of an AI recommendation that demands the SKU.
+- Approval step work is executable inside an approval step: an autolaunched or screen flow, with heavy volume offloaded asynchronously, never a scheduled flow.
+- Every selector question is a native radiogroup labelled by its question text, the live region announces progress and the result headline only, and Back and Forward restore the shared result.
+
+### Fixed
+- The share URL, bucket distribution and invariant suite now pin routing separately from disclosure copy, so a copy edit cannot mask a routing regression.
+
+### Polish Contact Picklists and Add Static Process Sidebar
+
+**What** - Styled the `Service Interest` and `Project Timeline` `<select>` controls on `/contact` cleanly (`appearance-none`, single-line layout, custom chevron) and paired the form with a static, commitment-free "What happens after you reach out" and "Prefer direct outreach?" sidebar alongside a `/blueprints` link.
+
+**Why** - Improves dropdown legibility on `/contact` and clarifies how inquiries are handled without premature fixed-week or deliverable anchoring.
+
+**Verified** - Ran `npx vitest run src/app/contact/page.test.tsx src/lib/contact-notifications.test.ts`, `npx next typegen`, `npx tsc --noEmit`, `npm run lint`, and `npm run build` (`/contact` remains statically rendered `○`).
+
+**Known Issues** - None.
+
+### Added
+- Upgraded `BlueprintCallout` across Field Notes posts with `categoryColor` fallback matching, direct PDF download links, public companion Atlas track bridges, and `blueprint_bridge_click` conversion tracking (`BlueprintCalloutActions`).
+
+### Added
+- Added `ProfileLearnerHub` on `/profile` displaying Field Notes read, Atlas lessons completed, average best quiz score, and "Continue Where You Left Off" resume cards.
+- Added kind filter tabs (`All`, `Field Notes`, `Atlas Lessons`) and empty-state browse links to `SavedReadingList`.
+
+### Route Seasonal Effects Around Main Reading Content
+
+**What** - Added spatial masking (`src/lib/seasonal-mask.ts`) inside `SeasonalEffects` and lowered the overlay layer from `z-40` to `z-30` (below header and sticky audio player). Marked hero regions with `data-seasonal-hero="true"` and main reading/card/form containers with `data-seasonal-mask="true"` across marketing sections, Field Notes, and Atlas pages.
+
+**Why** - Keeps snowfall, petals, and leaves visible over top of hero bands and along page gutters while smoothly fading particles out across main reading columns, forms, and card grids so reading stays distraction-free.
+
+**Verified** - Ran `vitest`, `npx next typegen`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
+
+**Known Issues** - None.
+
+### Architecture Selector: round-3.6 platform-capability corrections
+
+**What**
+
+- An approval step's callout no longer claims the after-save Run Asynchronously path. `flow-async-path` is only ever assigned to the Flow Approval Processes bucket, whose step work is an autolaunched flow running in the orchestration's own background transaction. The card now says Run Asynchronously is not available on an autolaunched flow and names the two real options: call out directly from the step, or enqueue from it. The offload named follows the step's own work bucket, so a tens-of-thousands approval run reads "enqueues a Batch job from the step" rather than a Queueable.
+- The record-triggered summary drops "When an external callout is involved, it runs on the flow's asynchronous path." `needs-response` never routes to the record-triggered bucket, so the sentence described a branch the card cannot be shown on. The record-triggered Run Asynchronously mention in the maintainer guidance (Apex Queueable rows) is correct and stays.
+- `Database.setSavepoint()` is no longer described as unavailable inside batch. Each `execute()` scope is its own transaction, so a savepoint works inside the chunk, counts as a DML statement in that scope, and rolls back that chunk only; it cannot span chunks, and it cannot be set before a callout in the same chunk. Both the Apex Batch watch-out and the partial-success `batchTransactionWarning` say this.
+- Batch Apex is no longer described as retrying a failed chunk. The platform re-runs `execute` scopes only in specific circumstances (a batch interrupted by service maintenance is rolled back and restarted, which is why callouts must be idempotent); a chunk that fails on an unhandled error is not queued for retry. The chunk modifier and the batch callout watch-out now name `Database.RaisesPlatformEvents` (BatchApexErrorEvent) or an error log plus an External ID replay.
+- A cadence sweep over existing records is a Schedule-Triggered Flow, not a Scheduled Path. The flow-scheduled entry-point detail no longer tells a thousands-per-run prospect to add a scheduled path to the existing flow: a Scheduled Path fires offset from a specific record event and cannot sweep existing records, while a Schedule-Triggered Flow runs on a cadence and adds no record-triggered entry point on save.
+- Two terminology fixes: the existing-handler detail launches the autolaunched approval flow directly (a flow interview or an invocable action) instead of a classic `Approval.ProcessSubmitRequest` submit-for-approval call, and "record-triggered agent topic" is replaced everywhere by "a record-triggered flow that invokes an agent action", because a record save cannot invoke an agent topic.
+
+**Why**
+
+An external Principal Architect pass on `b924f6d1` found five platform-capability errors in the recommendation copy (PR #527 round 3.6). All five were verified against Salesforce documentation before the brief was written; these are copy, constant and one modifier-argument fixes, not a routing redesign. Routing, bucket band, `maintainer` neutrality and the `?v=2` codec are unchanged.
+
+**Verified**
+
+- Five new guard assertions run over all 5,832 rows: no Flow Approval Processes row prescribes Run Asynchronously; no row claims `setSavepoint` is unavailable inside batch; no row says a failed chunk "retries with its chunk" or "replays with that chunk"; no Apex Batch row claims an automatic retry of a failed chunk; no row says "record-triggered agent topic".
+- Each guard was proved to bite by reintroducing the exact retired claim, watching the named test fail (R3.6 for four of them, F7 for the scheduled-path claim and F6 for the submit-for-approval handoff), and restoring the file byte-identically.
+- `npx vitest run src/lib/automation-selector.test.ts src/components/Tools/AutomationSelector.test.tsx`, `npx tsc --noEmit`, `npm run lint` and `npm run build` all green.
+
+**Known issues**
+
+- The Schedule Flow template summary still offers "a scheduled path on the existing record-triggered flow" as an alternative to a scheduled flow. That sentence is the same class of claim as correction 4 but sits outside the places the brief enumerated; it is left untouched for the reviewer to route, and no guard covers it.
+- Of the 270 `flow-async-path` rows, 90 carry Batch Apex step work (a tens-of-thousands approval run). The briefed string named a Queueable enqueue for all of them, so the modifier's last clause is step-aware; those 90 rows read "enqueues a Batch job from the step".
+- The em dashes in the two savepoint strings and the batch-chunk modifier were rendered as a colon or a comma: the existing copy invariant forbids em dashes in anything the card prints, and the brief requires every existing invariant to hold.
+
+### Architecture Selector: finish the flow-scheduled card (round 3.7)
+
+**What**
+
+- The Flow + Scheduled pattern is now titled "Schedule-Triggered Flow" instead of "Scheduled Flow or Scheduled Path", and its summary describes the real mechanism: a cadence-triggered flow whose query returns records that are each processed in their own interview and commit on their own, with the documented ceiling of 250,000 interviews per 24 hours or 200 per user licence, whichever is greater. The "or a scheduled path on the existing record-triggered flow" clause is gone.
+- The remaining statements on that card now agree with the correction, scoped by bucket so no other pattern's copy moves:
+  - `entryPointLabel` reads "No record-triggered entry point added" on all 360 flow-scheduled rows. The `EntryPointStatementId` is deliberately unchanged because it is the routing signature; only the printed sentence moved.
+  - `densityGuidance` on the flows-only rows no longer says "Extend the existing flow". It says record-triggered flows exist, to leave them alone, and that a cadence sweep belongs in a Schedule-Triggered Flow, which adds no record-triggered entry point on save.
+  - The `density=flows-only` why-bullet reads "Existing record-triggered flows are left untouched; the sweep runs on its own schedule." instead of "extended rather than duplicated".
+  - `commitEngineLabel` reads "Schedule-Triggered Flow DML (no Apex in the commit path)" instead of naming a record-triggered flow on a schedule-triggered card.
+  - `entryPointDetail` keeps naming the Scheduled Path, because it names it in order to deny it for a cadence sweep.
+- S2: the "All-or-nothing is the default transaction behaviour, so the commit needs no extra rollback handling" why-bullet is suppressed when the commit engine is `apex-batch` (972 rows). Those cards already carry the warning that a batch run is never one transaction, so the two no longer argue. The bullet still prints on all 1,944 single-transaction all-or-nothing rows.
+- S3: batch step work drops the commit-lane parenthetical, so "Autolaunched step flow that enqueues a Batch job for the volume" no longer prints "(single transaction)" or "(Apex partial-commit)" next to a chunked commit (360 rows).
+- S4: the approval-step external modifier states the real transaction split. A background step runs in its own transaction when it runs asynchronously (a Wait element forces that) and in the orchestration run's transaction when it does not, which is why callouts and DML belong in separate steps. Run Asynchronously is described as "not a property of an autolaunched flow", and the step "calls out from its own step" rather than "calls out directly", which had dropped the DML-order caveat.
+- S5: the partial-success commit guidance says "a savepoint set **after** that insert lets a later failing step roll back without discarding rows that already committed". The previous sentence was only true if the savepoint followed the partial insert and never said so (2,916 rows).
+- S6: the Flow Approval Processes licence line adds "and do not consume automation credits or orchestration runs", the documented fact that closes the orchestration add-on question (3,888 rows).
+- S8: the existing-handler detail names the documented launch surfaces for an autolaunched approval flow ("the Request an Approval action, Apex, REST API, or a custom button/link") instead of the runtime phrase "a flow interview or an invocable action" (1,152 rows).
+- S7: guards pin the prescriptions, not the tokens, and the round-3.6 families are strengthened. The S1 guard scans every printed field of all 360 flow-scheduled rows and then the whole card minus the entry-point detail that names the Scheduled Path only to deny it; a new component test asserts the same copy reaches the rendered DOM. The two round-3.6 capability guards no longer match single retired strings: savepoint claims are caught by a pattern family (`no savepoint support`, `doesn't support savepoints`, `savepoints are unavailable`) and a retry claim anywhere in the card has to be negated immediately before it, so "the platform re-queues the chunk" or "auto retries" fail while "there is no automatic retry of a failed chunk" passes. No card other than flow-scheduled may name a Scheduled Path or a Schedule-Triggered Flow at all, so the mechanism cannot reappear on the wrong pattern. 9 mutations (8 engine, 1 rendered title) each kill their named test, and the engine restores byte-identically.
+
+**Why**
+
+Round 3.6 corrected external finding #4 in exactly one string (`resolveEntryPointDetail`) and left the rest of the card saying the opposite, so the flow-scheduled card contradicted itself on 180 of its 360 rows and still sold a Scheduled Path as the sweep mechanism on all 360. A Scheduled Path is record-triggered and fires offset from a specific record event, so it cannot sweep rows that never re-fire the flow; a Schedule-Triggered Flow triggers on a date and time and runs through many records at once. The round-3.6 final sign-off blocked the PR on this one change; S2 to S8 were its same-commit, non-blocking findings.
+
+**Verified**
+
+- `npx vitest run src/lib/automation-selector.test.ts src/components/Tools/AutomationSelector.test.tsx`: 27 passed (2 files).
+- Full repo suite: 246 files / 2,285 tests passed (2,282 before this change, plus the 3 new invariant tests).
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` all exit 0; `/tools/automation-selector` prerenders static and its opengraph-image route is present.
+- All 5,832 combinations re-enumerated before and after: bucket distribution unchanged (batch 1,584 / AI 1,296 / approval 1,080 / queueable 792 / record-triggered 360 / invocable 360 / scheduled 360), routing flips `maintainer` 0, `commitSemantics` / `runSize` / `external` / `humanDecision` 5,832 each, `density` 3,456, `modality` and `aiEntitlement` 2,592 each. No routing movement.
+- Mutation sweep: 12 mutations (one per correction), 12 killed by the named test, engine `sha256 dcb43abb4c39c92d4a70095b83913fa64c9c77e05a6a5ce42bb9a10950dca69d` identical before and after.
+
+**Known Issues**
+
+- `entryPoint.id` still returns `extends-existing-handler` on the 180 flow-scheduled flows-only rows while the printed label says no record-triggered entry point is added. That is deliberate: the id is the routing signature, and changing it would move the `density` flip count. The divergence is documented in the F7 test.
+- The badge on the flow-scheduled card still reads "Scheduled entry point", which remains true for a schedule-triggered flow and was outside the briefed change list.
+- The summary keeps the phrase "flow interview" because it describes how a schedule-triggered flow processes each record; round 3's ban was on "flow interview" as a launch surface, which S8 fixed.
+- The R3.6 guards now cover the five earlier capability claims by pattern family rather than by exact string, so a rephrase is caught. What they still cannot catch is a claim in a NEW category (a capability nobody has listed yet); that needs a fresh review, not another regex.
+- The flow-scheduled card's `density=none` rows (180) keep the generic "The object has no automation yet, so one entry point can be chosen deliberately." object-density line. It does not prescribe a record-triggered entry point and the entry-point box below it says none is added, so the briefed change list left it alone; a future copy pass may want to name the schedule explicitly there too.
+- On the 180 flow-scheduled rows with `commitSemantics=partial-success-and-retry`, the commit engine is invocable Apex and the label reads "Invocable Apex method called from the entry point", while the entry-point label says no record-triggered entry point is added. The engine is called from the schedule, not from a record save, so the statement is true, but the words "entry point" next to "no record-triggered entry point added" are worth a decision by the reviewer: either leave them (the schedule is the entry point) or give the flow-scheduled card its own invocable-engine label. Not changed here because it is outside the briefed strings.
+- Not verified here and unchanged by this diff: visual QA at 360/768/1280 px, the live-region announcement with the longer modifier paragraphs, analytics events, prerender cache invalidation on deploy, and the OG social preview.
+
+### Architecture Selector: round-3.5 route and copy corrections
+
+**What**
+
+- A tens-of-thousands-per-run volume now routes to Apex Batch whatever else is true, including when the run also waits on an external response. A Queueable is a single async transaction (up to 10,000 DML rows, 120 seconds cumulative, no savepoints) and cannot hold a 10k+ run, so the previous route sent 396 combinations to a job that would fail. Those rows now carry a callout-specific external modifier and a failure-mode note: Batch Apex allows callouts, and the chunk is the transaction and the retry unit.
+- The record-triggered fallback for unstructured or conversational input with no AI entitlement describes itself: deterministic extraction with unmatched items routed to review, instead of the "Structured CRM fields" summary that contradicted the answer. The denied-constraint scan now covers the modality answer, so a non-structured card can never print structured-field copy.
+- The maintainer answer routes nothing. The admin escape that flipped 240 rows from Apex Queueable to Record-Triggered Flow is gone, the routed pattern stays Apex Queueable, and the admin alternative is printed on the card as a modifier line. The invariant suite now requires zero routing flips for a declared modifier input.
+- An approval modifier on a non-approval bucket names the launching surface: the orchestration starts from the same record ahead of the automated work, or is autolaunched and adds no record-triggered entry point.
+- The middleware boundary contract drops the impossible "record lock while the process is open" (Salesforce record locks are transaction-scoped) in favour of a status or lock field, or an approval Lock Record step, and gains the CDC and Platform Event delivery-entitlement caveat.
+- The existing-handler entry point no longer asserts an undocumented Apex-to-approval-orchestration interview path; it names an autolaunched flow or invocable action where the release supports it, with a submit-for-approval call as the fallback.
+- A scheduled flow on an object that already carries record-triggered flows is described as a scheduled path on the existing flow, not a second scheduled flow.
+- The bucket band widens from 5-25% to 5-30%, deliberately, to accommodate the corrected Batch route (27.16%) rather than distorting the route to satisfy the old ceiling.
+
+**Why**
+
+Round 3 of the architecture review (PR #527) signed off rounds 1 and 2 and blocked on the 10k+ Queueable route, with six further corrections flagged in the same pass. Every number in the review was recomputed here after the change; the distribution, routing-flip counts and per-question load-bearing table are in the task handoff.
+
+**Verified**
+
+- `npx vitest run src/lib/automation-selector.test.ts src/components/Tools/AutomationSelector.test.tsx`: 23 passed (2 files), 18 in the invariant suite.
+- `npx tsc --noEmit`: exit 0. `npm run lint`: exit 0. `npm run build`: exit 0, `/tools/automation-selector` prerendered static.
+- Eleven mutations applied to the engine one at a time: 11/11 kill their named test, and the engine restores byte-identical.
+- Live check against a production build on a local port: the Batch card prints the chunk callout modifier and the callout failure mode, the no-entitlement fallback prints the deterministic extraction copy, the approval modifier prints the placement line, and the boundary row prints the lock-field and delivery-entitlement wording.
+
+**Known Issues**
+
+- The bucketed approval placement line lands on 2,808 rows; 1,494 of them also print "no record-triggered entry point added", which is now reconciled by the placement sentence rather than by changing the entry-point statement (entry points are owned by the density answer and were signed off).
+- The AI proposal lane is still suppressed by a batch or Queueable commit (round-3 section 5 calls this an aesthetic seam, not a defect, and asked for no change).
+
+
+
 ### Added
 - Added `AudioChapter`, `formatChapterTime`, `extractAudioChapters`, and `activeChapterIndex` helpers in `src/lib/audio-scroll.ts`.
 - Added collapsible `Chapters (N)` navigation inside `AudioPlayer` that syncs the highlighted section during playback and jumps audio + smooth-scrolls to any H2/H3 section on click.

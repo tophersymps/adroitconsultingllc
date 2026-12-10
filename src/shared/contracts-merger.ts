@@ -30,6 +30,7 @@ export type SiteRoute =
   | "/tools/workflow-savings-estimator"
   | "/contact"
   | "/privacy"
+  | "/editorial-standards"
   | "/field-notes"
   | "/field-notes/categories"
   | "/tags"

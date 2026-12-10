@@ -1,0 +1,206 @@
+---
+title: "Ingress Migration: The Defaults Are the Migration"
+slug: ingress-nginx-defaults-migration-2026
+excerpt: "Ingress-NGINX stopped receiving security patches in March. The migration was never the YAML: routing behavior lives in annotations and controller defaults."
+category: "AI & Consulting"
+categoryColor: ai
+categoryGradient: "from-amber to-amber-dark"
+date: "December 10, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "12 min read"
+tags: [DevOps, Kubernetes, Ingress, Gateway API, Platform Engineering, Networking, Migration]
+bannerImage: "/banners/ingress-nginx-defaults-migration-2026.webp"
+ogImage: "/banners/ingress-nginx-defaults-migration-2026-og.jpg"
+---
+
+Your ingress controller has not received a security patch since March. The pods are healthy, the routes answer, and nothing on the dashboard is red. That is the part worth worrying about.
+
+Ingress-NGINX was one of the most widely deployed controllers in the Kubernetes ecosystem, bundled into hosted platforms and installed by hand in more clusters than anyone counted. On 24 March 2026 the project was retired. Your Deployment did not disappear, the Helm chart still installs, and every existing route keeps serving. What stopped is the patching.
+
+<TLDR>
+
+- Ingress-NGINX stopped receiving releases, bug fixes and security patches on 24 March 2026, and existing deployments keep serving traffic.
+- The migration is not a YAML translation: routing behavior lives in annotations and controller defaults, and both change when the controller does.
+- Inventory the behavior, translate with ingress2gateway, run both controllers side by side, then shift traffic after four assertions.
+
+</TLDR>
+
+## What retired, and what only looks retired
+
+The announcement came in November 2025. Best-effort maintenance ran until March 2026, and the final release, v1.15.1, shipped on 19 March. The project was retired on 24 March. Since then there have been no releases, no bug fixes, and no updates for security vulnerabilities found in the controller or its dependencies.[^1][^2][^3]
+
+The reason is maintenance, not technology. For years the project had one or two people working on it after hours and on weekends. The flexibility that made it popular, including annotations that let you inject arbitrary configuration, turned into an attack surface nobody had the people to defend.[^1]
+
+Your installation is not broken. The repositories were made read-only, and the charts and images remain available, so a cluster can keep pulling the last release indefinitely.[^1] That is exactly the trap. A front door that still opens is not the same as a front door that still gets locks.
+
+None of that makes the controller exploitable today. A retired binary is not automatically a vulnerable one; it is a binary whose next vulnerability will not be fixed. That difference changes how you schedule the work. This is not a 2am emergency. It is a project with a deadline you no longer control, and the only real mistake is letting another quarter pass while the front door stays on the old release.
+
+The Ingress API itself is fine. It has been generally available since Kubernetes 1.19, and the Gateway API project has no plans to deprecate it.[^9] This is not an API removal story. It is a controller story, and it arrives with a second clock. Service `externalIPs` was deprecated in Kubernetes 1.36, with kube-proxy support disabled at the earliest in 1.40 and removed at the earliest in 1.43. The field enabled CVE-2020-8554, a man-in-the-middle attack on cluster traffic.[^7]
+
+Meanwhile Gateway API has become the layer the project keeps extending. Its v1.6 release moved raw TCP and UDP routing to stable `v1`, so "Ingress for HTTP, NodePort for the rest" has a successor too.[^6]
+
+So if your team is touching the front door this quarter anyway, the question is not whether the old controller still works. It does. The question is which controller and which API you want to be standing on when the next CVE lands.
+
+![The front door's calendar: retirement announced November 2025, final release 19 March 2026, retired 24 March, while Service networking keeps moving](</diagrams/ingress-nginx-defaults-migration-2026/1-retirement-timeline.png>)
+
+## Migrate the behavior, not the YAML
+
+Open one of your Ingress resources and read the spec. You will find a host, a few paths, a backend service, maybe a TLS secret. That is the whole schema. Everything that makes the route behave the way your application expects lives somewhere else: in annotations, in ConfigMap keys, and in the controller's defaults. They are opaque strings with no schema validation, which is why one Ingress can carry dozens of them.[^5][^3]
+
+That matters because a translation that preserves every line of YAML can still change which requests reach your service. SIG Network documented five of these behaviors in February, and each one is a production outage wearing a clean diff.[^4]
+
+**Regex is not regex.** In Ingress-NGINX, a path under `use-regex: "true"` is a case-insensitive prefix match. A rule written as `/[A-Z]{3}` also routes `/uuid`, because `uuid` starts with three letters and case does not count. Popular Gateway API implementations run a full, case-sensitive match by default, so the same rule, faithfully translated, sends those requests to a 404.[^4]
+
+**The annotation is contagious.** `use-regex` applies to every path on that host across every Ingress-NGINX Ingress, including paths marked `Exact`. A typo of `/Header` will match `/headers` on the same host. Gateway API does not reinterpret `Exact` and `Prefix` matches as regex, so the typo becomes a 404 instead of a lucky hit.[^4]
+
+**Rewrite implies regex.** Adding `rewrite-target` silently turns on regex matching for the whole host, with the same prefix and case rules. A migration that maps the rewrite to a URLRewrite filter keeps the rewrite and drops the side effect.[^4]
+
+**Trailing slashes redirect.** A path of `/my-path/` answers a request for `/my-path` with a 301 to the slash version. Conformant Gateway API implementations do not add redirects you did not ask for, so clients that depended on that redirect get a 404.[^4]
+
+If you have ever chased a 404 that only appears for lowercase URLs, you already know the shape. The route table looked right. The match semantics were different.
+
+Which of those behaviors does your cluster rely on? You can find most of it before you translate anything. Dump the annotations on every Ingress, read the controller ConfigMap, and list the values you did not set yourself, because the defaults are the part nobody wrote down. Then ask which of them your clients can actually observe: a redirect, a body limit, a timeout, a stream.
+
+The lesson generalizes. Your ingress controller is part of your application's contract with its clients, and the contract includes match rules, redirects, body limits and timeouts. None of those live in the file a reviewer reads.
+
+![Where the behavior lives: the Ingress spec holds host, path and TLS, while annotations and ConfigMap entries carry the rewrites, limits and timeouts that move](</diagrams/ingress-nginx-defaults-migration-2026/2-behavior-map.png>)
+
+## A new controller brings defaults you never set
+
+The fastest migration is to another Ingress controller. NGINX publishes a maintained one, with a migration guide covering more than 130 annotation mappings, and it keeps the Ingress API you already use.[^3] That is a legitimate choice, and for a small routing surface it is often the right one.
+
+It is not a drop-in, though. A setting you never configured still changes if the two controllers default it differently, and the guide lists the ones that bite:[^3]
+
+- **Response buffering** is off in Ingress-NGINX and on in the new controller. Server-sent events and streamed responses arrive in chunks, or seem to hang.
+- **HTTP/2** is on in the old controller and off in the new one. gRPC stops working until you turn it back on.
+- **HSTS** is on in the old controller and off in the new one. Browsers quietly stop receiving `Strict-Transport-Security`.
+- **Upstream keepalive connections** drop from a pool of 320 to zero, so every request opens a new connection to the pod.
+- **Snippets** are rejected unless you enable them, and directives from modules the community image bundled, such as `more_set_headers` or Lua, do not exist in the new image. The configuration reload fails.
+
+Would a YAML diff catch any of that? No. A diff compares fields, and every one of these defaults was never a field in your manifest. You inherited them from the image you deployed.
+
+Does your staging cluster hold a server-sent events connection open for an hour, run gRPC, and push enough requests to notice a keepalive pool disappearing? Most do not. Production does all three.
+
+So which defaults are you relying on without knowing? You cannot tell from the manifests, because the manifests never said. You can only tell from traffic.
+
+That is why the safe test is a shadow deployment, not a file comparison. Run the new controller beside the old one and send it real requests.[^8]
+
+![Five defaults that flip with the controller: buffering, HTTP/2, HSTS, keepalive and snippets, with the production symptom each one causes](</diagrams/ingress-nginx-defaults-migration-2026/3-defaults-diff.png>)
+
+## The cutover that does not page you
+
+Start with an inventory, not a file. Find every Ingress and confirm which controller serves it:
+
+```bash
+kubectl get ingress --all-namespaces
+kubectl get pods --all-namespaces \
+  --selector app.kubernetes.io/name=ingress-nginx
+```
+
+Then translate, and treat the tool's warnings as the work list. `ingress2gateway` reads your Ingress resources and emits Gateway and HTTPRoute manifests. The 1.0 release covers more than 30 common Ingress-NGINX annotations. Its integration tests compare runtime behavior against real controllers, not just the structure of the output.[^5]
+
+```bash
+ingress2gateway print --providers=ingress-nginx \
+  --all-namespaces > gwapi.yaml
+```
+
+What comes out is a pair of resources: a Gateway that owns the listener and the certificate, and an HTTPRoute that owns the matching and the backends. The split is the point. A cluster operator owns the Gateway; an application team owns its routes, which is a safer boundary than one shared Ingress object per team in a shared namespace.[^8]
+
+When a warning says a behavior did not translate, you have three choices, and the route decides which one. Express it as a Gateway API filter when the API has an equivalent. Express it as an implementation policy when only your chosen controller can do it, and accept the vendor lock that comes with that. Or keep the behavior in the application, which is usually the right answer for header tricks and rewrites that only existed to work around the old controller.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: ingress
+spec:
+  gatewayClassName: envoy-gateway
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: app.example.com
+      allowedRoutes:
+        namespaces:
+          from: All
+      tls:
+        certificateRefs:
+          - name: app-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: app-routes
+  namespace: app
+spec:
+  parentRefs:
+    - name: public
+      namespace: ingress
+  hostnames:
+    - app.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      backendRefs:
+        - name: api
+          port: 8080
+```
+
+Deploy that alongside the old controller. The new Gateway gets its own address, so you can send it traffic without touching production.[^8] Then shift weight through DNS or your load balancer: five percent, fifty, one hundred. That is the same evidence-based shift a canary does, and the [rollout strategies piece](/field-notes/kubernetes-rollout-strategies-2026) covers when the extra machinery is worth it.
+
+Before any of that, assert four things against the new address, because they are the four the old defaults were quietly handling for you:
+
+1. A lowercase and a mixed-case path that the old regex rule matched.
+2. A request body larger than the new controller's default limit.
+3. A streamed response held open for at least a minute.
+4. A gRPC call, if you run one.
+
+Write those four as a checklist, not a memory test. The person who runs the cutover at 9am is rarely the person who read this week's release notes.
+
+If those pass, shift the weight. When the last percent is over, delete the Ingress resources and uninstall the old controller, including its IngressClass.[^3][^5]
+
+![The cutover sequence: inventory, translate, review warnings, run both controllers, assert four behaviors, shift weight, then delete the old resources](</diagrams/ingress-nginx-defaults-migration-2026/4-cutover-sequence.png>)
+
+### When to stay on Ingress, and when to move
+
+There is a real decision here, and it is not "Gateway API is newer".
+
+Stay on Ingress, with a maintained controller, when your routing surface is hosts, paths and TLS, and you have no L4 traffic. Choose it too when your cloud or vendor already supports the controller, and when your team can finish in days rather than quarters. You keep a familiar API and a supported binary. The cost is that you also keep a per-vendor annotation dialect, and the Ingress API only ever does host, path and TLS.
+
+Move to Gateway API when more than one team shares the cluster, or when you need TCP or UDP routes, traffic splitting, header matching or per-route timeouts. Move when a platform team wants to own the listener while application teams own their routes. That is the same [golden-path idea](/field-notes/platform-engineering-golden-paths-2026) applied to traffic: make the safe boundary the default one. You get a portable, role-oriented API that the project is still extending.[^6][^8]
+
+Either way, the work is the same three moves: inventory the controller you actually run, list the behavior you cannot see in the YAML, and prove it against real traffic before the old controller goes away.
+
+<KeyTakeaways>
+
+- The controller was retired on 24 March 2026 and receives no patches. The Ingress API still works, so the risk is the binary, not the resource.
+- The migration lives in match semantics and controller defaults, which a faithful YAML translation preserves badly and a manifest diff cannot show.
+- The safe path is a side-by-side controller, four behavior assertions against real traffic, and a weighted shift before you delete anything.
+
+</KeyTakeaways>
+
+1. Run the inventory command on every cluster this week and note which controller serves each Ingress, including the ones in namespaces nobody on your team owns.
+2. Pick the three highest-traffic routes and write down their match rules, body limits, timeouts and streaming behavior before anyone translates a file.
+3. Stand up a Gateway API controller beside the current one and run the four assertions against a single low-risk route before you plan the wider cutover.
+
+[^1]: Kubernetes, "Ingress NGINX Retirement: What You Need to Know," Tabitha Sable, 11 November 2025. Best-effort maintenance until March 2026, then no releases, bug fixes or security updates; existing deployments continue to function; artifacts remain available; repositories become read-only; users are advised to migrate to Gateway API or another controller; the project had one or two maintainers working after hours. [kubernetes.io](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
+
+[^2]: Kubernetes, "Kubernetes v1.36 Sneak Peek," 30 March 2026. Ingress NGINX was retired on 24 March 2026 and has received no further releases, bug fixes or security updates since; existing deployments continue to function. [kubernetes.io](https://kubernetes.io/blog/2026/03/30/kubernetes-v1-36-sneak-peek/)
+
+[^3]: NGINX, "NGINX Ingress Migration Tool," based on Ingress-NGINX v1.15.1 and NGINX Ingress Controller v5.8.0. v1.15.1 released 19 March 2026 is the final community release; the guide covers more than 130 annotation mappings; defaults that change include response buffering off to on, HTTP/2 on to off, HSTS on to off, and upstream keepalive 320 to 0; snippets and TLS passthrough are disabled unless enabled; migration is phased side by side. [kubernetes.nginx.org](https://kubernetes.nginx.org/ingress-nginx-migration.html)
+
+[^4]: Kubernetes, "Before You Migrate: Five Surprising Ingress-NGINX Behaviors You Need to Know," Steven Jin, 27 February 2026. Regex paths are case-insensitive prefix matches; use-regex applies to every path on the host across all Ingresses; rewrite-target implies regex; a missing trailing slash gets a 301 redirect; Ingress-NGINX normalizes URLs; conformant Gateway API implementations do not silently convert matches or add redirects. [kubernetes.io](https://kubernetes.io/blog/2026/02/27/ingress-nginx-before-you-migrate/)
+
+[^5]: Kubernetes, "Announcing Ingress2Gateway 1.0: Your Path to Gateway API," Beka Modebadze and Steven Jin, 20 March 2026. The 1.0 release supports more than 30 common Ingress-NGINX annotations; integration tests run real controllers and compare runtime behavior; the tool translates and warns about configuration it cannot map; the recommended path is testing in development, deploying alongside, shifting traffic gradually and then deleting the old resources. [kubernetes.io](https://kubernetes.io/blog/2026/03/20/ingress2gateway-1-0-release/)
+
+[^6]: Kubernetes, "Gateway API v1.6: TCPRoute and UDPRoute Graduate to Standard," Beka Modebadze and Ricardo Katz, 3 August 2026. Version 1.6.0 released 30 June 2026 moved TCPRoute and UDPRoute to the stable v1 API and separated experimental resources into a distinct API group. [kubernetes.io](https://kubernetes.io/blog/2026/08/03/gateway-api-v1-6-release/)
+
+[^7]: Kubernetes, "Kubernetes v1.36: Deprecation and removal of Service ExternalIPs," Adrian Moisey and Dan Winship, 14 May 2026. The externalIPs field was deprecated in 1.36, kube-proxy support is expected to be disabled at the earliest in 1.40 with an opt-in, and removed at the earliest in 1.43; the field enables CVE-2020-8554. [kubernetes.io](https://kubernetes.io/blog/2026/05/14/kubernetes-v1-36-deprecation-and-removal-of-service-externalips/)
+
+[^8]: Gateway API, "A Welcome Guide for Ingress-NGINX Users." Gateway defines where traffic enters the cluster and is a cluster operator task; HTTPRoute defines how traffic is routed and is an application developer task; a Gateway API controller can run alongside Ingress-NGINX, with its own external address, to test and validate configuration before shifting production traffic. [gateway-api.sigs.k8s.io](https://gateway-api.sigs.k8s.io/guides/getting-started/migrating-from-ingress-nginx/)
+
+[^9]: Gateway API, "Frequently Asked Questions." The Ingress API has been generally available since Kubernetes 1.19 and there are no plans to deprecate it; most Ingress controllers are expected to support it indefinitely. [gateway-api.sigs.k8s.io](https://gateway-api.sigs.k8s.io/docs/faq/)
