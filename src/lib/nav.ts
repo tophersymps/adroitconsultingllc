@@ -56,6 +56,7 @@ export const NAV: SiteNavModel = {
     company: [
       { label: "Home", href: "/" },
       { label: "Contact", href: "/contact" },
+      { label: "How We Make These", href: "/editorial-standards" },
       { label: "Privacy Policy", href: "/privacy" },
     ],
     /**
