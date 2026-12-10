@@ -34,7 +34,7 @@ export const posts: BlogPost[] = [
     "date": "December 10, 2026",
     "author": "Adroit Consulting",
     "authorInitials": "AC",
-    "readTime": "10 min read",
+    "readTime": "8 min read",
     "featured": false,
     "tags": [
       "Construction",
