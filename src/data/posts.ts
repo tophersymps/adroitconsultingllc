@@ -52,7 +52,7 @@ export const posts: BlogPost[] = [
   {
     "slug": "multi-agent-semantic-collapse-2026",
     "title": "Your Agents Agree More After Every Round",
-    "excerpt": "A Nature Machine Intelligence study finds multi-model loops vary their wording while converging in meaning, and thirteen fixes failed to stop it.",
+    "excerpt": "When AI agents review each other in a loop, the words keep changing while the ideas stop. Thirteen fixes were tested. None of them worked.",
     "category": "AI & Consulting",
     "categoryColor": "ai",
     "categoryGradient": "from-amber to-amber-dark",
