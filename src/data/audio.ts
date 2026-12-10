@@ -31,6 +31,7 @@ export const articleAudio: ArticleAudio[] = [
   { slug: "ai-agent-identity-2026", voice: "af_heart", storagePath: "blog/ai-agent-identity-2026/af_heart.mp3", timingsStoragePath: "blog/ai-agent-identity-2026/af_heart.timing.json" },
   { slug: "ai-agent-observability-opentelemetry-2026", voice: "af_heart", storagePath: "blog/ai-agent-observability-opentelemetry-2026/af_heart.mp3", timingsStoragePath: "blog/ai-agent-observability-opentelemetry-2026/af_heart.timing.json" },
   { slug: "ai-agents-salesforce", voice: "af_heart", storagePath: "blog/ai-agents-salesforce/af_heart.mp3", timingsStoragePath: "blog/ai-agents-salesforce/af_heart.timing.json" },
+  { slug: "ai-construction-site-paperwork-2026", voice: "af_heart", storagePath: "blog/ai-construction-site-paperwork-2026/af_heart.mp3", timingsStoragePath: "blog/ai-construction-site-paperwork-2026/af_heart.timing.json" },
   { slug: "ai-generated-code-cicd-guardrails", voice: "af_heart", storagePath: "blog/ai-generated-code-cicd-guardrails/af_heart.mp3", timingsStoragePath: "blog/ai-generated-code-cicd-guardrails/af_heart.timing.json" },
   { slug: "ai-in-ux-research-2026", voice: "af_heart", storagePath: "blog/ai-in-ux-research-2026/af_heart.mp3", timingsStoragePath: "blog/ai-in-ux-research-2026/af_heart.timing.json" },
   { slug: "ai-requirements-bottleneck-2026", voice: "af_heart", storagePath: "blog/ai-requirements-bottleneck-2026/af_heart.mp3", timingsStoragePath: "blog/ai-requirements-bottleneck-2026/af_heart.timing.json" },
