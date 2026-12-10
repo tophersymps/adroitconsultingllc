@@ -29,6 +29,7 @@ export type SiteRoute =
   | "/tools/automation-selector"
   | "/contact"
   | "/privacy"
+  | "/editorial-standards"
   | "/field-notes"
   | "/field-notes/categories"
   | "/tags"

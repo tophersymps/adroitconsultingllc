@@ -83,6 +83,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.3,
     },
     {
+      url: `${siteConfig.url}/editorial-standards`,
+      changeFrequency: "yearly",
+      priority: 0.4,
+    },
+    {
       url: `${blogUrl}`,
       changeFrequency: "weekly",
       priority: 0.9,

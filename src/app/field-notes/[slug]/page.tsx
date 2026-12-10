@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
 import type { Metadata } from "next";
 import { posts } from "@/data/posts";
 import { getMDXContent, getAllMDXSlugs, stripMDXFrontmatter, linkifySourceCitations } from "@/lib/mdx";
@@ -119,6 +120,19 @@ export default async function BlogPostPage({ params }: Props) {
               </div>
             </div>
           </div>
+
+          {/* How we make these — authorship disclosure, Option A (Chris, 2026-12-10):
+              company byline stays, the process is disclosed once and linked from the
+              byline. Never a per-article "written by AI" badge. */}
+          <p className="mb-4 text-xs text-gray-500 dark:text-[var(--ink-muted)] print:hidden">
+            Written by an AI agent, reviewed by a person.{" "}
+            <Link
+              href="/editorial-standards"
+              className="underline underline-offset-4 hover:text-navy dark:hover:text-[var(--ink-strong)]"
+            >
+              How we make these
+            </Link>
+          </p>
 
           <div className="flex items-center gap-2 mb-1">
             <Tag label={post.category} color={post.categoryColor} />
