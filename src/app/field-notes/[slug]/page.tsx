@@ -27,6 +27,9 @@ interface Props {
   params: Promise<{ slug: string }>;
 }
 
+// Every published post is prerendered from content/blog at build time. A slug that is
+// missing from this list is not a 404 at build; it falls through to an on-demand render,
+// which is why the static output has to be rebuilt whenever this module changes.
 export async function generateStaticParams() {
   const mdxSlugs = getAllMDXSlugs();
   return mdxSlugs
