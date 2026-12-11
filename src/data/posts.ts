@@ -29,7 +29,7 @@ export const posts: BlogPost[] = [
     "title": "Should a Record Be Saved Twice to Get One Field Right?",
     "excerpt": "A Flow that updates its own record starts a second save. That save re-runs your validation rules and Apex triggers, and skips the rest. Here is how to decide.",
     "category": "Salesforce",
-    "categoryColor": "salesforce",
+    "categoryColor": "sf",
     "categoryGradient": "from-sky to-sky-dark",
     "date": "December 11, 2026",
     "author": "Adroit Consulting",
