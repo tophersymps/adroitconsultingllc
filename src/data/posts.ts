@@ -25,6 +25,31 @@ export const posts: BlogPost[] = [
     "status": "published"
   },
   {
+    "slug": "salesforce-flow-second-save-2026",
+    "title": "Should a Record Be Saved Twice to Get One Field Right?",
+    "excerpt": "A Flow that updates its own record starts a second save. That save re-runs your validation rules and Apex triggers, and skips the rest. Here is how to decide.",
+    "category": "Salesforce",
+    "categoryColor": "salesforce",
+    "categoryGradient": "from-sky to-sky-dark",
+    "date": "December 11, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "11 min read",
+    "featured": false,
+    "tags": [
+      "Salesforce",
+      "Flow",
+      "Automation",
+      "Apex",
+      "Order of Execution",
+      "Recursion",
+      "Admin"
+    ],
+    "bannerImage": "/banners/salesforce-flow-second-save-2026.webp",
+    "ogImage": "/banners/salesforce-flow-second-save-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "ai-construction-site-paperwork-2026",
     "title": "Where AI Actually Helps on a Construction Site",
     "excerpt": "Contractors lose about 14 hours a person a week to paperwork and hunting for information. Here are the three jobs AI does well, and the ones it must not touch.",

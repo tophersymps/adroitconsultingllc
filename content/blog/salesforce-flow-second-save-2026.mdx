@@ -1,0 +1,140 @@
+---
+title: "Should a Record Be Saved Twice to Get One Field Right?"
+slug: salesforce-flow-second-save-2026
+excerpt: "A Flow that updates its own record starts a second save. That save re-runs your validation rules and Apex triggers, and skips the rest. Here is how to decide."
+category: "Salesforce"
+categoryColor: salesforce
+categoryGradient: "from-sky to-sky-dark"
+date: "December 11, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "11 min read"
+tags: [Salesforce, Flow, Automation, Apex, Order of Execution, Recursion, Admin]
+bannerImage: "/banners/salesforce-flow-second-save-2026.webp"
+ogImage: "/banners/salesforce-flow-second-save-2026-og.jpg"
+---
+
+A rep edits an Opportunity, clicks Save, and the page comes back with an error on a field she never touched.
+
+The Flow that set that field is not the one complaining. A validation rule is, and it is judging a value that was written after her save had already cleared validation once.
+
+What happened in between is a second save. It has no page, no button and no error message of its own, and it runs a shorter sequence of steps than the first one. That is why the failure is hard to find and easy to reproduce on the next data load.
+
+**A second save re-runs the early steps of the save order and skips the late ones.**
+- Validation rules, duplicate rules, before-save Flows and Apex triggers run again.
+- After-save Flows, workflow rules, rollups and assignment rules do not.
+- If the value only needs fields the Flow can already read, the first save should have carried it.
+
+Salesforce publishes the sequence as twenty numbered steps, and one sentence above the list explains the second pass: during a recursive save, Salesforce skips steps 9 through 17.[^1] Most teams have never read that sentence, because the symptom never points at it.
+
+## The second save has its own rulebook
+
+Start with the first click. Salesforce loads the record, runs the before-save Flows at step 3, the Apex before triggers at step 4, validation and duplicate rules at steps 5 and 6, writes the record at step 7 without committing, then runs the Apex after triggers at step 8.[^1]
+
+The rest of the list matters less for this diagnosis, except that after-save Flows and rollups sit near the end, behind workflow rules and Process Builder. The transaction commits at step 19, and any asynchronous path you configured runs after that once the commit is durable.
+
+Now the part that matters. When a Flow executes a DML operation, the affected record goes through the save procedure again.[^1] So which parts of the rulebook survive the second pass?
+
+Steps 3 through 8 run again. Steps 9 through 17 do not. Your validation rules evaluate twice, your duplicate rules evaluate twice, and your Apex before and after triggers fire a second time.
+
+The after-save Flow that caused the write sits at step 14, inside the skipped range, so the save it triggered does not bring it back.
+
+That is the opposite of what most admins expect. The recursion everybody warns about is not usually the Flow calling itself. It is everything at steps 3 to 8 running again on a record you thought was finished.
+
+I read the twenty steps three times before this made sense, then drew them, because the sentence that explains the second pass is one line long.
+
+The timing is stranger still, and it is the part that confuses a debug log. An Update Records element does not save when the element runs. Salesforce's documentation says the record is not updated until the interview's transaction is completed, which happens when the interview finishes or reaches a Screen, Local Action or Wait element.[^6]
+
+Your second save lands at the end of the Flow, after every decision and every other element has already executed against the old values. When you debug it, the write appears last, and the log reads like the update came from nowhere.
+
+![The save order in two passes: steps 3 to 8 run again on the recursive save, steps 9 to 17 are skipped](</diagrams/salesforce-flow-second-save-2026/1-two-passes.png>)
+
+The damage lands in two visible places. A validation rule that passed on the user's values can reject the Flow's values, and the person who saved is the one who sees it. A duplicate rule with a block action can stop a save that had already cleared the check once.
+
+Then there is the quiet one. An Apex after trigger that sends a notification or creates a Task runs again, so the customer gets two emails and the queue gets two tasks. None of those are recursion errors. They are ordinary automation, executed a second time on the same record.
+
+## How to move the write into the first save
+
+Here is the question that decides the design: what does the value depend on?
+
+If the answer is the triggering record's own fields, or records you can read with a Get Records element, the write belongs in a before-save Flow. You assign the value to `$Record`, and Salesforce applies it as part of the original save.[^2]
+
+Take a case pattern you will recognize. A Flow stamps `Closed_On__c` when Status flips to Closed, and a validation rule requires `Closed_On__c` whenever Status is Closed. Validation runs at step 5, the record is written at step 7, and the after-save Flow runs at step 14.
+
+The user sets Status to Closed, validation sees an empty date, and the save fails before the Flow has had a turn. The Flow did its job on the second pass, which is one pass too late.
+
+Move that write to before-save and validation sees the stamped value instead, because step 3 runs before step 5, with the same data and the same user.
+
+The performance difference is not marginal. Salesforce documents a before-save Flow as updating a record up to ten times faster than a record-change process, because each record is not saved to the database again.[^2] The platform is not doing the same work faster: the record is simply written once.
+
+The trade is real, though, and it is where most teams get stuck. A before-save Flow supports only Assignment, Decision, Get Records and Loop elements. It cannot create or update a related record, send an email or call an action.[^2]
+
+If you need any of those, you are in the wrong flow type. When your second write needs a child record that does not exist yet, before-save cannot do it and you should stop trying to force it.
+
+The second trap is quieter. A before-save Flow runs at step 3, an after-save Flow runs at step 14, and if both write the same field the later one wins.
+
+No amount of trigger ordering changes that. Salesforce is explicit: you can make an after-save Flow run before other after-save Flows on the object, but you cannot make it run before a before-save Flow or an Apex trigger, even with a lower trigger order value.[^4]
+
+So a team moves a field update into before-save, keeps the old after-save Flow active just in case, and the field keeps flipping. The before-save value is correct for most of the transaction, then the after-save Flow overwrites it with a value computed from data it read before that first write existed.
+
+Then the recursive save runs the before-save Flow again, reading the overwritten value, and computes something else. Two runs, two answers, one field.
+
+![Where the value belongs: fields on the triggering record go before save, a value needing the record ID goes after save](</diagrams/salesforce-flow-second-save-2026/2-where-the-value-goes.png>)
+
+If you have ever fixed a Flow, watched the value come out right in the debugger, and then seen the wrong number on the record, this is usually why. The debugger shows you the interview; the record shows you the end of the transaction.
+
+## When the second write is the honest one
+
+Some values genuinely cannot be known at step 3. The record ID does not exist until the save. A rollup that summarises child records is not recalculated until step 16. Salesforce names these cases directly when it explains why anyone would choose an after-save Flow.[^2]
+
+So what do you do when the value cannot exist yet? You keep the second save and make it happen once, on purpose, instead of on every edit.
+
+Start with the cheapest gate, which is a dropdown most orgs never touch. In the Start element, set the Flow to run only when a record is updated to meet the condition requirements. That setting fires on the transition from failing the conditions to meeting them, and not on any other update.[^3]
+
+If the record already met them and still does, the Flow does not run. Most Flows that run too often are missing this dropdown, and you can check it in the Start element in about ten seconds.
+
+The second gate is for Flows that react to one specific field. Put the comparison in the entry criteria with a formula, and compare `$Record` against `$RecordPrior`, which holds the values from before the save. Salesforce's architecture guide recommends exactly this pattern as the way to stop an after-save Flow re-running its own work.[^5]
+
+The last gate is memory, and it is where Flow designs usually go wrong. A Flow cannot remember that it already ran. Salesforce states plainly that state cannot be cached or shared between different Flow triggers or across multiple invocations of the same Flow inside one transaction.[^5]
+
+So you cannot cache the answer between runs. If your logic depends on "have I done this already," the Flow has to read that answer from the record, which means a marker field with a timestamp, not a variable.
+
+One habit is worth building early. Wrap the bypass in a custom permission and check it in the entry criteria with `$Permission`, so you can switch the automation off for a data migration without deactivating anything. Salesforce's guide calls this the most performant bypass, because the interview is never created, which is cheaper than deactivating a Flow and forgetting to re-enable it.[^5]
+
+![Three gates for a second write: run on the transition, run on a changed field, and give the Flow a marker field to remember with](</diagrams/salesforce-flow-second-save-2026/3-three-gates.png>)
+
+## One field, one owner
+
+Once two automations write the same field, the value is decided by execution order, not by intent. Which one is allowed to write this field in your org?
+
+Trigger order does not rescue you, because it only sorts Flows of the same trigger type on the same object.[^4] A before-save Flow always runs before an after-save Flow, and an Apex before trigger always runs after a before-save Flow and before validation, whatever trigger order value you gave it.
+
+Those positions are fixed by the platform, and they are the real reason field values disagree between two orgs with identical metadata.
+
+The bill for a second save is paid by every automation you own on that object, not just the Flow that caused it. If you are deciding whether to consolidate, Salesforce's density matrix is a reasonable line to hold yourself to.
+
+Under fifteen automations on an object, record-triggered Flow is the recommended tool. Between fifteen and thirty, the recommended pattern is Flow plus invocable Apex. Above thirty, with deep dependency chains, the recommendation is a trigger framework, which is where our [Flow versus Apex guide](/field-notes/salesforce-flow-vs-apex-when-to-use-which) and the recursion section of the [trigger framework piece](/field-notes/salesforce-apex-trigger-framework) both point.[^5]
+
+The honest limit: the documented skip is not a recursion guard. It applies to a save that starts inside the first one. Anything that saves the record again later, whether an asynchronous path, a scheduled path or an integration, starts a fresh save where step 14 runs normally and your after-save Flow gets another turn.
+
+That is why a Flow can pass a single-record test and fail on a nightly load.
+
+![What runs again on the second save: before-save Flows, Apex triggers and validation rules; after-save Flows, workflow rules and rollups are skipped](</diagrams/salesforce-flow-second-save-2026/4-runs-again.png>)
+
+Three things are worth doing before your next release, and none of them need a developer:
+
+1. Open Flow Trigger Explorer for the object and list every before-save Flow, after-save Flow and Apex trigger on it. You are looking for two automations that name the same field.
+2. For each same-record field write, decide which save carries it. If it only needs data the Flow can already read, move it to before-save and delete the after-save version in the same change set.
+3. Rehearse with a data load of a few hundred records, not one save from the UI, and read the debug log for the second trigger invocation. If you see it, you found the second save before a user did.
+
+[^1]: Salesforce, "Triggers and Order of Execution," Apex Developer Guide, Winter '27 (API version 68.0). The twenty-step save sequence, including before-save flows at step 3, before triggers at step 4, validation and duplicate rules at steps 5 and 6, after triggers at step 8, after-save record-triggered flows at step 14, and the note that a recursive save skips steps 9 through 17, plus the statement that a process or flow DML sends the record through the save procedure again. [developer.salesforce.com](https://developer.salesforce.com/docs/platform/apex-dev/references/apex-dev/apex-triggers-order-of-execution.html)
+
+[^2]: Salesforce, "Before-Save Record-Triggered Flows." The ten-times-faster claim, the avoided second save and the rules it skips, the `$Record` assignment behavior, the four supported elements, the inability to create or update related records, and the cases that require an after-save process, including values set only after the save such as the record ID. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_concepts_trigger_record.htm&language=en_US&type=5)
+
+[^3]: Salesforce, "How Entry Conditions Work in Record-Triggered Flows." The false-to-true transition rule, the statement that a record already meeting all conditions before and after an update does not run the flow, and the two options under When to Run the Flow for Updated Records. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.automate_flow_build_working_with_conditions_record_triggered_flows.htm&type=5)
+
+[^4]: Salesforce, "Define the Run Order of Record-Triggered Flows for an Object." Trigger order values 1 to 2,000, the rule that trigger order affects only flows with the same trigger type on the object, and the explicit limit that an after-save flow cannot be ordered ahead of a before-save flow or an Apex trigger. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_task_trigger_run_order.htm&language=en_US&type=5)
+
+[^5]: Salesforce Architects, "Record-Triggered Automation," Platform Decision Guides. The statement that a second save would re-execute the entire save order and fire all automation again, the `$Record` and `$RecordPrior` recursion guidance, the custom permission bypass in entry criteria, the density matrix (under 15, 15 to 30, over 30 automations), and the limitation that state cannot be cached or shared across Flow invocations in one transaction. [architect.salesforce.com](https://architect.salesforce.com/docs/architect/decision-guides/guide/record-triggered)
+
+[^6]: Salesforce, "Update Records Element." The runtime note that the record is not updated until the interview's transaction is completed, which is when the interview finishes or runs a Screen, Local Action or Wait element. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=sf.flow_ref_elements_data_update.htm&language=en_US&type=5)
