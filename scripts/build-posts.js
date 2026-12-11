@@ -9,6 +9,25 @@ const path = require("path");
 const BLOG_DIR = path.join(__dirname, "..", "content", "blog");
 const OUT_PATH = path.join(__dirname, "..", "src", "data", "posts.ts");
 
+// One allow-list for the blog taxonomy. `categoryColor` is the union in
+// src/data/types.ts (BlogPost.categoryColor); `category` is the label readers see.
+// Frontmatter carries both, so validate them here and fail the CONTENT build with a
+// readable error instead of emitting a posts.ts that dies in next build's typecheck
+// (2026-12-11: `categoryColor: salesforce` errored three Vercel production deploys).
+const CATEGORY_LABELS = {
+  sf: "Salesforce",
+  react: "React & Web Dev",
+  ai: "AI & Consulting",
+  mkt: "Marketing",
+  ux: "UI/UX",
+  pm: "Project Management",
+};
+// Legacy spelling already present in published content. Normalized with a warning so the
+// queue keeps moving, but the warning is the signal to fix the source file.
+const CATEGORY_COLOR_ALIASES = { salesforce: "sf" };
+const ALLOWED_COLORS = Object.keys(CATEGORY_LABELS).join("|");
+const ALLOWED_LABELS = Object.values(CATEGORY_LABELS).join(" | ");
+
 function parseFrontmatter(raw) {
   const lines = raw.split("\n");
   if (lines[0].trim() !== "---") return [null, raw];
@@ -32,6 +51,7 @@ function parseFrontmatter(raw) {
 
 const files = fs.readdirSync(BLOG_DIR).filter(f => f.endsWith(".mdx")).sort();
 const posts = [];
+const categoryErrors = [];
 
 for (const file of files) {
   const slug = file.replace(/\.mdx$/, "");
@@ -46,12 +66,30 @@ for (const file of files) {
     console.log(`Skipping draft: ${file}`);
     continue;
   }
+
+  // Validate the pair before it can reach posts.ts. Drafts are exempt (scratch files).
+  const rawColor = String(fm.categoryColor || "sf").trim().toLowerCase();
+  const colorKey = CATEGORY_COLOR_ALIASES[rawColor] || rawColor;
+  const colorKnown = Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, colorKey);
+  if (rawColor !== colorKey) {
+    console.warn(`Warning: ${file}: categoryColor "${fm.categoryColor}" normalized to "${colorKey}" (fix the frontmatter)`);
+  }
+  if (!colorKnown) {
+    categoryErrors.push(`${file}: categoryColor "${fm.categoryColor}" is not one of ${ALLOWED_COLORS}`);
+  }
+  const expectedLabel = colorKnown ? CATEGORY_LABELS[colorKey] : "";
+  let categoryLabel = String(fm.category || "").trim();
+  if (!categoryLabel && expectedLabel) categoryLabel = expectedLabel;
+  if (categoryLabel && expectedLabel && categoryLabel !== expectedLabel) {
+    categoryErrors.push(`${file}: category "${categoryLabel}" does not match categoryColor "${colorKey}" (expected "${expectedLabel}")`);
+  }
+
   posts.push({
     slug: fm.slug || slug,
     title: fm.title || "",
     excerpt: fm.excerpt || "",
-    category: fm.category || "",
-    categoryColor: fm.categoryColor || "sf",
+    category: categoryLabel,
+    categoryColor: colorKey,
     categoryGradient: fm.categoryGradient || "",
     date: fm.date || "",
     author: fm.author || "Adroit Consulting",
@@ -63,6 +101,16 @@ for (const file of files) {
     ogImage: fm.ogImage || undefined,
     status,
   });
+}
+
+// Fail the content build with the file name and the allowed values, and never write a
+// posts.ts that would break `next build`. Reported per file so one pass fixes them all.
+if (categoryErrors.length) {
+  console.error(`\nERROR: ${categoryErrors.length} post(s) failed category validation; ${OUT_PATH} was not rewritten.`);
+  for (const err of categoryErrors) console.error(`  - ${err}`);
+  console.error(`Allowed categoryColor: ${ALLOWED_COLORS}`);
+  console.error(`Allowed category labels: ${ALLOWED_LABELS}`);
+  process.exit(1);
 }
 
 posts.sort((a, b) => new Date(b.date) - new Date(a.date));
