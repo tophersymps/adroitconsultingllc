@@ -37,13 +37,17 @@ function neonDataApiOrigins(): string[] {
 
 const nextConfig: NextConfig = {
 
-  // The /preview/* routes read content/*.mdx at request time, but Vercel
-  // serverless functions only bundle files traced at build time. Without
-  // these includes the preview functions deploy but return empty content —
-  // the single most likely silent-failure point (draft-state t_e1c8239e).
+  // The /preview/* routes and the public /field-notes/[slug] route read
+  // content/*.mdx at request time, but Vercel serverless functions only bundle
+  // files traced at build time. Without these includes the function ships
+  // without its markdown: previews render empty, and a published post whose
+  // prerender was missed falls through to an on-demand render that can 404
+  // depending on which instance serves it (draft-state t_e1c8239e; the
+  // intermittent public 404 from 2026-12-11).
   outputFileTracingIncludes: {
     "/preview/field-notes/[slug]": ["./content/blog/**/*.mdx"],
     "/preview/atlas/[series]/[slug]": ["./content/learn/**/*.mdx"],
+    "/field-notes/[slug]": ["./content/blog/**/*.mdx"],
   },
 
   experimental: {
