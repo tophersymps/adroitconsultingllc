@@ -69,7 +69,7 @@ The fix is to design a default wherever the output must not be blank. [^1] The c
 
 ### Why computing once matters downstream
 
-The closing point of the requirement is the downstream benefit, and it is the reason to care about any of this. [^1] When the mapper computes a value, cards, scripts, and APIs all receive a ready-to-dis-play value instead of raw data that needs client-side logic. [^1][^2] An API gets a `fullName` field already joined, not separate first and last fields it must assemble. A document template gets a `MM/DD/YYYY` date already formatted, not an ISO string it must reformat. [^1][^3] A card gets a pre-computed total, not a list of prices it must sum. [^4]
+The closing point of the requirement is the downstream benefit, and it is the reason to care about any of this. [^1] When the mapper computes a value, cards, scripts, and APIs all receive a ready-to-display value instead of raw data that needs client-side logic. [^1][^2] An API gets a `fullName` field already joined, not separate first and last fields it must assemble. A document template gets a `MM/DD/YYYY` date already formatted, not an ISO string it must reformat. [^1][^3] A card gets a pre-computed total, not a list of prices it must sum. [^4]
 
 Computing once in the mapper also removes duplication, and duplication is where bugs hide. [^2] If three consumers each reformat the same date, and one of them does it slightly wrong, you have a data-quality problem that is hard to trace to its source. If the mapper does it once, there is one place to get it right and one place to fix it. [^2] This is the answer to the exam trap about computing in the UI when the mapper can do it: the mapper is the single, correct location for a value every consumer needs. [^1][^2]
 
@@ -115,7 +115,7 @@ Build a concrete case so the steps stick: a Data Mapper Transform that produces 
 
 4. **Add an arithmetic formula.** Add another formula for the line total. If the input carries `Quantity` and `UnitPrice`, enter `Quantity * UnitPrice` in the Formula field. [^2] Give it a Formula Result Path of `lineTotal` and map it to the output structure. [^4] Save and run the preview to confirm the multiplication happens on the live values. [^4]
 
-5. **Add a date-formatting formula.** Add a formula that renders the date the way the consumer expects. If the input has an ISO date and the output must be `MM/DD/YYYY`, use `FORMATDATETIME(OrderDate, "MM/DD/YYYY", "America/New_York")`. [^2][^3] Note the token rule: `MM/DD/YYYY` resets the time to 00:00:00, while `YYYY-MM-DD` preserves the input time, so choose the token to match what the output truly needs. [^3] Map the result to a `orderDateFormatted` node in the output.
+5. **Add a date-formatting formula.** Add a formula that renders the date the way the consumer expects. If the input has an ISO date and the output must be `MM/DD/YYYY`, use `FORMATDATETIME(OrderDate, "MM/DD/YYYY", "America/New_York")`. [^2][^3] Note the token rule the date-shift functions document (`ADDDAY`, `ADDMONTH`, `ADDYEAR`), which is why the token matters: a date and time passed as `YYYY-MM-DD` preserves the input time, while `MM/DD/YYYY` resets it to 00:00:00. [^3] Map the result to a `orderDateFormatted` node in the output.
 
 6. **Test with nulls and edge values.** Open the Preview tab, paste a sample input, and click Execute. [^4] First try a normal input and confirm `fullName`, `lineTotal`, and `orderDateFormatted` all appear in the Response. [^4] Then change the price and click Execute again to watch `lineTotal` change. [^4] Finally, feed an input with a blank `LastName` and a null `OrderDate` to see exactly what the mapper outputs, then add `IF(ISBLANK(...), default, ...)` guards so those blank cases render a sane value instead of an empty field. [^2]
 
@@ -127,13 +127,13 @@ That is the full build. The steps worth re-reading are three, five, and six. The
 
 <Callout kind="warning">
 
-![Two output traps and their guards: a decision path for wrapping blank inputs with an ISBLANK default, and a token table showing that MM/DD/YYYY resets the time to 00:00:00 while YYYY-MM-DD preserves it](</diagrams/day-35-dm-6-formulas-in-data-mappers/4-null-and-token-traps.png>)
+![Two output traps and their guards: a decision path for wrapping blank inputs with an ISBLANK default, and a token table of the date-shift rule, where MM/DD/YYYY resets an input time to 00:00:00 while YYYY-MM-DD preserves it](</diagrams/day-35-dm-6-formulas-in-data-mappers/4-null-and-token-traps.png>)
 
 - **No null handling.** A formula on a null field can produce blank output or an error, and a consumer that reads the output literally passes that blank along. [^1] Guard your formulas with `IF(ISBLANK(...), default, ...)` so missing data renders a sensible value. [^2] Quiz questions about blanks across a mapper output are pointing at this.
 
-- **Wrong date format token.** The format token decides the output. `MM/DD/YYYY` resets time to 00:00:00, while `YYYY-MM-DD` preserves input time, so pick the token the consumer expects and not the one that "looks close." [^3] A date that must render `MM/DD/YYYY` fails if the formula emits ISO, and that failure is a data-layer mismatch. [^1][^3]
+- **Wrong date format token.** The token decides the output, so pick the one the consumer expects and not the one that "looks close." [^1][^3] The date-shift functions document the related rule: `MM/DD/YYYY` resets an input time to 00:00:00, while `YYYY-MM-DD` preserves it, which is why the token has to match what the consumer truly needs. [^3] A date that must render `MM/DD/YYYY` fails if the formula emits ISO, and that failure is a data-layer mismatch. [^1][^3]
 
-- **Computing in the UI when the mapper can do it.** If the mapper can compute a value every consumer needs, compute it once there instead of reimplenting the logic in each card or script. [^1][^2] Duplication is where logic drifts apart. The mapper is the single source of truth for a computed field. [^2]
+- **Computing in the UI when the mapper can do it.** If the mapper can compute a value every consumer needs, compute it once there instead of reimplementing the logic in each card or script. [^1][^2] Duplication is where logic drifts apart. The mapper is the single source of truth for a computed field. [^2]
 
 - **Forgetting formulas work across all three interfaces.** Extract, Transform, and Load all support formulas, so a question that pairs a formula with any of them is valid. [^1] The mapping target differs (output JSON for extracts and transforms, a Salesforce object field for loads), but the formula mechanism is the same. [^1]
 
@@ -157,7 +157,7 @@ Finally, open the same Formulas tab in an Extract mapper and a Load mapper you a
 <KeyTakeaways>
 
 - A formula computes a value in the mapper output, and Extract, Transform, and Load all support formulas mapped to JSON or an object field.
-- Date formatting is a data-layer concern: pick the token the consumer expects, because MM/DD/YYYY resets the time to 00:00:00.
+- Date formatting is a data-layer concern: pick the token the consumer expects, and note the date-shift rule that MM/DD/YYYY resets an input time to 00:00:00 while YYYY-MM-DD preserves it.
 - A formula supports a single operation with nested functions, so write one root operation and push work into nesting.
 - Guard every formula that feeds a consumer with IF(ISBLANK(...), default, ...), because a null field can produce a blank or an error.
 
@@ -170,7 +170,7 @@ You have now covered how Data Mappers compute values at the data layer: formulas
 ## Related Requirements
 - Transform Interface & Document Generation, lesson 34 of 46 (DM-5)
 - Mapping Source & Target Structures, lesson 36 of 46 (DM-7)
-- Output Issues front (DM-6 domain family, day 40)
+- Resolve Data Mapper Output & Mapping Issues, lesson 40 of 46 (T-3)
 
 ## References
 [^1]: [Use Formulas in Omnistudio Data Mappers (Managed Package), Salesforce Help](https://help.salesforce.com/s/articleView?language=en_US&id=xcloud.os_use_formulas_in_dataraptors.htm&type=5)
