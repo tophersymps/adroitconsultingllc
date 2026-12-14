@@ -29,11 +29,11 @@ The method is two halves. Find the failing action first, from the per-action log
 
 ### An Integration Procedure: a single transaction full of steps
 
-Keep the essential shape in mind, because it decides how you debug. An Integration Procedure is a declarative, server-side process that executes multiple actions in a single server call. [^1] It can read and write data from Salesforce, make REST calls to external systems, and call Apex code, and it is invoked from an OmniScript, an API, an Apex method, or a Card or FlexCard data source. [^1] Inside, you arrange actions in sequence: Set Values, Data Mapper Extracts and Posts, Calculations, HTTP Actions to REST endpoints, Remote Actions into Apex classes, Email actions, and a Response Action that ends the procedure and returns data to the caller. [^11]
+Keep the essential shape in mind, because it decides how you debug. An Integration Procedure is a declarative, server-side process that executes multiple actions in a single server call. [^1] It can read and write data from Salesforce, make REST calls to external systems, and call Apex code, and it is invoked from an OmniScript, an API, an Apex method, or a Card or FlexCard data source. [^1] Inside, you arrange actions in sequence: Set Values, Data Mapper Extracts and Posts, Calculations, HTTP Actions to REST endpoints, Remote Actions into Apex classes, Email actions, and a Response Action that ends the procedure and returns data to the caller. [^10]
 
 The word that matters for debugging is "single." By default, all the actions in an Integration Procedure run in the same Apex transaction, as a unit. [^3] That one fact explains the limits failure mode below, because a transaction has governor caps, and "single" is why the whole procedure fails together when one step exceeds them. [^3][^9]
 
-The other useful fact is that the procedure is a flow of data. Each action reads from the data JSON, the shared JSON structure the caller sent in and every action contributes to, and writes its results back into it. [^1][^11] Actions chain because output feeds input. That is why "which action failed" is only the first question, and "where did the data it expected come from" is the question that finds the cause. [^2]
+The other useful fact is that the procedure is a flow of data. Each action reads from the data JSON, the shared JSON structure the caller sent in and every action contributes to, and writes its results back into it. [^1][^10] Actions chain because output feeds input. That is why "which action failed" is only the first question, and "where did the data it expected come from" is the question that finds the cause. [^2]
 
 ### The per-action log is the map
 
@@ -49,7 +49,7 @@ There is a design-time habit that pairs with this. In the designer you can add D
 
 ### HTTP failures: the response body names the problem
 
-The HTTP Action executes a REST call and returns the results to the procedure. [^8][^11] When that call fails, the failure is one of three things, and the response tells you which.
+The HTTP Action executes a REST call and returns the results to the procedure. [^8][^10] When that call fails, the failure is one of three things, and the response tells you which.
 
 Auth. The HTTP Action requires a Named Credential for the endpoint, and the credential is a configured property of the action. [^8] If the call returns an authorization error, a 401 or a 403, check the Named Credential on the action before anything else. Someone may have rotated a password or revoked a token on the provider side, and the credential still points at the old secret. The response body from the provider usually says exactly that, something like invalid token or access denied. Read it. It is the diagnosis. [^8]
 
@@ -63,21 +63,21 @@ The exam traps for HTTP failures are the interesting part. Reviewers flag candid
 
 ### Remote Action exceptions: the Apex error surfaces with a message
 
-A Remote Action calls a specified Apex class and method, or a specified invocable action, and can pass in invocation options and data. [^11][^12] The Apex class must implement the `VlocityOpenInterface2` or `Callable` interface, and it runs when the procedure reaches that step. [^11]
+A Remote Action calls a specified Apex class and method, or a specified invocable action, and can pass in invocation options and data. [^10][^11] The Apex class must implement the `VlocityOpenInterface2` or `Callable` interface, and it runs when the procedure reaches that step. [^10]
 
-When the Apex throws, the exception message surfaces in the log. [^11] That message is where the cause lives. A `NullPointerException` says the Apex received an input it did not expect, so the fix is upstream, in what the procedure handed it. An `IllegalArgumentException` names the value that is out of range, so you check the inputs. A custom exception thrown from the class body tells you the logic hit the branch that rejected the data. The exception message is a pointer, and following it is the whole job. [^11]
+When the Apex throws, the exception message surfaces in the log. [^10] That message is where the cause lives. A `NullPointerException` says the Apex received an input it did not expect, so the fix is upstream, in what the procedure handed it. An `IllegalArgumentException` names the value that is out of range, so you check the inputs. A custom exception thrown from the class body tells you the logic hit the branch that rejected the data. The exception message is a pointer, and following it is the whole job. [^10]
 
-Two things to check before you blame the logic. First, the inputs the procedure passed, because an Apex method is only as correct as the data the Remote Action handed it, and a wrong merge field in the action config produces a wrong argument. [^11] Second, whether the exception is a genuine logic bug or a data problem the code was never designed to handle, because the distinction decides where the fix goes. If the Apex correctly rejects a value that should never have been sent, the fix is upstream filtering, not the class. [^11]
+Two things to check before you blame the logic. First, the inputs the procedure passed, because an Apex method is only as correct as the data the Remote Action handed it, and a wrong merge field in the action config produces a wrong argument. [^10] Second, whether the exception is a genuine logic bug or a data problem the code was never designed to handle, because the distinction decides where the fix goes. If the Apex correctly rejects a value that should never have been sent, the fix is upstream filtering, not the class. [^10]
 
 ### Null and missing data: the later action reads a path that is absent
 
 This is the second quiz question, and it teaches the tracing habit that separates people who debug from people who throw their hands up. A later IP action reads a JSON path that is missing, and the likely root cause is that an upstream action did not produce the expected data. Not the theme, not the license, not the channel. Those are distractors from other domains. [^2]
 
-Walk the mechanism. The procedure shares one data JSON, and each action writes into it. A later action reads a path out of what earlier actions wrote. [^1][^11] If the path is absent at runtime, the most common reason is that the action that should have created it ran before the data existed, or failed silently, or populated a differently named node. [^2] The empty read is a symptom; the upstream gap is the cause.
+Walk the mechanism. The procedure shares one data JSON, and each action writes into it. A later action reads a path out of what earlier actions wrote. [^1][^10] If the path is absent at runtime, the most common reason is that the action that should have created it ran before the data existed, or failed silently, or populated a differently named node. [^2] The empty read is a symptom; the upstream gap is the cause.
 
 The debug move is to trace the data flow. Open the log, find the action that reads the missing path, and look at its request to see what it expected. Then step backward to the action that should have produced that node and read its response to see what it actually wrote. [^7] The two responses disagree, and the disagreement names the broken step. This is exactly the "data flow problems show upstream" tip: when a JSON path is missing, you look at the earlier actions first. [^2]
 
-Two silent ways this happens are worth memorizing. An upstream action can run without error and write a node under a different name, so the path the later action reads is simply not there. And an upstream action can fail in a way that does not stop the procedure, leaving the node absent rather than failing loudly. [^2][^11] Read the produced JSON, not your memory of the config.
+Two silent ways this happens are worth memorizing. An upstream action can run without error and write a node under a different name, so the path the later action reads is simply not there. And an upstream action can fail in a way that does not stop the procedure, leaving the node absent rather than failing loudly. [^2][^10] Read the produced JSON, not your memory of the config.
 
 ![Tracing a missing JSON path: a later action reads a node that is absent, and the debug move is to step backward to the action that should have produced it and read its response, because the empty read is a symptom and the upstream gap is the cause](</diagrams/day-41-t-4-resolve-integration-procedure-execution-errors/4-trace-missing-json-path.png>)
 
@@ -125,7 +125,7 @@ Identify the failing action from the per-action logs.
 
 </Step>
 
-<Step title="Check the action's request/response (auth">
+<Step title="Check the failing action's request and response">
 
 Check the action's request/response (auth, status, payload).
 
@@ -157,7 +157,7 @@ Work through a real failure, because the mechanics only stick when you follow th
 
 4. **Verify upstream actions produced the expected JSON.** If the failing action was not the external call but a later action reading a JSON path that is absent, trace backward. [^2] Open the response of the action that should have created that node and confirm what it actually wrote. [^7] A node under a different name, or a silently failed action, leaves the path missing, and the fix is upstream. [^2]
 
-5. **For a Remote Action exception, read the Apex message and check its inputs.** If the failing step is a Remote Action, the exception message in the log tells you whether the Apex logic errored or the procedure handed it bad data. [^11] Confirm the merge fields in the action's invocation options produced the expected inputs before you edit the class. [^11]
+5. **For a Remote Action exception, read the Apex message and check its inputs.** If the failing step is a Remote Action, the exception message in the log tells you whether the Apex logic errored or the procedure handed it bad data. [^10] Confirm the merge fields in the action's invocation options produced the expected inputs before you edit the class. [^10]
 
 6. **For a governor limit, refactor to chainable or simplify.** If the failure message names a callout or DML limit in the synchronous transaction, the fix is chaining: set Chainable or Queueable Chainable on the action, configure the chainable limits under Procedure Configuration, and redraw the boundary so the heavy work spans multiple transactions. [^3] Where a mid-chain link failed, remember each link is its own transaction, so check that link's logs, not the whole flow as one. [^3]
 
@@ -177,7 +177,7 @@ Work through a real failure, because the mechanics only stick when you follow th
 
 
 ## Exam Tip
-Compress T-4 into a sequence you can run on any failed procedure. Find the failing action first, from the per-action log, and read its request and response. [^7] That is the whole first half of the technique. [^2] For an HTTP failure, the status code and response body name the cause, so check the Named Credential and the endpoint before anything else. [^2][^8] For a Remote Action, read the Apex exception message and verify the inputs the procedure passed. [^11] Then handle the data-flow class of problem: if a later action reads a JSON path that is missing, trace upstream to the action that should have produced it, because that is where the data flow breaks. [^2] When the failure names a callout or DML limit in the synchronous transaction, the fix is chaining, which splits the work across transactions, and in a chained procedure each link is its own transaction, so a mid-chain failure means checking each link's logs. [^3] Wrap the risky work in Try/Catch so one failure does not end the whole procedure. [^2][^4]
+Compress T-4 into a sequence you can run on any failed procedure. Find the failing action first, from the per-action log, and read its request and response. [^7] That is the whole first half of the technique. [^2] For an HTTP failure, the status code and response body name the cause, so check the Named Credential and the endpoint before anything else. [^2][^8] For a Remote Action, read the Apex exception message and verify the inputs the procedure passed. [^10] Then handle the data-flow class of problem: if a later action reads a JSON path that is missing, trace upstream to the action that should have produced it, because that is where the data flow breaks. [^2] When the failure names a callout or DML limit in the synchronous transaction, the fix is chaining, which splits the work across transactions, and in a chained procedure each link is its own transaction, so a mid-chain failure means checking each link's logs. [^3] Wrap the risky work in Try/Catch so one failure does not end the whole procedure. [^2][^4]
 
 ## Try It
 Reproduce each failure mode in a sandbox, because reading about a bad credential is not the same as seeing a 401 body and knowing what it means. [^2][^7][^8]
@@ -203,7 +203,7 @@ Finally, if your sandbox has a heavy procedure, exercise the governor limit and 
 
 
 ## What's Next
-You can now locate the failing action in a per-action log, read an HTTP failure from its status and response body, follow a Remote Action exception to its message and inputs, trace a missing JSON path to the upstream action that failed to produce it, treat governor limits as a signal to chain, and wrap risky work in Try/Catch so one failure does not kill the procedure. [^2][^3][^7][^11] Lesson 42, Resolve Caching Problems (T-5), stays in the same troubleshooting domain but shifts from errors to stale results. [^2] It covers the signature symptom of old data appearing after the source changed, and the three controls that cause it: a TTL that is too long for how fast the data changes, a cache scope that leaks one user's data to another, and a cache key that ignores what varies and returns the wrong record. [^2] You will diagnose by asking three questions instead of one, stale data points at TTL and invalidation, and wrong data points at keys and scope. [^2]
+You can now locate the failing action in a per-action log, read an HTTP failure from its status and response body, follow a Remote Action exception to its message and inputs, trace a missing JSON path to the upstream action that failed to produce it, treat governor limits as a signal to chain, and wrap risky work in Try/Catch so one failure does not kill the procedure. [^2][^3][^7][^10] Lesson 42, Resolve Caching Problems (T-5), stays in the same troubleshooting domain but shifts from errors to stale results. [^2] It covers the signature symptom of old data appearing after the source changed, and the three controls that cause it: a TTL that is too long for how fast the data changes, a cache scope that leaks one user's data to another, and a cache key that ignores what varies and returns the wrong record. [^2] You will diagnose by asking three questions instead of one, stale data points at TTL and invalidation, and wrong data points at keys and scope. [^2]
 
 ## Related Requirements
 - IP Design, Server-Side Orchestration, lesson 22 of 46 (IP-1)
@@ -221,5 +221,5 @@ You can now locate the failing action in a per-action log, read an HTTP failure 
 [^7]: [View and Debug Action Requests and Response Data, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_view_and_debug_action_requests_and_response_data.htm&language=en_US&type=5)
 [^8]: [HTTP Action Properties for Integration Procedures, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_http_action_properties_for_integration_procedures.htm&language=en&type=5)
 [^9]: [Execution Governors and Limits, Salesforce Apex Developer Guide](https://developer.salesforce.com/docs/atlas.en-us.apexcode.meta/apexcode/apex_gov_limits.htm)
-[^11]: [Integration Procedure Actions, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_integration_procedure_actions.htm&language=en_US&type=5)
-[^12]: [Remote Action for Integration Procedures, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_remote_action_for_integration_procedures.htm&language=en_US&type=5)
+[^10]: [Integration Procedure Actions, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_integration_procedure_actions.htm&language=en_US&type=5)
+[^11]: [Remote Action for Integration Procedures, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_remote_action_for_integration_procedures.htm&language=en_US&type=5)
