@@ -195,6 +195,7 @@ export const articleAudio: ArticleAudio[] = [
   { slug: "state-of-the-stack-december-2026", voice: "af_heart", storagePath: "blog/state-of-the-stack-december-2026/af_heart.mp3", timingsStoragePath: "blog/state-of-the-stack-december-2026/af_heart.timing.json" },
   { slug: "state-of-the-stack-november-2026", voice: "af_heart", storagePath: "blog/state-of-the-stack-november-2026/af_heart.mp3", timingsStoragePath: "blog/state-of-the-stack-november-2026/af_heart.timing.json" },
   { slug: "state-of-the-stack-september-2026", voice: "af_heart", storagePath: "blog/state-of-the-stack-september-2026/af_heart.mp3", timingsStoragePath: "blog/state-of-the-stack-september-2026/af_heart.timing.json" },
+  { slug: "status-report-evidence-2026", voice: "af_heart", storagePath: "blog/status-report-evidence-2026/af_heart.mp3", timingsStoragePath: "blog/status-report-evidence-2026/af_heart.timing.json" },
   { slug: "stop-reason-output-budget-2026", voice: "af_heart", storagePath: "blog/stop-reason-output-budget-2026/af_heart.mp3", timingsStoragePath: "blog/stop-reason-output-budget-2026/af_heart.timing.json" },
   { slug: "structured-output-tool-calling-reliability-2026", voice: "af_heart", storagePath: "blog/structured-output-tool-calling-reliability-2026/af_heart.mp3", timingsStoragePath: "blog/structured-output-tool-calling-reliability-2026/af_heart.timing.json" },
   { slug: "supabase-agent-skills-2026", voice: "af_heart", storagePath: "blog/supabase-agent-skills-2026/af_heart.mp3", timingsStoragePath: "blog/supabase-agent-skills-2026/af_heart.timing.json" },
