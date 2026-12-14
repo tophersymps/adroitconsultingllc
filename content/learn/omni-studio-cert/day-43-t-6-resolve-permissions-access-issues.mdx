@@ -67,13 +67,15 @@ A user can read an object, and the component can be perfectly configured, and a 
 
 The trap is which data source you used. A SOQL data source does not apply field-level security when it retrieves the records. [^2][^6][^7] The query runs with the full data it asked for, and the card renders it. For an admin, who sees everything anyway, the field shows its value. For a low-privilege user whose profile restricts that field, the value is still retrieved but is not visible to them through the standard field-access path, so the card shows it as blank. [^2][^6]
 
-The exam frames this exactly as a question: users cannot see data in a SOQL-backed FlexCard, but admins can, and the likely cause is that SOQL data sources do not apply field-level security. [^2][^6][^7] The two realistic fixes are to use a Data Mapper instead, because a Data Mapper Extract respects field-level security, or to grant FLS on the fields the component reads. [^2][^6]
+The exam frames this exactly as a question: users cannot see data in a SOQL-backed FlexCard, but admins can, and the likely cause is that SOQL data sources do not apply field-level security. [^2][^6][^7] The two realistic fixes are to grant FLS on the fields the component reads, or to switch to a Data Mapper with its field-level security option turned on. [^2][^6][^8]
 
-![A SOQL data source skips field-level security, so a low-privilege user sees a restricted field as blank while an admin sees its value; a Data Mapper Extract respects field-level security on the way out](</diagrams/day-43-t-6-resolve-permissions-access-issues/2-soql-vs-datamapper-fls.png>)
+![A SOQL data source skips field-level security, so a low-privilege user sees a restricted field as blank while an admin sees its value; a Data Mapper Extract enforces field-level security only when its FLS option is on, which Salesforce enabled by default in February 2026](</diagrams/day-43-t-6-resolve-permissions-access-issues/2-soql-vs-datamapper-fls.png>)
+
+The Data Mapper half of that pair is a setting, not a property of the tool. A mapper enforces field-level security only when Check Field Level Security is selected on its Options tab, or when EnforceDMFLSAndDataEncryption is enabled in the Omni Interaction Configuration, which makes every Data Mapper enforce object-level and field-level security and run in the context of the current user. [^8] Salesforce has since changed the default: during the week of February 2, 2026 it began enabling EnforceDMFLSAndDataEncryption, along with EnableQueryWithFLS for SOSL queries and the stricter AdvancedOmnistudioAccessCheck, in orgs by default. [^9] A mapper created after that change enforces field-level security without anyone touching the checkbox; in an org that predates it, or one where an admin turned the flag off, swapping the data source does not close the gap on its own. [^8][^9]
 
 The distractor answers, a broken theme, an org in maintenance, a card that is too wide, are real-sounding OmniStudio problems that produce nothing like this symptom, which is why the exam uses them to catch people who guess instead of distinguishing. [^2]
 
-The lesson from Day 7 holds here as a diagnostic: when a card shows blank fields for low-privilege users but not for you, check FLS on the fields the component reads before you touch the component. [^2][^6] If the card is shown to partner or customer users whose access differs from yours, a Data Mapper is the safer data source, because it honors field-level security on the way out. [^6]
+The lesson from Day 7 holds here as a diagnostic: when a card shows blank fields for low-privilege users but not for you, check FLS on the fields the component reads before you touch the component. [^2][^6] If the card is shown to partner or customer users whose access differs from yours, a Data Mapper with its field-level security option on is the safer data source, because that option applies the check a SOQL data source skips. [^6][^8]
 
 ### Blank fields mean FLS; no records at all means sharing
 
@@ -111,13 +113,13 @@ Reproduce as a low-privilege test user.
 
 </Step>
 
-<Step title="Walk the chain: license → PSL → permission set → CRUD → FLS ">
+<Step title="Walk the chain from license to sharing">
 
 Walk the chain: license → PSL → permission set → CRUD → FLS → sharing.
 
 </Step>
 
-<Step title="For blank fields: check FLS on the fields the component read">
+<Step title="Check the fields, not the whole object">
 
 For blank fields: check FLS on the fields the component reads.
 
@@ -137,7 +139,7 @@ Walk a real access report end to end, in order, because the order is what separa
 
 1. **Reproduce as a low-privilege test user.** Create a test user whose profile matches the affected population, or impersonate one, and run the exact component that is failing. [^1][^2] Do not use the System Administrator profile for this. If the report only happens for low-privilege users, you have to become one to see it. Test as the user, not as admin. [^1]
 2. **Walk the chain from the top down: license, then PSL, then permission set, then CRUD, then FLS, then sharing.** Confirm each layer before moving lower. [^1][^2] The org license present, because the component exists. The test user holds the appropriate PSL, because they can reach the feature at all. They hold the right permission set for what they need to do, run or build. They can read the object the component touches. They can read the fields it displays. And the specific records are visible to them. The first layer that is missing is your cause. [^1]
-3. **For blank fields, check FLS on the fields the component reads.** If the card renders and most data shows but specific fields are empty, the gap is field-level security on those fields. [^2] Check the fields, not the whole object, and confirm whether the user's profile or permission set grants read access to each one. [^2] If you are dealing with a SOQL-backed card, remember that as data source it does not apply FLS, so either switch to a Data Mapper that respects it, or grant FLS on the affected fields. [^2][^6][^7]
+3. **For blank fields, check FLS on the fields the component reads.** If the card renders and most data shows but specific fields are empty, the gap is field-level security on those fields. [^2] Check the fields, not the whole object, and confirm whether the user's profile or permission set grants read access to each one. [^2] If you are dealing with a SOQL-backed card, remember that as data source it does not apply FLS, so either switch to a Data Mapper with Check Field Level Security on, or grant FLS on the affected fields. [^2][^6][^7][^8]
 4. **Grant only what is needed, least privilege.** When you find the gap, grant the narrowest thing that fixes it. [^1] Add the PSL to the user who is missing the feature. Add the builder permission set to the one who needs to build but not to the whole team. Grant FLS on the one field a card reads, not on every field on the object. Fix the missing layer rather than sweeping it away with broad access, because broad access is how the next access audit becomes a disaster. [^1][^5]
 
 Worked example: a claims analyst says the intake OmniScript opens and runs, but the policy-number field is always blank, and the admin sees it fine. [^2] The analyst is not a builder, so the build question does not even apply. Reproduce as the analyst and the card runs but the field is blank, which points at FLS, not CRUD, and not sharing, because the record and other fields came through. Check field-level security on the policy-number field for the analyst's profile, confirm read access is absent, grant it, and re-run the component as the analyst. The value appears. That sequence reproduces, isolates, fixes, and verifies, and it never once touched the OmniScript. [^2]
@@ -159,7 +161,7 @@ Hold the whole requirement in one sentence: "Works for admin, not for users" mea
 ## Try It
 Set up a low-privilege test user in a sandbox and make each access failure happen on purpose, because an access problem you have reproduced is one you will recognize. [^1][^2]
 
-First, build a FlexCard with a SOQL data source that reads an object and displays a sensitive field. Log in as the low-privilege user, whose profile does not grant read access to that field, and watch the field render blank while an admin sees its value. [^2][^6] Reproduce the FLS gap, then fix it two ways: grant FLS on the field and confirm the value appears, then undo it and switch the card to a Data Mapper Extract, which respects field-level security, and confirm the same result. [^6] That is the full FLS lesson in two working fixes.
+First, build a FlexCard with a SOQL data source that reads an object and displays a sensitive field. Log in as the low-privilege user, whose profile does not grant read access to that field, and watch the field render blank while an admin sees its value. [^2][^6] Reproduce the FLS gap, then fix it two ways: grant FLS on the field and confirm the value appears, then undo it and switch the card to a Data Mapper Extract with Check Field Level Security selected, and confirm the same result. [^6][^8] That is the full FLS lesson in two working fixes.
 
 Then reproduce the sharing layer. Restrict an object's org-wide default to Private and create a record you will not share with the test user. As that user, the component finds no records even though the object access is fine. [^4][^5] Confirm the cause, then add a sharing rule that opens the record, or share it directly, and watch the card populate.
 
@@ -170,7 +172,7 @@ Finally, confirm the run versus build boundary. Give the test user only a run-ti
 <KeyTakeaways>
 
 - Walk the access chain from the top down: license, Permission Set License, permission set, object CRUD, field-level security, then sharing
-- A SOQL data source does not apply field-level security, so a restricted field renders blank; a Data Mapper Extract respects FLS
+- A SOQL data source does not apply field-level security, so a restricted field renders blank; a Data Mapper enforces FLS only when Check Field Level Security or the org-wide EnforceDMFLSAndDataEncryption setting is on
 - Rendering the card with blank fields points to FLS, while no records at all points to object access or sharing
 - Running components needs the User permission set while building needs the Admin or builder permission set; grant least privilege
 
@@ -194,3 +196,5 @@ You can now reproduce an access failure as the affected user, walk the access ch
 [^5]: [Adjust Sharing Settings, Salesforce Help](https://help.salesforce.com/s/articleView?id=ind.v_admin_adjust_sharing_settings_27675.htm&language=en_US&type=5)
 [^6]: [Data Mapper Extract Overview, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_dataraptor_extract_overview.htm&language=en_US&type=5)
 [^7]: [FlexCard Designer, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_flexcard_designer.htm&language=en_US&type=5)
+[^8]: [Security for OmniStudio Data Mappers and Integration Procedures, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_security_for_dataraptors_and_integration_procedures_1.htm&language=en_US&type=5)
+[^9]: [Previously Enforced Security Checks for OmniStudio for Managed Packages, Salesforce Help](https://help.salesforce.com/s/articleView?id=xcloud.os_advanced_security_updates_overview.htm&language=en_US&type=5)
