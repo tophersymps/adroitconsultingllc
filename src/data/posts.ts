@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "status-report-evidence-2026",
+    "title": "Five Things a Status Report Has to Prove",
+    "excerpt": "A status colour is written by the person it grades, so the colour is a claim. Five claims are worth checking, and none of them takes five minutes.",
+    "category": "Project Management",
+    "categoryColor": "pm",
+    "categoryGradient": "from-teal to-teal-dark",
+    "date": "December 14, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "10 min read",
+    "featured": false,
+    "tags": [
+      "Project Management",
+      "Status Reporting",
+      "Delivery Practice",
+      "Client Communication",
+      "Project Governance",
+      "Consulting Delivery"
+    ],
+    "bannerImage": "/banners/status-report-evidence-2026.webp",
+    "ogImage": "/banners/status-report-evidence-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "hermes-agent-v1-olympus-2026",
     "title": "Hermes Left Beta. Here Is What Actually Changed",
     "excerpt": "Hermes Agent 1.0.0 is out of beta. The redesign got the headlines; the sentences that matter are about restarts, caches and unattended agents.",
