@@ -2,6 +2,31 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "salesforce-report-dashboard-disagreement-2026",
+    "title": "Your Report and Dashboard Are Answering Different Questions",
+    "excerpt": "The dashboard is a dated snapshot taken as someone else, inside a summary ceiling. The report is live. Here is how to tell which number is wrong.",
+    "category": "Salesforce",
+    "categoryColor": "sf",
+    "categoryGradient": "from-sky to-sky-dark",
+    "date": "December 15, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "9 min read",
+    "featured": false,
+    "tags": [
+      "Salesforce",
+      "Reports",
+      "Dashboards",
+      "Reporting",
+      "Analytics",
+      "Data Quality",
+      "Admin"
+    ],
+    "bannerImage": "/banners/salesforce-report-dashboard-disagreement-2026.webp",
+    "ogImage": "/banners/salesforce-report-dashboard-disagreement-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "status-report-evidence-2026",
     "title": "Five Things a Status Report Has to Prove",
     "excerpt": "A status colour is written by the person it grades, so the colour is a claim. Five claims are worth checking, and none of them takes five minutes.",
