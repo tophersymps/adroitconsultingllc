@@ -3,7 +3,13 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { NextRequest } from "next/server";
-import { validateQuizName, getClientIp, checkOrigin } from "./api-security";
+import {
+  validateQuizName,
+  getClientIp,
+  checkOrigin,
+  checkStrictMutationOrigin,
+  canonicalSiteOrigin,
+} from "./api-security";
 
 describe("getClientIp", () => {
   function req(headers: Record<string, string>): NextRequest {
@@ -159,5 +165,86 @@ describe("checkOrigin (CSRF / F6)", () => {
 
   it("rejects an opaque `null` Origin (sandboxed iframe / file://)", () => {
     expect(checkOrigin(req("null", { host: "elsewhere.test" }))).toBe("Forbidden origin");
+  });
+});
+
+describe("checkStrictMutationOrigin (SEC-14)", () => {
+  function mutationReq(headers: Record<string, string>, url = "https://adroit.io/api/payments/checkout"): NextRequest {
+    return new NextRequest(url, {
+      method: "POST",
+      headers: { host: new URL(url).host, "x-forwarded-proto": "https", ...headers },
+    });
+  }
+
+  afterEach(() => {
+    delete process.env.VERCEL_ENV;
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+  });
+
+  it("rejects non-JSON content-type, cross-site sec-fetch-site, and missing Origin+Referer", () => {
+    expect(
+      checkStrictMutationOrigin(mutationReq({ origin: "https://adroit.io" })),
+    ).toBe("Content-Type must be application/json");
+
+    expect(
+      checkStrictMutationOrigin(
+        mutationReq({
+          "content-type": "application/json",
+          "sec-fetch-site": "cross-site",
+          origin: "https://adroit.io",
+        }),
+      ),
+    ).toBe("Cross-site requests are not allowed");
+
+    expect(
+      checkStrictMutationOrigin(
+        mutationReq({ "content-type": "application/json" }),
+      ),
+    ).toBe("Missing origin header");
+
+    expect(
+      checkStrictMutationOrigin(
+        mutationReq({
+          "content-type": "application/json",
+          origin: "https://evil.example",
+        }),
+      ),
+    ).toBe("Forbidden origin");
+  });
+
+  it("accepts verified same-origin JSON request or verified Referer fallback", () => {
+    expect(
+      checkStrictMutationOrigin(
+        mutationReq({
+          "content-type": "application/json",
+          "sec-fetch-site": "same-origin",
+          origin: "https://adroit.io",
+        }),
+      ),
+    ).toBeNull();
+
+    expect(
+      checkStrictMutationOrigin(
+        mutationReq({
+          "content-type": "application/json",
+          referer: "https://adroit.io/atlas/hermes-l1",
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("canonicalSiteOrigin ignores spoofed Host in production and honours allowed dev host locally", () => {
+    process.env.VERCEL_ENV = "production";
+    process.env.NEXT_PUBLIC_SITE_URL = "https://adroit.io";
+    const prodSpoof = new NextRequest("http://evil.example/api/payments/checkout", {
+      headers: { host: "evil.example" },
+    });
+    expect(canonicalSiteOrigin(prodSpoof)).toBe("https://adroit.io");
+
+    process.env.VERCEL_ENV = "preview";
+    const localReq = new NextRequest("http://localhost:3000/api/payments/checkout", {
+      headers: { host: "localhost:3000" },
+    });
+    expect(canonicalSiteOrigin(localReq)).toBe("http://localhost:3000");
   });
 });

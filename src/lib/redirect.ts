@@ -40,3 +40,43 @@ export function sanitizeRedirectPath(
   if (path.length > 1 && (path[1] === "/" || path[1] === "\\")) return fallback;
   return path;
 }
+
+export const DEFAULT_PAYMENT_RETURN = "/atlas";
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Strict internal return path sanitizer for payment checkout & billing portal
+ * return URLs (SEC-09). Only accepts `/atlas`, `/atlas/*`, `/settings`, or
+ * `/settings/*` and rejects backslashes, `/@`, control characters, or external hosts.
+ */
+export function sanitizePaymentReturnPath(
+  path: string | null | undefined,
+  fallback: string = DEFAULT_PAYMENT_RETURN,
+): string {
+  if (typeof path !== "string") return fallback;
+  const trimmed = path.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) return fallback;
+  if (CONTROL_CHARS_RE.test(trimmed)) return fallback;
+  if (!trimmed.startsWith("/")) return fallback;
+  if (trimmed.includes("\\")) return fallback;
+  if (trimmed.startsWith("//") || trimmed.startsWith("/@")) return fallback;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, "https://adroit.internal");
+  } catch {
+    return fallback;
+  }
+  if (parsed.origin !== "https://adroit.internal") return fallback;
+
+  const p = parsed.pathname;
+  const isAllowed =
+    p === "/atlas" ||
+    p.startsWith("/atlas/") ||
+    p === "/settings" ||
+    p.startsWith("/settings/");
+  if (!isAllowed) return fallback;
+
+  return `${p}${parsed.search}${parsed.hash}`;
+}

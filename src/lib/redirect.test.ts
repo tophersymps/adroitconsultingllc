@@ -6,7 +6,12 @@
  * default internal path, while genuine internal paths pass through.
  */
 import { describe, it, expect } from "vitest";
-import { sanitizeRedirectPath, DEFAULT_REDIRECT } from "./redirect";
+import {
+  sanitizeRedirectPath,
+  sanitizePaymentReturnPath,
+  DEFAULT_REDIRECT,
+  DEFAULT_PAYMENT_RETURN,
+} from "./redirect";
 
 describe("sanitizeRedirectPath (CWE-601)", () => {
   it("falls back for external absolute URLs", () => {
@@ -49,5 +54,45 @@ describe("sanitizeRedirectPath (CWE-601)", () => {
 
   it("honours a custom fallback", () => {
     expect(sanitizeRedirectPath("https://evil.com", "/home")).toBe("/home");
+  });
+});
+
+describe("sanitizePaymentReturnPath (SEC-09)", () => {
+  it("allows /atlas and /settings paths with clean query/hash", () => {
+    expect(sanitizePaymentReturnPath("/atlas")).toBe("/atlas");
+    expect(sanitizePaymentReturnPath("/atlas/hermes-consultant/lesson-1")).toBe(
+      "/atlas/hermes-consultant/lesson-1",
+    );
+    expect(sanitizePaymentReturnPath("/atlas/redeem?code=ACME")).toBe(
+      "/atlas/redeem?code=ACME",
+    );
+    expect(sanitizePaymentReturnPath("/settings#billing")).toBe(
+      "/settings#billing",
+    );
+  });
+
+  it("rejects non-commerce routes, /@, backslashes, control chars, and external URLs", () => {
+    const evilInputs = [
+      null,
+      undefined,
+      "",
+      "   ",
+      "https://evil.com/atlas",
+      "javascript:alert(1)",
+      "//evil.com/atlas",
+      "///evil.com/atlas",
+      "/\\evil.com/atlas",
+      "/@evil.com",
+      "/atlas\\evil",
+      "/atlas\u0000foo",
+      "/atlas\r\nLocation: evil",
+      "/admin/offers",
+      "/api/webhooks/stripe",
+      "/field-notes",
+      "atlas/hermes",
+    ];
+    for (const candidate of evilInputs) {
+      expect(sanitizePaymentReturnPath(candidate)).toBe(DEFAULT_PAYMENT_RETURN);
+    }
   });
 });
