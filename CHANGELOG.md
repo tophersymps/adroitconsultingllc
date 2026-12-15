@@ -2,6 +2,16 @@
 
 All notable changes to the Adroit Consulting Blog project will be documented in this file.
 
+### depmap report brand profile
+
+**What** - Added `brand/brand-profile.json`, the Adroit brand profile the depmap report loader (`depmap/report/profile.py`) resolves under the slug `adroit`: entity `Adroit Consulting` with foot line `Adroit Consulting - adroit.io`, the three kit logo variants (cover = `logo/print/adroit-logo-print-300dpi-2000px.png`, footer = `logo/web/adroit-logo-monochrome-navy.svg`, inverse = `logo/print/adroit-logo-mono-white-300dpi-2000px.png`), the live palette mapped onto the report's semantic tokens (navy `#0B1D3A` ink and structure, charcoal `#1F2937` prose, off-white `#F7F8FA` paper, carmine `#A50044` band accent, red `#C8102E` held in reserve), Inter 300-700 and Newsreader 400-600 embedded from `brand/fonts/`, the three-band pairing from the application sheet (HIGH carmine, MEDIUM royal `#004D98`, LOW gray 600) and `forbidden_entities: ["FRAIMERS"]`.
+
+**Why** - The depmap report's default `--brand adroit` render needs the real company identity instead of a hand-set wordmark and an invented accent. Every value comes from the live-site scan of 2026-12-14 and the Adroit reference sheets under `brand/reference/` (sheets 02, 03, 04 and 05); no value is invented.
+
+**Verified** - `python3 -m depmap.report --brand adroit --sample` renders 23 sheets to 23 PDF pages on both A4 and US Letter; the HTML carries the real cover logo and footer mark as data URIs, four `@font-face` rules (Inter and Newsreader latin and latin-ext), no network reference and no hand-set wordmark spans; band contrast recomputed (HIGH 6.34:1 on tint, 7.83:1 on white; MEDIUM 7.02:1 / 8.35:1; LOW 6.62:1 / 7.56:1, all AA).
+
+**Known Issues** - The report has one `--ink` token that paints headings, body text and heavy rules, so navy takes it and charcoal rides `--ink-soft` (prose); the report's display headings stay Inter 400 at the structural tracking where the application sheet sets Inter 700 at -0.025em, because the profile schema carries families, not weights or tracking. Red `#C8102E` is not painted: the printed report has no action for it.
+
 ### Admin Site Features Console and Feature Flags
 
 **What** - Added `public.site_features` (`supabase/migrations/neon/012_site_features.sql`) with server-side caching (`src/lib/feature-flags-server.ts`), public cached `GET /api/features`, admin-only `GET / PATCH /api/admin/features`, and a new **Site Features** page (`/admin/features`) under `AdminShell`. Wired two initial toggles: `salesforce_automation_selector` (Header dropdown, Mobile drawer, Footer Services, `GET /api/search`, and 404 gate on `/tools/automation-selector`) and `seasonal_effects` (`SeasonalEffects` canvas and `SeasonalToggle` in Footer and `/settings`).
