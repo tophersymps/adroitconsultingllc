@@ -1,7 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import Paywall, { DEGRADED_PAYWALL_MESSAGE } from "@/components/Catalog/Paywall";
 import type { PaywallView } from "@/shared/contracts-course-catalog";
+import type { PaywallCommerceContext } from "@/shared/contracts-payments";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
 
 function view(peek: string | null): PaywallView {
   return {
@@ -74,5 +79,51 @@ describe("Paywall degraded status region (A11Y-M1, t_8d1638a7)", () => {
     expect(panel).not.toBeNull();
     const inner = panel!.querySelector(".relative");
     expect(inner!.firstElementChild!.textContent).toContain("Members-only content");
+  });
+});
+
+describe("Paywall interactive commerce mode vs degraded fallback", () => {
+  const commerce: PaywallCommerceContext = {
+    paymentsEnabled: true,
+    courseId: "course-1",
+    seriesSlug: "test-series",
+    courseTitle: "Test Course",
+    accessModel: "one-time",
+    coursePriceCents: 14900,
+    bundles: [],
+    plans: [],
+    isSignedIn: true,
+    returnPath: "/atlas/test-series/lesson-1",
+    totalLessons: 10,
+  };
+
+  it("renders interactive checkout options when commerce is provided and healthy", () => {
+    render(
+      <Paywall
+        view={view("lesson-1")}
+        seriesSlug="test-series"
+        commerce={commerce}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /continue to checkout \(\$149\)/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to static degraded panel even if commerce prop is present", () => {
+    render(
+      <Paywall
+        view={view("lesson-1")}
+        seriesSlug="test-series"
+        degraded
+        commerce={commerce}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      DEGRADED_PAYWALL_MESSAGE,
+    );
+    expect(
+      screen.queryByRole("button", { name: /continue to checkout/i }),
+    ).toBeNull();
   });
 });

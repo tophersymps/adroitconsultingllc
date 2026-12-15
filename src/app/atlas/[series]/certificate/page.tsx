@@ -55,6 +55,7 @@ import {
   buildPaywallView,
 } from "@/lib/paywall";
 import { LockedContentPage } from "@/components/Catalog/LockedContentPage";
+import { loadPaywallCommerceContext } from "@/lib/payments/paywall-context";
 import { getLessonsForSeries } from "@/lib/learn";
 import { appendCompletionEvent } from "@/lib/completion";
 import CertificateCelebration from "@/components/Constellations/CertificateCelebration";
@@ -138,10 +139,20 @@ export default async function CertificatePage({ params }: Props) {
     const lessons = getLessonsForSeries(series);
     const courseRow = degraded ? null : await getCourseRowBySlug(series);
     if (!degraded && !courseRow) notFound();
+    const commerce =
+      !degraded && decision?.kind === "paywall" && courseRow
+        ? await loadPaywallCommerceContext({
+            courseRow,
+            userId,
+            returnPath: `/atlas/${series}/certificate`,
+            totalLessons: s.totalLessons,
+          })
+        : null;
     return (
       <LockedContentPage
         seriesSlug={series}
         degraded={degraded}
+        commerce={commerce}
         view={
           courseRow
             ? buildPaywallView({

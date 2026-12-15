@@ -23,6 +23,8 @@ import { getCertExam, getKnowledgeChecks, getQuizForLesson } from "@/lib/quiz";
 import { getCramSheet } from "@/lib/cram-sheets";
 import { CERT_EXAM_MINUTES, CERT_EXAM_PASS_PCT } from "@/lib/exam-config";
 import { accessSeam, getAccessUserId, getCourseRowBySlug } from "@/lib/access";
+import SyllabusUnlockBar from "@/components/Payments/SyllabusUnlockBar";
+import { loadPaywallCommerceContext } from "@/lib/payments/paywall-context";
 import { getCatalogForUserV2, prerequisitesMet } from "@/lib/catalog";
 import { getCompletedCourseIds, getCompletedLessonSlugs } from "@/lib/completion";
 import { StatusBadge } from "@/components/Catalog/StatusBadge";
@@ -102,9 +104,11 @@ export default async function SeriesPage({ params }: Props) {
   // live surface (syllabus from static learn data, DB-only chips omitted) rather
   // than 404/500 — a token-route failure must never destroy a public page.
   const userId = await getAccessUserId();
+  let decision: Awaited<ReturnType<typeof accessSeam.decideCourseAccess>> | null =
+    null;
   let degraded = false;
   try {
-    const decision = await accessSeam.decideCourseAccess(userId, series);
+    decision = await accessSeam.decideCourseAccess(userId, series);
     if (decision.kind === "not-launched") notFound();
   } catch (err) {
     if (!isDbTokenUnavailable(err)) throw err;
@@ -152,6 +156,15 @@ export default async function SeriesPage({ params }: Props) {
   // toggle; the server always passes the canonical asc order.
   const baseLessons = getLessonsForSeries(series);
   const { published, total, curriculum } = getSeriesProgress(s);
+  const syllabusCommerce =
+    !degraded && decision?.kind === "paywall" && courseRow
+      ? await loadPaywallCommerceContext({
+          courseRow,
+          userId,
+          returnPath: `/atlas/${series}`,
+          totalLessons: total,
+        })
+      : null;
   // Lessons the publisher still owes (curriculumLessons - published). This is
   // the "coming soon" count — totalLessons == highest published, so the old
   // total - published was ~0 and hid the real gap.
@@ -305,6 +318,14 @@ export default async function SeriesPage({ params }: Props) {
             )}
           </div>
         </div>
+
+        {/* Series unlock callout when payments are enabled & course is locked */}
+        {syllabusCommerce ? (
+          <SyllabusUnlockBar
+            commerce={syllabusCommerce}
+            firstLessonSlug={baseLessons[0]?.slug ?? null}
+          />
+        ) : null}
 
         {/* Learn v2 profile (ADR-208/209): outcomes, tags, prerequisites + next-course */}
         {(catalogCourse &&

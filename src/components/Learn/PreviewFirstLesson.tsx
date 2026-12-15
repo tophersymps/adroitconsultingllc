@@ -29,7 +29,19 @@ export default function PreviewFirstLesson({
   // route re-runs decideCourseAccess → renders the Paywall with these exact
   // access options. This is the intended terminal — NOT a loop.
   const ctaHref = `/atlas/${seriesSlug}/${view.peekLessonSlug ?? lesson.slug}`;
-  const unlockLabel = "Unlock full course →";
+  const unlockLabel = "Unlock full course ->";
+  const supportsOneTime = view.options.some(
+    (o) => o.model === "one-time" || o.model === "sub-or-one-time",
+  );
+  const supportsSub = view.options.some(
+    (o) => o.model === "subscription" || o.model === "sub-or-one-time",
+  );
+  const unlockPhrase = supportsOneTime
+    ? "when you enroll"
+    : "when you subscribe";
+  const seamLockCopy = supportsOneTime
+    ? "Content locked: enroll to continue"
+    : "Content locked: subscribe to continue";
 
   return (
     <main id="main" className="flex-1">
@@ -51,7 +63,7 @@ export default function PreviewFirstLesson({
           </span>
           <span>
             You&rsquo;re previewing <strong>lesson 1 of {totalLessons}</strong>. You can
-            read the first lesson — the full course unlocks when you subscribe.
+            read the first lesson; the full course unlocks {unlockPhrase}.
           </span>
           <span className="ml-auto flex items-center gap-2">
             <Link
@@ -135,7 +147,7 @@ export default function PreviewFirstLesson({
               }}
             >
               <span aria-hidden className="text-[var(--signal-pending)]">🔒</span>
-              Content locked — subscribe to continue
+              {seamLockCopy}
             </span>
           </div>
         </div>
@@ -180,9 +192,17 @@ export default function PreviewFirstLesson({
               </span>
             </Link>
             <div className="font-mono text-[10px] text-white/50 mt-4">
-              You&rsquo;ve already previewed lesson 1 · choose{" "}
-              <Link href={ctaHref} className="text-white/80 underline">subscription</Link> or{" "}
-              <Link href={ctaHref} className="text-white/80 underline">one-time</Link>
+              You&rsquo;ve already previewed lesson 1 ·{" "}
+              {supportsSub && supportsOneTime ? (
+                <>
+                  choose <Link href={ctaHref} className="text-white/80 underline">one-time purchase</Link> or{" "}
+                  <Link href={ctaHref} className="text-white/80 underline">subscription</Link>
+                </>
+              ) : supportsOneTime ? (
+                <Link href={ctaHref} className="text-white/80 underline">view purchase options</Link>
+              ) : (
+                <Link href={ctaHref} className="text-white/80 underline">view membership options</Link>
+              )}
             </div>
           </div>
         </div>

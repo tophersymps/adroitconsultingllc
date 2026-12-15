@@ -2,6 +2,7 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import Paywall from "@/components/Catalog/Paywall";
 import type { PaywallView } from "@/shared/contracts-course-catalog";
+import type { PaywallCommerceContext } from "@/shared/contracts-payments";
 
 /**
  * LockedContentPage — full-page wrapper rendering the Paywall for a locked
@@ -15,16 +16,23 @@ export function LockedContentPage({
   view,
   seriesSlug,
   degraded = false,
+  commerce = null,
 }: {
   view: PaywallView;
   seriesSlug: string;
   degraded?: boolean;
+  commerce?: PaywallCommerceContext | null;
 }) {
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
       <main id="main" className="flex-1">
-        <Paywall view={view} seriesSlug={seriesSlug} degraded={degraded} />
+        <Paywall
+          view={view}
+          seriesSlug={seriesSlug}
+          degraded={degraded}
+          commerce={commerce}
+        />
       </main>
       <Footer />
     </div>
