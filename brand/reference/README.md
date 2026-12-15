@@ -6,7 +6,9 @@ the mark, the palette and the type; it never carries the mood board, and it neve
 **One entity per file.** Adroit Consulting only. No other company's name, colour, asset or template
 appears anywhere in this set. A partner deliverable is produced by swapping the mark slot and the accent
 on the partner plate of sheet 05, not by mixing identities in one file. The only non-Adroit names in the
-set are the two fictional placeholders in sheet 06 (plate 05), labelled as placeholders on the sheet.
+set are the fictional placeholder HALCYON PARTNERS (with its HP monogram) in sheet 06 plate 05, labelled as a
+placeholder on the sheet, and the unnamed partner placeholders PARTNER MARK and Partner entity on the partner
+plate of sheet 05.
 
 ## The sheets
 
@@ -33,10 +35,10 @@ nothing else:
 2. **The kit**, in `brand/logo/` and `brand/logo/guidelines/`.
 
 **Where the two disagree, the live site wins**, and the disagreement is named on the sheet rather than
-smoothed over. `02-palette.html` plate 06 records all three that were found; `04-logo-usage.html`
-plate 06 records five; `05-application-sheet.html` plate 06 carries the one that reaches print: on the
-inverse ground the band accent is carmine light `#C1175F`, which is 3.24:1 on the deepest navy and
-2.32:1 on the raised panel, so it is a rule and a fill there and never a label.
+smoothed over. `02-palette.html` plate 06 records all three that were found; `04-logo-usage.html` plate 06 records five; `05-application-sheet.html` records the one that reaches print in
+the CHECKS block after plate 06 (and in the plate 01 inverse note): on the inverse ground the band accent is
+carmine light `#C1175F`, which is 3.24:1 on the deepest navy and 2.32:1 on the raised panel, so it is a rule
+and a fill there and never a label.
 
 The document application in sheet 05 is derived, not remembered: its band tokens are the palette from
 sheet 02 given a print job (ink, tint, stroke weight, pips, word), its type is the scale from sheet 03
