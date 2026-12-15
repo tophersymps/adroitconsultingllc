@@ -12,8 +12,8 @@ appears anywhere in this set.
 |---|---|
 | `01-moodboard.html` | What does an Adroit artifact look and feel like? Navy structural field, off-white paper, one carmine band, red held for action, editorial density, negative display tracking. |
 | `02-palette.html` | What is each colour for, what surface does it actually sit on, and what is its measured ratio there? Carries the two-accent split: carmine `#A50044` for the band and the live call to action, red `#C8102E` for the interactive accent, and red is never decoration. |
-| `03-type-specimen.html` | Planned (RA2). Which face at which size, weight and tracking, and what each one must not be used for. |
-| `04-logo-usage.html` | Planned (RA2). Which mark variant goes on which ground, clear space, minimum sizes. |
+| `03-type-specimen.html` | Which face at which size, weight and tracking, and what each one must not be used for. Inter 300 to 800, Newsreader 400 to 600 for reading prose, SF Mono for evidence literals, the negative display tracking at -0.025em with the positive-tracked caps counter-example, and the scale converted to points for print. |
+| `04-logo-usage.html` | Which mark variant goes on which ground, the clear space measured from the height of the A, minimum sizes at 120 px full lockup, 32 px icon-only and 1 in / 25 mm print, the prohibited treatments shown, and the five places the written guidelines disagree with the files and the live site. |
 | `05-application-sheet.html` | Planned (RA3). How a document from this company is laid out: cover plate, section header, table furniture, running footer, band. |
 | `06-do-dont.html` | Planned (RA3). The failures, shown rather than described, each as a good and bad pair. |
 
@@ -49,9 +49,12 @@ scan recorded by hand reproduce exactly: carmine `#A50044` on white 7.83:1, red 
 
 - **The mark is the kit asset**, embedded whole as a data URI from `brand/logo/web/`. It is never a
   name typeset into text spans, and it is never recoloured beyond the approved variants.
-- **Inter and Newsreader** are embedded as woff2 data URIs (SIL Open Font Licence 1.1), the same
-  families and weights the live site self hosts. Sheet 04 will commit subsets under `brand/fonts/`;
-  these two sheets carry their own copy so that they render the company's real type from disk.
+- **Inter and Newsreader** are committed under `brand/fonts/` as latin and latin-ext variable woff2
+  subsets from Google Fonts (SIL Open Font Licence 1.1), with the licence notices and provenance in
+  `brand/fonts/LICENSES.md`. Each sheet also embeds the subsets it needs as data URIs so that it
+  renders the company's real type from disk with no network.
+- **The logo variants** used by sheet 04 are byte-for-byte copies under `reference/assets/logo/`,
+  with their md5s and source paths in `reference/assets/logo/README.md`. Never redraw the mark.
 - **No network request.** Each sheet opens from a file path with no server, no CDN and no fetched
   asset. There is no generated imagery in this set: atmosphere comes from the site's own hero field
   values and from CSS work, so a future worker cannot mistake an exploration for a brand asset.
