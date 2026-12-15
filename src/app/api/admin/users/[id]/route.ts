@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   activeSubscriptionOf,
+  getActiveAdminCount,
   requireAdminApi,
   notFoundJson,
   writeAuditLog,
@@ -132,11 +133,8 @@ export async function DELETE(req: NextRequest, { params }: Params) {
       ((targetRoleRow as { role: UserRole } | null)?.role) ?? "member";
 
     if (targetRole === "admin") {
-      const { count } = await service
-        .from("user_roles")
-        .select("user_id", { count: "exact", head: true })
-        .eq("role", "admin");
-      if ((count ?? 0) <= 1) {
+      const activeAdmins = await getActiveAdminCount(service);
+      if (activeAdmins <= 1) {
         return NextResponse.json(
           { ok: false, error: "Cannot delete the last remaining admin" },
           { status: 409 },

@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
 import "./globals.css";
 import { siteConfig, buildMetadata } from "@/lib/seo";
+import { getSiteFeatures } from "@/lib/feature-flags-server";
+import FeatureFlagsProvider from "@/components/FeatureFlagsProvider";
 import { ThemeProvider } from "@/components/Theme/ThemeProvider";
 import AnalyticsInit from "@/components/Analytics/AnalyticsInit";
 import VercelAnalytics from "@/components/Analytics/VercelAnalytics";
@@ -60,11 +62,13 @@ function themeFoucScript() {
   return `(function(){try{var p=JSON.parse(localStorage.getItem('adroit-theme')||'{"mode":"light"}');var m=(p&&p.v===2)?(p.mode||'light'):'light';var dark=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);if(dark)document.documentElement.classList.add('dark');}catch(e){}})();`;
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const initialFlags = await getSiteFeatures();
+
   return (
     <html
       lang="en"
@@ -79,17 +83,19 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeFoucScript() }} />
       </head>
       <body className="min-h-full flex flex-col">
-        <ThemeProvider>
-          <AnalyticsInit />
-          <VercelAnalytics />
-          <CookieConsent />
-          <SeasonalEffects />
-          <a href="#main" className="skip-link">
-            Skip to content
-          </a>
-          {children}
-          <FloatingNav />
-        </ThemeProvider>
+        <FeatureFlagsProvider initialFlags={initialFlags}>
+          <ThemeProvider>
+            <AnalyticsInit />
+            <VercelAnalytics />
+            <CookieConsent />
+            <SeasonalEffects />
+            <a href="#main" className="skip-link">
+              Skip to content
+            </a>
+            {children}
+            <FloatingNav />
+          </ThemeProvider>
+        </FeatureFlagsProvider>
       </body>
     </html>
   );

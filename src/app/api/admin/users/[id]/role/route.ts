@@ -4,7 +4,12 @@
  * Contract: SetRoleRequest.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdminApi, notFoundJson, writeAuditLog } from "@/lib/admin";
+import {
+  getActiveAdminCount,
+  notFoundJson,
+  requireAdminApi,
+  writeAuditLog,
+} from "@/lib/admin";
 import { getSupabaseServerClient } from "@/lib/db/server";
 import { getAuthUser } from "@/lib/auth/users";
 import {
@@ -66,12 +71,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           { status: 400 },
         );
       }
-      const { data: adminRows, error: adminErr } = await service
-        .from("user_roles")
-        .select("user_id")
-        .eq("role", "admin");
-      if (adminErr) throw adminErr;
-      const adminCount = (adminRows ?? []).length;
+      const adminCount = await getActiveAdminCount(service);
       if (adminCount <= 1) {
         return NextResponse.json(
           { error: "Cannot demote the last admin" },

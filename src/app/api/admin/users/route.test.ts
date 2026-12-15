@@ -13,8 +13,17 @@ const { mocks } = vi.hoisted(() => {
   const getAccessUserId = vi.fn();
   const isAdmin = vi.fn();
   const listAuthUsers = vi.fn();
+  const createAuthUserIdentity = vi.fn();
   const service = { from: vi.fn() };
-  return { mocks: { getAccessUserId, isAdmin, listAuthUsers, service } };
+  return {
+    mocks: {
+      getAccessUserId,
+      isAdmin,
+      listAuthUsers,
+      createAuthUserIdentity,
+      service,
+    },
+  };
 });
 
 vi.mock("@/lib/access", () => ({
@@ -30,9 +39,10 @@ vi.mock("@/lib/db/server", () => ({
 
 vi.mock("@/lib/auth/users", () => ({
   listAuthUsers: mocks.listAuthUsers,
+  createAuthUserIdentity: mocks.createAuthUserIdentity,
 }));
 
-import { GET } from "./route";
+import { GET, POST } from "./route";
 
 const ADMIN_ID = "admin-1";
 
@@ -218,5 +228,71 @@ describe("GET /api/admin/users — GoTrue auth source (t_48183726)", () => {
     expect(rows.find((r) => r.user_id === "u-expired")?.subscription).toBeNull();
     // No rows → null.
     expect(rows.find((r) => r.user_id === "u-none")?.subscription).toBeNull();
+  });
+});
+
+describe("POST /api/admin/users — write integrity", () => {
+  it("returns 500 instead of 201 when user_roles upsert fails", async () => {
+    admin();
+    mocks.createAuthUserIdentity.mockResolvedValue({
+      id: "new-user-1",
+      email: "new@adroit.io",
+      name: "New User",
+    });
+    mocks.service.from.mockImplementation((table: string) => {
+      if (table === "user_roles") {
+        return {
+          upsert: async () => ({ error: { message: "RLS write failed" } }),
+        };
+      }
+      return { upsert: async () => ({ error: null }) };
+    });
+
+    const postReq = new NextRequest("http://localhost:3000/api/admin/users", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "http://localhost:3000",
+      },
+      body: JSON.stringify({
+        email: "new@adroit.io",
+        role: "admin",
+        send_invite: false,
+      }),
+    });
+
+    const res = await POST(postReq);
+    expect(res.status).toBe(500);
+  });
+
+  it("returns 400 when a requested course_id does not exist", async () => {
+    admin();
+    mocks.service.from.mockImplementation((table: string) => {
+      if (table === "courses") {
+        return {
+          select: () => ({
+            in: async () => ({ data: [], error: null }),
+          }),
+        };
+      }
+      return { upsert: async () => ({ error: null }) };
+    });
+
+    const postReq = new NextRequest("http://localhost:3000/api/admin/users", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "http://localhost:3000",
+      },
+      body: JSON.stringify({
+        email: "new@adroit.io",
+        course_ids: ["missing-course-id"],
+        send_invite: false,
+      }),
+    });
+
+    const res = await POST(postReq);
+    expect(res.status).toBe(400);
+    expect(mocks.createAuthUserIdentity).not.toHaveBeenCalled();
   });
 });

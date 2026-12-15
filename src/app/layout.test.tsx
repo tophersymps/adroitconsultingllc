@@ -34,15 +34,23 @@ vi.mock("@/components/Theme/ThemeProvider", () => ({
   ThemeProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("@/components/Analytics/AnalyticsInit", () => ({ default: () => null }));
+vi.mock("@/components/Analytics/VercelAnalytics", () => ({ default: () => null }));
 vi.mock("@/components/CookieConsent", () => ({ default: () => null }));
+vi.mock("@/lib/feature-flags-server", () => ({
+  getSiteFeatures: async () => ({
+    salesforce_automation_selector: true,
+    workflow_savings_estimator: false,
+    seasonal_effects: true,
+  }),
+}));
 
 import RootLayout from "./layout";
 
-/** RootLayout is a plain function component — call it to inspect the tree. */
-function renderLayout(): ElementLike {
-  return RootLayout({
+/** RootLayout is an async server component — await it to inspect the tree. */
+async function renderLayout(): Promise<ElementLike> {
+  return (await RootLayout({
     children: <main id="main">content</main>,
-  }) as unknown as ElementLike;
+  })) as unknown as ElementLike;
 }
 
 function childrenOf(node: ElementLike): ElementLike[] {
@@ -51,14 +59,14 @@ function childrenOf(node: ElementLike): ElementLike[] {
 }
 
 describe("app/layout — theme FOUC hydration guard", () => {
-  it("marks <html> as hydration-tolerant so the pre-hydration theme class survives", () => {
-    const html = renderLayout();
+  it("marks <html> as hydration-tolerant so the pre-hydration theme class survives", async () => {
+    const html = await renderLayout();
     expect(html.type).toBe("html");
     expect(html.props.suppressHydrationWarning).toBe(true);
   });
 
-  it("still emits the FOUC guard inline in <head> (before hydration can run)", () => {
-    const html = renderLayout();
+  it("still emits the FOUC guard inline in <head> (before hydration can run)", async () => {
+    const html = await renderLayout();
     const head = childrenOf(html).find((child) => child.type === "head");
     expect(head).toBeDefined();
 

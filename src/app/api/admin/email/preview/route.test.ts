@@ -2,9 +2,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
-const { mocks } = vi.hoisted(() => ({
-  mocks: {
+  const mocks = vi.hoisted(() => ({
     requireAdminApi: vi.fn(),
+    writeAuditLog: vi.fn(),
     checkOrigin: vi.fn(),
     checkRateLimit: vi.fn(),
     getClientIp: vi.fn(),
@@ -13,11 +13,11 @@ const { mocks } = vi.hoisted(() => ({
     sendWeeklyDigestEmail: vi.fn(),
     buildWeeklyDigestSubject: vi.fn(),
     buildWeeklyDigestHtml: vi.fn(),
-  },
-}));
+  }));
 
 vi.mock("@/lib/admin", () => ({
   requireAdminApi: mocks.requireAdminApi,
+  writeAuditLog: mocks.writeAuditLog,
 }));
 
 vi.mock("@/lib/api-security", () => ({
@@ -209,6 +209,18 @@ describe("POST /api/admin/email/preview", () => {
       unsubscribeToken: "preview-token",
       subjectPrefix: "[Preview]",
       editorNote: "Welcome to issue 12",
+    });
+    expect(mocks.writeAuditLog).toHaveBeenCalledWith({
+      actorUserId: "admin-1",
+      action: "email.preview_send",
+      targetType: "email",
+      targetId: "admin@adroit.io",
+      details: {
+        days: 14,
+        postsCount: 1,
+        resendId: "re_preview_123",
+        hasEditorNote: true,
+      },
     });
   });
 });

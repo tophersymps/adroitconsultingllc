@@ -42,6 +42,15 @@ const NAV: NavSection[] = [
 
 const MD_BREAKPOINT = 768;
 
+function adminSectionTitle(pathname: string): string {
+  if (pathname.startsWith("/admin/features")) return "Site Features";
+  if (pathname.startsWith("/admin/email")) return "Email Digest";
+  if (pathname.startsWith("/admin/audit")) return "Audit Log";
+  if (pathname.startsWith("/admin/analytics")) return "Analytics";
+  if (pathname.startsWith("/admin/offers")) return "Offers & Coupons";
+  return "Course Catalog & Access Control";
+}
+
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -216,7 +225,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </svg>
           </button>
           <span className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--admin-table-head)] truncate">
-            Course Catalog &amp; Access Control · {pathname}
+            {adminSectionTitle(pathname)} · {pathname}
           </span>
         </div>
         <main id="main" className="flex-1 px-4 py-6 sm:px-6">

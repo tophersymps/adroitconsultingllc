@@ -20,7 +20,9 @@ vi.mock("@neondatabase/serverless", () => ({ neon: mocks.neon }));
 
 import {
   authUserIdsExist,
+  countActiveAdmins,
   getAuthUser,
+  getUserAccountBlockState,
   listAuthUsers,
   __resetAuthUsersSqlForTests,
 } from "./users";
@@ -125,5 +127,31 @@ describe("authUserIdsExist", () => {
     const known = await authUserIdsExist(["", "1", "2", "not-a-uuid"]);
     expect(known.size).toBe(0);
     expect(mocks.query).not.toHaveBeenCalled();
+  });
+});
+
+describe("countActiveAdmins", () => {
+  it("counts only non-frozen, non-tombstoned admins", async () => {
+    mocks.query
+      .mockResolvedValueOnce([]) // ensureLifecycleColumns
+      .mockResolvedValueOnce([{ count: 2 }]);
+    await expect(countActiveAdmins()).resolves.toBe(2);
+    const [sqlText] = mocks.query.mock.calls[1];
+    expect(sqlText).toContain("r.role = 'admin'");
+    expect(sqlText).toContain("u.frozen_at IS NULL");
+    expect(sqlText).toContain("u.deleted_at IS NULL");
+  });
+});
+
+describe("getUserAccountBlockState", () => {
+  const UUID = "3f2b8c1e-9d4a-4f7b-8c2d-1a6e5b9f0c3d";
+
+  it("propagates DB errors when DATABASE_URL is configured (fail-closed)", async () => {
+    mocks.query
+      .mockResolvedValueOnce([]) // ensureLifecycleColumns
+      .mockRejectedValueOnce(new Error("connection terminated"));
+    await expect(getUserAccountBlockState(UUID)).rejects.toThrow(
+      "connection terminated",
+    );
   });
 });

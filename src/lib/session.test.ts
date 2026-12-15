@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const { mocks } = vi.hoisted(() => {
   const getSession = vi.fn();
   const getAuthServer = vi.fn(() => ({ getSession }));
+  const getUserAccountBlockState = vi.fn();
   /* Cookie-store stand-in for `next/headers`; `cookies` holds the names set. */
   const cookies = new Set<string>();
   const cookieStore = {
@@ -25,12 +26,23 @@ const { mocks } = vi.hoisted(() => {
    * cookie family is accepted from `x-forwarded-proto`. */
   const requestHeaders = new Headers({ "x-forwarded-proto": "https" });
   return {
-    mocks: { getSession, getAuthServer, cookies, cookieStore, requestHeaders },
+    mocks: {
+      getSession,
+      getAuthServer,
+      getUserAccountBlockState,
+      cookies,
+      cookieStore,
+      requestHeaders,
+    },
   };
 });
 
 vi.mock("@/lib/auth/server", () => ({
   getAuthServer: mocks.getAuthServer,
+}));
+
+vi.mock("@/lib/auth/users", () => ({
+  getUserAccountBlockState: mocks.getUserAccountBlockState,
 }));
 
 vi.mock("next/headers", () => ({
@@ -70,6 +82,11 @@ beforeEach(() => {
    * that short-circuits never consumes its queue, and the leftover would be
    * served to the next test's strict read. */
   mocks.getSession.mockReset();
+  mocks.getUserAccountBlockState.mockResolvedValue({
+    blocked: false,
+    reason: null,
+    frozenReason: null,
+  });
   /* Default: a signed-in https request. Guest tests opt out explicitly. */
   mocks.requestHeaders.set("x-forwarded-proto", "https");
   setSessionCookie(true);
@@ -362,5 +379,16 @@ describe("readSessionUser", () => {
     mocks.getSession.mockResolvedValue(SESSION);
     await readSessionUser();
     expect(consoleSpy).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when getUserAccountBlockState throws a DB error", async () => {
+    mocks.getSession.mockResolvedValue(SESSION);
+    mocks.getUserAccountBlockState.mockRejectedValue(new Error("DB timeout"));
+
+    await expect(readSessionUser()).resolves.toEqual({
+      ok: false,
+      failure: { errorClass: "network" },
+    });
+    await expect(getSessionUser()).resolves.toBeNull();
   });
 });

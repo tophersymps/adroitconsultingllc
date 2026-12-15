@@ -208,6 +208,8 @@ describe("/api/admin/features", () => {
     expect(mocks.revalidateTag).toHaveBeenCalledWith(FEATURE_FLAGS_TAG, {
       expire: 0,
     });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/");
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/sitemap.xml");
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/api/features");
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/api/search");
     expect(mocks.revalidatePath).toHaveBeenCalledWith(

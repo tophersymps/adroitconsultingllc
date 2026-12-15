@@ -157,6 +157,27 @@ export async function authUserIdsExist(ids: string[]): Promise<Set<string>> {
   return new Set(rows.map((r) => r.id));
 }
 
+/**
+ * Count active (non-frozen, non-tombstoned) admin accounts.
+ * Used by last-admin lockout guards so frozen or soft-deleted admins
+ * never inflate the remaining admin count. Returns null when DATABASE_URL
+ * is absent (unit test environments without a DB).
+ */
+export async function countActiveAdmins(): Promise<number | null> {
+  if (!process.env.DATABASE_URL) return null;
+  await ensureLifecycleColumns();
+  const rows = await query<{ count: number }>(
+    `SELECT COUNT(*)::int AS count
+       FROM public.user_roles r
+       JOIN neon_auth."user" a ON a.id = r.user_id
+       LEFT JOIN public."user" u ON u.id = r.user_id
+      WHERE r.role = 'admin'
+        AND u.frozen_at IS NULL
+        AND u.deleted_at IS NULL`,
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
 function normalizeLifecycleRow(raw: {
   id: string;
   email: string;
@@ -304,8 +325,9 @@ export async function getAdminUserDetail(
 
 /**
  * Lightweight check used by session & login routes to verify whether a user
- * is currently frozen or soft-deleted. Fails open if DATABASE_URL is absent in
- * unit test environments.
+ * is currently frozen or soft-deleted. Skips querying when DATABASE_URL is
+ * absent (unit test environments without a DB); fails closed on DB errors
+ * when DATABASE_URL is configured.
  */
 export async function getUserAccountBlockState(
   userId: string,
@@ -313,33 +335,29 @@ export async function getUserAccountBlockState(
   if (!userId || !isUuid(userId) || !process.env.DATABASE_URL) {
     return { blocked: false, reason: null, frozenReason: null };
   }
-  try {
-    await ensureLifecycleColumns();
-    const rows = await query<{
-      frozen_at: string | null;
-      frozen_reason: string | null;
-      deleted_at: string | null;
-    }>(
-      `SELECT frozen_at::text AS frozen_at,
-              frozen_reason,
-              deleted_at::text AS deleted_at
-         FROM public."user"
-        WHERE id = $1::uuid
-        LIMIT 1`,
-      [userId],
-    );
-    const row = rows[0];
-    if (!row) return { blocked: false, reason: null, frozenReason: null };
-    if (row.deleted_at) {
-      return { blocked: true, reason: "tombstoned", frozenReason: null };
-    }
-    if (row.frozen_at) {
-      return { blocked: true, reason: "frozen", frozenReason: row.frozen_reason ?? null };
-    }
-    return { blocked: false, reason: null, frozenReason: null };
-  } catch {
-    return { blocked: false, reason: null, frozenReason: null };
+  await ensureLifecycleColumns();
+  const rows = await query<{
+    frozen_at: string | null;
+    frozen_reason: string | null;
+    deleted_at: string | null;
+  }>(
+    `SELECT frozen_at::text AS frozen_at,
+            frozen_reason,
+            deleted_at::text AS deleted_at
+       FROM public."user"
+      WHERE id = $1::uuid
+      LIMIT 1`,
+    [userId],
+  );
+  const row = rows[0];
+  if (!row) return { blocked: false, reason: null, frozenReason: null };
+  if (row.deleted_at) {
+    return { blocked: true, reason: "tombstoned", frozenReason: null };
   }
+  if (row.frozen_at) {
+    return { blocked: true, reason: "frozen", frozenReason: row.frozen_reason ?? null };
+  }
+  return { blocked: false, reason: null, frozenReason: null };
 }
 
 /**

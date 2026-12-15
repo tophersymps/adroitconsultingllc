@@ -16,7 +16,13 @@ export async function GET(req: NextRequest) {
   const gate = await requireAdminApi();
   if (!gate.ok) return gate.response;
 
-  const limit = Math.min(Number(req.nextUrl.searchParams.get("limit") ?? 100), 500);
+  const parsedLimit = Number.parseInt(
+    req.nextUrl.searchParams.get("limit") ?? "100",
+    10,
+  );
+  const limit = Number.isFinite(parsedLimit)
+    ? Math.min(Math.max(parsedLimit, 1), 500)
+    : 100;
   const action = (req.nextUrl.searchParams.get("action") ?? "").trim();
   const actor = (req.nextUrl.searchParams.get("actor") ?? "").trim();
 

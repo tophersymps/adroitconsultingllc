@@ -5,7 +5,12 @@
  * Writes `user.freeze` / `user.unfreeze` to `admin_audit_log`.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdminApi, notFoundJson, writeAuditLog } from "@/lib/admin";
+import {
+  getActiveAdminCount,
+  notFoundJson,
+  requireAdminApi,
+  writeAuditLog,
+} from "@/lib/admin";
 import { getSupabaseServerClient } from "@/lib/db/server";
 import * as authUsersModule from "@/lib/auth/users";
 import { checkOrigin, checkRateLimit, getClientIp } from "@/lib/api-security";
@@ -74,11 +79,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       const targetRole =
         ((roleRow as { role: UserRole } | null)?.role) ?? "member";
       if (targetRole === "admin") {
-        const { count } = await service
-          .from("user_roles")
-          .select("user_id", { count: "exact", head: true })
-          .eq("role", "admin");
-        if ((count ?? 0) <= 1) {
+        const activeAdmins = await getActiveAdminCount(service);
+        if (activeAdmins <= 1) {
           return NextResponse.json(
             { ok: false, error: "Cannot freeze the last remaining admin" },
             { status: 409 },
