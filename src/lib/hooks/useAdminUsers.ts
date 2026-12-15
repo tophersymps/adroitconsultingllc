@@ -119,7 +119,7 @@ export function useAdminUsers() {
     userId: string;
     courseId: string;
     from: EntitlementSource;
-    to: EntitlementSource;
+    to: "granted" | "one-time";
   }): Promise<boolean> {
     const revoked = await revoke(args.userId, args.courseId);
     if (!revoked) return false;

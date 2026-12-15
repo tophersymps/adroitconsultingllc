@@ -23,6 +23,7 @@ export interface AdminFeatureItem {
 }
 
 const CATEGORY_ORDER: readonly FeatureFlagCategory[] = [
+  "Commerce",
   "Tools",
   "Site Experience",
 ];

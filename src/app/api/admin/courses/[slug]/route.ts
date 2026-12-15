@@ -66,9 +66,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (
     body.price_cents !== undefined &&
     body.price_cents !== null &&
-    (typeof body.price_cents !== "number" || body.price_cents < 0)
+    (typeof body.price_cents !== "number" ||
+      !Number.isInteger(body.price_cents) ||
+      body.price_cents < 0)
   ) {
     return NextResponse.json({ error: "Invalid price_cents" }, { status: 400 });
+  }
+  if (
+    typeof body.price_cents === "number" &&
+    body.price_cents > 0 &&
+    body.price_cents < 50
+  ) {
+    return NextResponse.json(
+      { error: "price_cents must be 0 or at least 50 ($0.50)" },
+      { status: 400 },
+    );
   }
   // Learn v2 org/profile field validation (migration 009 / ADR-208).
   if (body.difficulty !== undefined && body.difficulty !== null && !DIFFICULTIES.includes(body.difficulty)) {
@@ -166,6 +178,30 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           { status: 400 },
         );
       }
+    }
+
+    // SEC-01: Live commercial courses must carry an integer price >= 50 cents ($0.50).
+    const effectiveStatus = body.status ?? existingRow.status;
+    const effectiveModel = body.access_model ?? existingRow.access_model;
+    const effectivePrice =
+      body.price_cents !== undefined
+        ? body.price_cents
+        : existingRow.price_cents;
+    if (
+      effectiveStatus === "live" &&
+      (effectiveModel === "one-time" || effectiveModel === "sub-or-one-time") &&
+      (typeof effectivePrice !== "number" ||
+        !Number.isInteger(effectivePrice) ||
+        effectivePrice < 50)
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Live commercial courses require an integer price_cents of at least 50 ($0.50)",
+        },
+        { status: 400 },
+      );
     }
 
     const updates: Record<string, unknown> = {

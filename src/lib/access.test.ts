@@ -12,6 +12,7 @@ import {
   createAccessSeam,
   decideCourseAccessFromInput,
   effectiveAccessState,
+  hasDirectCourseEntitlementFor,
   isGuestVisibleCourse,
   type PlatformDataLoader,
 } from "@/lib/access";
@@ -163,7 +164,7 @@ describe("decideCourseAccessFromInput", () => {
     ).toEqual({ kind: "admin-preview" });
   });
 
-  it("one-time model → granted only with a one-time entitlement (granted does NOT unlock)", () => {
+  it("one-time model → granted only with a commercial direct entitlement (granted does NOT unlock)", () => {
     const c = course({ access_model: "one-time" });
     expect(
       decideCourseAccessFromInput({
@@ -174,15 +175,43 @@ describe("decideCourseAccessFromInput", () => {
         now: NOW,
       }),
     ).toEqual({ kind: "paywall" });
-    expect(
-      decideCourseAccessFromInput({
-        course: c,
-        isAdmin: false,
-        entitlements: [entitlement({ source: "one-time" })],
-        subscriptions: [],
-        now: NOW,
-      }),
-    ).toEqual({ kind: "granted" });
+    for (const source of ["one-time", "bundle", "voucher"] as const) {
+      expect(
+        decideCourseAccessFromInput({
+          course: c,
+          isAdmin: false,
+          entitlements: [entitlement({ source })],
+          subscriptions: [],
+          now: NOW,
+        }),
+      ).toEqual({ kind: "granted" });
+    }
+  });
+
+  it("bundle and voucher sources never unlock a stealth granted-model course (SEC-02)", () => {
+    const c = course({ access_model: "granted" });
+    for (const source of ["one-time", "bundle", "voucher"] as const) {
+      expect(
+        hasDirectCourseEntitlementFor(c.id, [entitlement({ source })]),
+      ).toBe(true);
+      expect(
+        decideCourseAccessFromInput({
+          course: c,
+          isAdmin: false,
+          entitlements: [entitlement({ source })],
+          subscriptions: [],
+          now: NOW,
+        }),
+      ).toEqual({ kind: "not-launched" });
+      expect(
+        effectiveAccessState({
+          course: c,
+          entitlements: [entitlement({ source })],
+          subscriptions: [],
+          now: NOW,
+        }),
+      ).toBe("none");
+    }
   });
 
   it("subscription model → granted with an active in-future subscription", () => {
@@ -217,17 +246,19 @@ describe("decideCourseAccessFromInput", () => {
     ).toEqual({ kind: "paywall" });
   });
 
-  it("sub-or-one-time → granted with a one-time entitlement OR an active sub", () => {
+  it("sub-or-one-time → granted with a direct entitlement (one-time/bundle/voucher) OR an active sub", () => {
     const c = course({ access_model: "sub-or-one-time" });
-    expect(
-      decideCourseAccessFromInput({
-        course: c,
-        isAdmin: false,
-        entitlements: [entitlement({ source: "one-time" })],
-        subscriptions: [],
-        now: NOW,
-      }),
-    ).toEqual({ kind: "granted" });
+    for (const source of ["one-time", "bundle", "voucher"] as const) {
+      expect(
+        decideCourseAccessFromInput({
+          course: c,
+          isAdmin: false,
+          entitlements: [entitlement({ source })],
+          subscriptions: [],
+          now: NOW,
+        }),
+      ).toEqual({ kind: "granted" });
+    }
     expect(
       decideCourseAccessFromInput({
         course: c,
@@ -296,15 +327,17 @@ describe("effectiveAccessState (ADR-220 five-state resolver)", () => {
     ).toBe("granted");
   });
 
-  it("one-time entitlement → one-time", () => {
-    expect(
-      effectiveAccessState({
-        course: course({ access_model: "one-time" }),
-        entitlements: [entitlement({ source: "one-time" })],
-        subscriptions: [],
-        now: NOW,
-      }),
-    ).toBe("one-time");
+  it("one-time / bundle / voucher entitlement → one-time", () => {
+    for (const source of ["one-time", "bundle", "voucher"] as const) {
+      expect(
+        effectiveAccessState({
+          course: course({ access_model: "one-time" }),
+          entitlements: [entitlement({ source })],
+          subscriptions: [],
+          now: NOW,
+        }),
+      ).toBe("one-time");
+    }
   });
 
   it("subscription grants access → subscribed (subscription + sub-or-one-time models)", () => {

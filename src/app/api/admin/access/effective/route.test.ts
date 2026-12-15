@@ -248,4 +248,48 @@ describe("GET /api/admin/access/effective — consolidated accessor (ADR-223)", 
       errorSpy.mockRestore();
     }
   });
+
+  it("applies deterministic precedence (granted > one-time > bundle > voucher) and resolves bundle/voucher to one-time", async () => {
+    admin();
+    mocks.listAuthUsers.mockResolvedValue([
+      { id: "u1", email: "a@adroit.io" },
+      { id: "u2", email: "b@adroit.io" },
+      { id: "u3", email: "c@adroit.io" },
+    ]);
+    wire(
+      [
+        { id: "c1", series_slug: "s1", status: "live", access_model: "sub-or-one-time", price_cents: 14900 },
+      ],
+      [
+        { id: "u1", email: "a@adroit.io" },
+        { id: "u2", email: "b@adroit.io" },
+        { id: "u3", email: "c@adroit.io" },
+      ],
+      {
+        ents: [
+          { user_id: "u1", course_id: "c1", source: "granted" },
+          { user_id: "u1", course_id: "c1", source: "bundle" },
+          { user_id: "u1", course_id: "c1", source: "voucher" },
+          { user_id: "u2", course_id: "c1", source: "voucher" },
+          { user_id: "u2", course_id: "c1", source: "bundle" },
+          { user_id: "u3", course_id: "c1", source: "voucher" },
+        ],
+      },
+    );
+
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const u1 = json.data.users.find((u: { user_id: string }) => u.user_id === "u1");
+    const u2 = json.data.users.find((u: { user_id: string }) => u.user_id === "u2");
+    const u3 = json.data.users.find((u: { user_id: string }) => u.user_id === "u3");
+
+    expect(u1.entitlements.c1).toBe("granted");
+    expect(u2.entitlements.c1).toBe("bundle");
+    expect(u3.entitlements.c1).toBe("voucher");
+
+    expect(json.data.matrix.u1.c1).toBe("granted");
+    expect(json.data.matrix.u2.c1).toBe("one-time");
+    expect(json.data.matrix.u3.c1).toBe("one-time");
+  });
 });

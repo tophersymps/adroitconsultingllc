@@ -33,6 +33,7 @@ describe("SiteFeaturesPanel", () => {
             salesforce_automation_selector: true,
             workflow_savings_estimator: false,
             seasonal_effects: true,
+            course_payments: false,
           },
         }),
       })
@@ -49,6 +50,7 @@ describe("SiteFeaturesPanel", () => {
             salesforce_automation_selector: true,
             workflow_savings_estimator: false,
             seasonal_effects: false,
+            course_payments: false,
           },
         }),
       });
@@ -92,6 +94,7 @@ describe("SiteFeaturesPanel", () => {
             salesforce_automation_selector: true,
             workflow_savings_estimator: false,
             seasonal_effects: true,
+            course_payments: false,
           },
         }),
       })

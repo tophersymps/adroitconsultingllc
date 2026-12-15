@@ -66,7 +66,7 @@ export default function AdminUsersPage() {
     userId: string,
     courseId: string,
     from: EntitlementSource,
-    to: EntitlementSource,
+    to: "granted" | "one-time",
   ): Promise<boolean> {
     const ok = Boolean(
       await usersHook.adjustSource({ userId, courseId, from, to }),

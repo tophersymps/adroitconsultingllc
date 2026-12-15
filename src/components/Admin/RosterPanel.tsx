@@ -6,6 +6,7 @@ import type {
   AccessModel,
   AdminCourseListRow,
   AdminUserListRow,
+  EntitlementSource,
 } from "@/shared/contracts-course-catalog";
 import type { EffectiveAccessState } from "@/lib/access";
 import { EffectiveAccessChip } from "./EffectiveAccessChip";
@@ -50,7 +51,7 @@ export function RosterPanel({
   onAdjust: (
     userId: string,
     courseId: string,
-    from: "granted" | "one-time",
+    from: EntitlementSource,
     to: "granted" | "one-time",
   ) => Promise<boolean>;
   onChangeAccessModel?: (

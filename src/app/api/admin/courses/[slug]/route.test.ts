@@ -214,4 +214,38 @@ describe("PATCH /api/admin/courses/[slug] — Learn v2 profile round-trip (t_f94
     });
     expect(badTags.status).toBe(400);
   });
+
+  it("enforces integer >= 50 cents on live commercial courses (SEC-01)", async () => {
+    admin();
+    wire(existing);
+
+    const floatPrice = await PATCH(req({ price_cents: 99.5 }), {
+      params: Promise.resolve({ slug: "my-course" }),
+    });
+    expect(floatPrice.status).toBe(400);
+
+    const belowFloor = await PATCH(req({ price_cents: 49 }), {
+      params: Promise.resolve({ slug: "my-course" }),
+    });
+    expect(belowFloor.status).toBe(400);
+
+    const zeroCommercial = await PATCH(
+      req({ access_model: "one-time", price_cents: 0 }),
+      { params: Promise.resolve({ slug: "my-course" }) },
+    );
+    expect(zeroCommercial.status).toBe(400);
+
+    const nullCommercial = await PATCH(
+      req({ access_model: "sub-or-one-time", price_cents: null }),
+      { params: Promise.resolve({ slug: "my-course" }) },
+    );
+    expect(nullCommercial.status).toBe(400);
+
+    wire({ ...existing, access_model: "one-time", price_cents: 14900 });
+    const validCommercial = await PATCH(
+      req({ access_model: "one-time", price_cents: 14900 }),
+      { params: Promise.resolve({ slug: "my-course" }) },
+    );
+    expect(validCommercial.status).toBe(200);
+  });
 });

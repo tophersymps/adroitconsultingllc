@@ -305,14 +305,23 @@ describe("POST /api/admin/users/bulk", () => {
   it("soft-revokes course entitlements on revoke-course instead of hard-deleting", async () => {
     admin();
     const deleteSpy = vi.fn();
+    const isCalls: [string, unknown][] = [];
     const updateSpy = vi.fn().mockReturnValue({
       eq: vi.fn().mockReturnValue({
         in: vi.fn().mockReturnValue({
-          is: vi.fn().mockReturnValue({
-            select: vi.fn().mockResolvedValue({
-              data: [{ user_id: USER1 }, { user_id: USER2 }],
-              error: null,
-            }),
+          is: vi.fn().mockImplementation((col: string, val: unknown) => {
+            isCalls.push([col, val]);
+            return {
+              is: vi.fn().mockImplementation((c2: string, v2: unknown) => {
+                isCalls.push([c2, v2]);
+                return {
+                  select: vi.fn().mockResolvedValue({
+                    data: [{ user_id: USER1 }, { user_id: USER2 }],
+                    error: null,
+                  }),
+                };
+              }),
+            };
           }),
         }),
       }),
@@ -338,5 +347,9 @@ describe("POST /api/admin/users/bulk", () => {
     expect(updateSpy).toHaveBeenCalledWith({
       revoked_at: expect.any(String),
     });
+    expect(isCalls).toEqual([
+      ["revoked_at", null],
+      ["order_id", null],
+    ]);
   });
 });

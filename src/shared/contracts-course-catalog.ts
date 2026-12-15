@@ -35,7 +35,7 @@ export type AccessModel =
   | "granted";
 
 /** How an entitlement was granted — source of truth in `user_entitlements.source`. */
-export type EntitlementSource = "granted" | "one-time";
+export type EntitlementSource = "granted" | "one-time" | "bundle" | "voucher";
 
 /** Role stored in `user_roles.role` (default member). */
 export type UserRole = "admin" | "member";
@@ -99,6 +99,9 @@ export interface UserEntitlementRow {
   granted_by: string | null;
   granted_at: string;
   revoked_at: string | null;
+  order_id?: string | null;
+  redemption_id?: string | null;
+  revoked_reason?: string | null;
 }
 
 /** `subscriptions` row — read-only display this build; nothing writes it except schema. */
@@ -253,6 +256,7 @@ export interface GrantEntitlementRequest {
   userId: string;
   courseId: string;
   note?: string;
+  allowPaidRevoke?: boolean;
 }
 
 /** Bulk grant request (US-013). */

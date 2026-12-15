@@ -125,11 +125,13 @@ describe("/api/admin/features", () => {
       "salesforce_automation_selector",
       "workflow_savings_estimator",
       "seasonal_effects",
+      "course_payments",
     ]);
     expect(json.flags).toEqual({
       salesforce_automation_selector: true,
       workflow_savings_estimator: false,
       seasonal_effects: true,
+      course_payments: false,
     });
   });
 
@@ -191,6 +193,7 @@ describe("/api/admin/features", () => {
       salesforce_automation_selector: false,
       workflow_savings_estimator: false,
       seasonal_effects: true,
+      course_payments: false,
     });
 
     expect(mocks.upsertSiteFeature).toHaveBeenCalledWith(

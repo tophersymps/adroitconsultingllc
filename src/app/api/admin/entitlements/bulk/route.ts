@@ -155,13 +155,14 @@ export async function DELETE(req: NextRequest) {
     );
     const note = typeof body.note === "string" ? body.note.trim() || null : null;
 
-    // Soft-revoke active entitlements (granted or one-time) for the selected users.
+    // Soft-revoke active unpaid entitlements (order_id IS NULL) for selected users.
     const { data: revokedRows, error } = await service
       .from("user_entitlements")
       .update({ revoked_at: new Date().toISOString() })
       .eq("course_id", body.courseId)
       .in("user_id", userIds)
       .is("revoked_at", null)
+      .is("order_id", null)
       .select("user_id");
     if (error) throw error;
 

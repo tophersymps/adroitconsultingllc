@@ -19,6 +19,7 @@ import type {
   CatalogSection,
   CourseRow,
   CourseStatus,
+  EntitlementSource,
 } from "@/shared/contracts-course-catalog";
 
 export type CoursesTab = "catalog" | "roster" | "sections" | "matrix";
@@ -297,7 +298,7 @@ function AdminCoursesContent() {
   async function onAdjust(
     userId: string,
     courseId: string,
-    from: "granted" | "one-time",
+    from: EntitlementSource,
     to: "granted" | "one-time",
   ): Promise<boolean> {
     const revoked = await onRevoke(userId, courseId);
