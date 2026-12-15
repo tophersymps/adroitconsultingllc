@@ -57,7 +57,7 @@ function parseYamlSubset(text) {
   return root;
 }
 
-const designText = readFileSync(DESIGN, "utf8");
+const designText = readFileSync(DESIGN, "utf8").replace(/\r\n/g, "\n");
 const frontmatter = designText.match(/^---\n([\s\S]*?)\n---/);
 if (!frontmatter) {
   console.error("DESIGN.md has no YAML frontmatter");
