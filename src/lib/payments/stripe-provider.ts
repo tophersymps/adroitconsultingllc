@@ -4,8 +4,8 @@
  *
  * Security invariants:
  * - Lazy SDK instantiation so `next build` passes without runtime secrets.
- * - Runtime key/env mismatch guard (SEC-17): production requires `sk_live_`;
- *   non-prod and `dev-admin-ux` require `sk_test_`.
+ * - Runtime key/env mismatch guard (SEC-17): production requires `sk_live_` or
+ *   `rk_live_`; non-prod and `dev-admin-ux` require `sk_test_` or `rk_test_`.
  * - Webhook `livemode` must match the configured key mode (SEC-12).
  */
 import "server-only";
@@ -57,11 +57,13 @@ export function resolveValidatedStripeKey(): {
     throw new StripeConfigurationError("STRIPE_SECRET_KEY is not configured");
   }
 
-  const isLiveKey = secretKey.startsWith("sk_live_");
-  const isTestKey = secretKey.startsWith("sk_test_");
+  const isLiveKey =
+    secretKey.startsWith("sk_live_") || secretKey.startsWith("rk_live_");
+  const isTestKey =
+    secretKey.startsWith("sk_test_") || secretKey.startsWith("rk_test_");
   if (!isLiveKey && !isTestKey) {
     throw new StripeConfigurationError(
-      "STRIPE_SECRET_KEY must begin with sk_live_ or sk_test_",
+      "STRIPE_SECRET_KEY must begin with sk_live_, rk_live_, sk_test_, or rk_test_",
     );
   }
 

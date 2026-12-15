@@ -45,6 +45,26 @@ describe("StripePaymentProvider key/environment & webhook verification guards", 
       secretKey: "sk_test_valid",
       isLiveKey: false,
     });
+
+    process.env.STRIPE_SECRET_KEY = "rk_test_restricted";
+    expect(resolveValidatedStripeKey()).toEqual({
+      secretKey: "rk_test_restricted",
+      isLiveKey: false,
+    });
+
+    process.env.STRIPE_SECRET_KEY = "rk_live_restricted";
+    expect(() => resolveValidatedStripeKey()).toThrow(StripeConfigurationError);
+
+    process.env.VERCEL_ENV = "production";
+    process.env.NEON_BRANCH = "production";
+    process.env.STRIPE_SECRET_KEY = "rk_test_restricted";
+    expect(() => resolveValidatedStripeKey()).toThrow(StripeConfigurationError);
+
+    process.env.STRIPE_SECRET_KEY = "rk_live_restricted";
+    expect(resolveValidatedStripeKey()).toEqual({
+      secretKey: "rk_live_restricted",
+      isLiveKey: true,
+    });
   });
 
   it("rejects missing signature, tampered signature, and livemode mismatch (SEC-12)", async () => {
