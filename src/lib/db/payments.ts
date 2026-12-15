@@ -12,6 +12,10 @@ import { neon } from "@neondatabase/serverless";
 import type {
   CouponKind,
   CouponScopeType,
+  CouponTargetType,
+  LearnerBillingResponse,
+  LearnerOrderDto,
+  LearnerOrderItemDto,
   OrderKind,
   OrderProvider,
   OrderStatus,
@@ -1288,4 +1292,255 @@ export async function releasePaymentEmailDelivery(
       WHERE order_id = $1::uuid AND email_type = $2`,
     [orderId, emailType],
   );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Learner Eligibility, Coupon Inspection & Billing Snapshot         */
+/* ------------------------------------------------------------------ */
+
+export async function getUserAccountEligibility(userId: string): Promise<{
+  eligible: boolean;
+  reason: "not_found" | "frozen" | "deleted" | "unverified" | null;
+}> {
+  const sql = sqlClient();
+  const rows = await sql.query(
+    `SELECT frozen_at, deleted_at, emailverified
+       FROM public."user"
+      WHERE id = $1::uuid`,
+    [userId],
+  );
+  const r = rows[0] as
+    | {
+        frozen_at?: string | null;
+        deleted_at?: string | null;
+        emailverified?: boolean;
+      }
+    | undefined;
+  if (!r) return { eligible: false, reason: "not_found" };
+  if (r.deleted_at) return { eligible: false, reason: "deleted" };
+  if (r.frozen_at) return { eligible: false, reason: "frozen" };
+  if (!r.emailverified) return { eligible: false, reason: "unverified" };
+  return { eligible: true, reason: null };
+}
+
+export async function listCouponTargets(
+  couponId: string,
+): Promise<Array<{ targetType: CouponTargetType; targetId: string }>> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT target_type, target_id
+       FROM public.coupon_targets
+      WHERE coupon_id = $1::uuid`,
+    [couponId],
+  )) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    targetType: r.target_type as CouponTargetType,
+    targetId: String(r.target_id),
+  }));
+}
+
+export async function getActiveCouponUsage(
+  couponId: string,
+  userId: string,
+): Promise<{ totalUsed: number; userUsed: number }> {
+  const sql = sqlClient();
+  const rows = await sql.query(
+    `SELECT
+       count(*) FILTER (
+         WHERE status = 'committed' OR (status = 'reserved' AND expires_at >= now())
+       )::int AS total_used,
+       count(*) FILTER (
+         WHERE user_id = $2::uuid
+           AND (status = 'committed' OR (status = 'reserved' AND expires_at >= now()))
+       )::int AS user_used
+       FROM public.coupon_redemptions
+      WHERE coupon_id = $1::uuid`,
+    [couponId, userId],
+  );
+  const r = rows[0] as { total_used?: number; user_used?: number } | undefined;
+  return {
+    totalUsed: Number(r?.total_used ?? 0),
+    userUsed: Number(r?.user_used ?? 0),
+  };
+}
+
+export async function userOwnsAllCourses(
+  userId: string,
+  courseIds: string[],
+): Promise<boolean> {
+  if (courseIds.length === 0) return false;
+  const sql = sqlClient();
+  const rows = await sql.query(
+    `SELECT count(DISTINCT course_id)::int AS owned
+       FROM public.user_entitlements
+      WHERE user_id = $1::uuid
+        AND course_id = ANY($2::uuid[])
+        AND revoked_at IS NULL`,
+    [userId, courseIds],
+  );
+  const owned = Number((rows[0] as { owned?: number } | undefined)?.owned ?? 0);
+  return owned >= courseIds.length;
+}
+
+export async function userHasActiveSubscription(
+  userId: string,
+): Promise<boolean> {
+  const sql = sqlClient();
+  const rows = await sql.query(
+    `SELECT 1
+       FROM public.subscriptions
+      WHERE user_id = $1::uuid
+        AND status IN ('active', 'trialing', 'past_due')
+        AND (current_period_end IS NULL OR current_period_end > now())
+      LIMIT 1`,
+    [userId],
+  );
+  return rows.length > 0;
+}
+
+export async function getLearnerBillingSnapshot(
+  userId: string,
+  provider: PaymentProviderId,
+): Promise<LearnerBillingResponse> {
+  const sql = sqlClient();
+
+  const [customerRows, subRows, entRows, orderRows] = await Promise.all([
+    sql.query(
+      `SELECT 1 FROM public.billing_customers
+        WHERE user_id = $1::uuid AND provider = $2
+        LIMIT 1`,
+      [userId, provider],
+    ),
+    sql.query(
+      `SELECT plan, status, billing_interval, current_period_end, cancel_at_period_end
+         FROM public.subscriptions
+        WHERE user_id = $1::uuid
+        ORDER BY
+          CASE status
+            WHEN 'active' THEN 4
+            WHEN 'trialing' THEN 3
+            WHEN 'past_due' THEN 2
+            ELSE 1
+          END DESC,
+          current_period_end DESC NULLS LAST,
+          created_at DESC
+        LIMIT 1`,
+      [userId],
+    ),
+    sql.query(
+      `SELECT e.course_id, c.series_slug, c.title, e.source, e.granted_at
+         FROM public.user_entitlements e
+         JOIN public.courses c ON c.id = e.course_id
+        WHERE e.user_id = $1::uuid
+          AND e.revoked_at IS NULL
+        ORDER BY e.granted_at DESC`,
+      [userId],
+    ),
+    sql.query(
+      `SELECT o.id, o.provider, o.order_kind, o.status, o.currency,
+              o.subtotal_cents, o.discount_cents, o.tax_cents, o.total_cents,
+              o.refunded_cents, o.receipt_url, o.invoice_url,
+              o.paid_at, o.refunded_at, o.created_at,
+              c.code_hint AS coupon_hint
+         FROM public.orders o
+         LEFT JOIN public.coupons c ON c.id = o.coupon_id
+        WHERE o.user_id = $1::uuid
+          AND o.status IN ('paid', 'refunded', 'partially_refunded', 'disputed')
+        ORDER BY COALESCE(o.paid_at, o.created_at) DESC
+        LIMIT 100`,
+      [userId],
+    ),
+  ]);
+
+  const orderIds = (orderRows as Record<string, unknown>[]).map((r) =>
+    String(r.id),
+  );
+  const itemsByOrder = new Map<string, LearnerOrderItemDto[]>();
+
+  if (orderIds.length > 0) {
+    const itemRows = (await sql.query(
+      `SELECT order_id, item_type, course_id, bundle_id, plan_id,
+              title_snapshot, unit_cents
+         FROM public.order_items
+        WHERE order_id = ANY($1::uuid[])
+        ORDER BY created_at ASC`,
+      [orderIds],
+    )) as Record<string, unknown>[];
+
+    for (const item of itemRows) {
+      const oid = String(item.order_id);
+      const list = itemsByOrder.get(oid) ?? [];
+      list.push({
+        itemType: item.item_type as CouponTargetType,
+        courseId: item.course_id ? String(item.course_id) : null,
+        bundleId: item.bundle_id ? String(item.bundle_id) : null,
+        planId: item.plan_id ? String(item.plan_id) : null,
+        titleSnapshot: String(item.title_snapshot),
+        unitCents: Number(item.unit_cents),
+      });
+      itemsByOrder.set(oid, list);
+    }
+  }
+
+  const subRow = subRows[0] as Record<string, unknown> | undefined;
+  const subscription: LearnerBillingResponse["subscription"] = subRow
+    ? {
+        plan: String(subRow.plan),
+        status: subRow.status as
+          | "active"
+          | "trialing"
+          | "canceled"
+          | "past_due",
+        billingInterval: subRow.billing_interval
+          ? (subRow.billing_interval as SubscriptionInterval)
+          : null,
+        currentPeriodEnd: subRow.current_period_end
+          ? String(subRow.current_period_end)
+          : null,
+        cancelAtPeriodEnd: Boolean(subRow.cancel_at_period_end),
+      }
+    : null;
+
+  const activeDirectCourses: LearnerBillingResponse["activeDirectCourses"] = (
+    entRows as Record<string, unknown>[]
+  ).map((e) => ({
+    courseId: String(e.course_id),
+    seriesSlug: String(e.series_slug),
+    title: String(e.title),
+    source: e.source as "granted" | "one-time" | "bundle" | "voucher",
+    grantedAt: String(e.granted_at),
+  }));
+
+  const orders: LearnerOrderDto[] = (orderRows as Record<string, unknown>[]).map(
+    (o) => {
+      const id = String(o.id);
+      return {
+        id,
+        provider: o.provider as OrderProvider,
+        orderKind: o.order_kind as OrderKind,
+        status: o.status as OrderStatus,
+        currency: String(o.currency),
+        subtotalCents: Number(o.subtotal_cents),
+        discountCents: Number(o.discount_cents),
+        taxCents: Number(o.tax_cents),
+        totalCents: Number(o.total_cents),
+        refundedCents: Number(o.refunded_cents),
+        couponHint: o.coupon_hint ? String(o.coupon_hint) : null,
+        receiptUrl: o.receipt_url ? String(o.receipt_url) : null,
+        invoiceUrl: o.invoice_url ? String(o.invoice_url) : null,
+        paidAt: o.paid_at ? String(o.paid_at) : null,
+        refundedAt: o.refunded_at ? String(o.refunded_at) : null,
+        createdAt: String(o.created_at),
+        items: itemsByOrder.get(id) ?? [],
+      };
+    },
+  );
+
+  return {
+    ok: true,
+    hasBillingPortal: customerRows.length > 0,
+    subscription,
+    activeDirectCourses,
+    orders,
+  };
 }
