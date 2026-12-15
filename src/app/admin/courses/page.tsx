@@ -98,6 +98,37 @@ function AdminCoursesContent() {
   const [groups, setGroups] = useState<CatalogGroup[]>([]);
   const [loadingOrg, setLoadingOrg] = useState(false);
 
+  // Course -> Track bundle memberships (best-effort from /api/admin/bundles)
+  const [courseBundlesById, setCourseBundlesById] = useState<
+    Record<string, Array<{ id: string; slug: string; title: string; status: string }>>
+  >({});
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadBundles() {
+      try {
+        const res = await fetch("/api/admin/bundles", { cache: "no-store" });
+        if (!res?.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          courseBundlesByCourseId?: Record<
+            string,
+            Array<{ id: string; slug: string; title: string; status: string }>
+          >;
+        };
+        if (!cancelled && json?.ok && json.courseBundlesByCourseId) {
+          setCourseBundlesById(json.courseBundlesByCourseId);
+        }
+      } catch {
+        // Non-fatal in unit tests or offline mode
+      }
+    }
+    void loadBundles();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const loadSectionsAndGroups = useCallback(async () => {
     setLoadingOrg(true);
     try {
@@ -659,10 +690,33 @@ function AdminCoursesContent() {
                             {course.difficulty ? ` · ${course.difficulty}` : ""}
                           </div>
                         </div>
-                        <span className="font-mono text-xs font-bold text-[var(--ink-primary)] shrink-0 px-2 py-1 rounded border border-[var(--admin-table-border)] bg-[var(--surface-sunken)]">
-                          {formatPriceCents(course.price_cents)}
-                        </span>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span className="font-mono text-xs font-bold text-[var(--ink-primary)] px-2 py-1 rounded border border-[var(--admin-table-border)] bg-[var(--surface-sunken)]">
+                            {formatPriceCents(course.price_cents)}
+                          </span>
+                          {(course.access_model === "one-time" ||
+                            course.access_model === "sub-or-one-time") &&
+                          (course.price_cents === null || course.price_cents < 50) ? (
+                            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.05em] px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35">
+                              Missing price
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
+
+                      {(courseBundlesById[course.id]?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 mt-3">
+                          {courseBundlesById[course.id]!.map((b) => (
+                            <Link
+                              key={b.id}
+                              href="/admin/offers?tab=bundles"
+                              className="inline-flex items-center rounded-full border border-[var(--admin-table-border)] bg-[var(--surface-sunken)] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ink-muted)] no-underline hover:text-[var(--ink-primary)]"
+                            >
+                              Bundle: {b.title}
+                            </Link>
+                          ))}
+                        </div>
+                      ) : null}
 
                       <div className="flex items-center gap-3 mt-4 text-[12px] text-[var(--ink-muted)]">
                         <span className="inline-flex items-center gap-1 font-mono text-[11.5px]">
@@ -851,7 +905,25 @@ function AdminCoursesContent() {
                             )}
                           </td>
                           <td className="px-4 py-3 font-mono text-[12px] text-[var(--ink-muted)] hidden lg:table-cell">
-                            {formatPriceCents(course.price_cents)}
+                            <div className="flex flex-col gap-1 items-start">
+                              <span>{formatPriceCents(course.price_cents)}</span>
+                              {(course.access_model === "one-time" ||
+                                course.access_model === "sub-or-one-time") &&
+                              (course.price_cents === null ||
+                                course.price_cents < 50) ? (
+                                <span className="font-mono text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35">
+                                  Missing price
+                                </span>
+                              ) : null}
+                              {(courseBundlesById[course.id]?.length ?? 0) > 0 ? (
+                                <Link
+                                  href="/admin/offers?tab=bundles"
+                                  className="text-[10.5px] text-[var(--accent)] underline"
+                                >
+                                  {courseBundlesById[course.id]!.length} bundle(s)
+                                </Link>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="px-4 py-3 font-mono text-[12.5px] text-[var(--ink-muted)] hidden md:table-cell">
                             <button

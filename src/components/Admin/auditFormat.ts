@@ -25,6 +25,15 @@ export const AUDIT_ACTION_TAG: Record<string, string> = {
   "user.delete_hard": "DELETE_HARD",
   "user.restore": "RESTORE",
   "feature.toggle": "FEATURE",
+  "coupon.create": "COUPON_CREATE",
+  "coupon.update": "COUPON_UPDATE",
+  "voucher_batch.mint": "VOUCHER_MINT",
+  "voucher_batch.revoke": "VOUCHER_REVOKE",
+  "bundle.create": "BUNDLE_CREATE",
+  "bundle.update": "BUNDLE_UPDATE",
+  "plan.create": "PLAN_CREATE",
+  "plan.update": "PLAN_UPDATE",
+  "order.refund": "ORDER_REFUND",
 };
 
 export function resolveAuditActorLabel(

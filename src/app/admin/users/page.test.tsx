@@ -64,9 +64,8 @@ describe("/admin/users Access · People lens", () => {
     expect(screen.getAllByText("u1@adroit.io").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("u2@adroit.io").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Course access")).toBeTruthy();
-    // Honest subscription empty state (billing on hold).
-    expect(screen.getByText(/No active subscription/)).toBeTruthy();
-    expect(screen.getByText(/Coming with billing/)).toBeTruthy();
+    // Subscription badge clarifies no active subscription.
+    expect(screen.getByText("No active subscription")).toBeTruthy();
   });
 
   it("shows five-state chips per course in the detail panel", () => {

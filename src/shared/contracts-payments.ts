@@ -298,3 +298,66 @@ export interface AdminOrderDto {
   createdAt: string;
   items: LearnerOrderItemDto[];
 }
+
+export interface AdminBundleCourseDto {
+  courseId: string;
+  seriesSlug: string;
+  title: string;
+  status: string;
+  accessModel: string;
+  priceCents: number | null;
+}
+
+export interface AdminBundleDto {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  status: "draft" | "live" | "archived";
+  priceCents: number;
+  individualSumCents: number;
+  savingsCents: number;
+  sortOrder: number;
+  courses: AdminBundleCourseDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminSubscriptionPlanDto {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  billingInterval: SubscriptionInterval;
+  priceCents: number;
+  provider: PaymentProviderId;
+  providerPriceId: string;
+  active: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminVoucherMintResultDto {
+  ok: true;
+  batch: AdminVoucherBatchDto;
+  codes: string[];
+  csvContent: string;
+}
+
+export interface AdminOrderRefundPreviewDto {
+  ok: true;
+  order: AdminOrderDto;
+  refundable: boolean;
+  ineligibleReason: string | null;
+  willCancelSubscription: boolean;
+  coursesToRevoke: Array<{
+    courseId: string;
+    seriesSlug: string;
+    title: string;
+  }>;
+  retainedViaOtherGrantOrSub: Array<{
+    courseId: string;
+    reason: string;
+  }>;
+}
