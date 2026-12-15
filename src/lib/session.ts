@@ -244,14 +244,26 @@ export async function readSessionUser(): Promise<SessionReadResult> {
     } else {
       const user = result?.data?.user;
       if (!user?.id) return { ok: true, user: null };
+      let blockCheckFn:
+        | ((
+            userId: string,
+          ) => Promise<{
+            blocked: boolean;
+            reason: "frozen" | "tombstoned" | null;
+            frozenReason: string | null;
+          }>)
+        | undefined;
       try {
         const authUsers = await import("@/lib/auth/users");
         if (typeof authUsers.getUserAccountBlockState === "function") {
-          const blockState = await authUsers.getUserAccountBlockState(user.id);
-          if (blockState.blocked) return { ok: true, user: null };
+          blockCheckFn = authUsers.getUserAccountBlockState;
         }
       } catch {
         // Ignore if mocked in unit tests without getUserAccountBlockState
+      }
+      if (blockCheckFn) {
+        const blockState = await blockCheckFn(user.id);
+        if (blockState.blocked) return { ok: true, user: null };
       }
       return {
         ok: true,

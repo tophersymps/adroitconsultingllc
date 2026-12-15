@@ -320,6 +320,9 @@ export default function SiteFeaturesPanel() {
 
                         <div className="text-xs text-[var(--ink-faint)]">
                           Last updated: {formatDate(item.updatedAt)}
+                          {item.updatedBy
+                            ? ` · Actor ${item.updatedBy.slice(0, 8)}`
+                            : ""}
                         </div>
                       </div>
 

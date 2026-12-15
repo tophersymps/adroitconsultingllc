@@ -12,12 +12,17 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { anonymousClientMock } = vi.hoisted(() => ({
+const { anonymousClientMock, getSiteFeaturesMock } = vi.hoisted(() => ({
   anonymousClientMock: vi.fn(),
+  getSiteFeaturesMock: vi.fn(),
 }));
 
 vi.mock("@/lib/db/server", () => ({
   getSupabaseAnonymousClient: () => anonymousClientMock(),
+}));
+
+vi.mock("@/lib/feature-flags-server", () => ({
+  getSiteFeatures: () => getSiteFeaturesMock(),
 }));
 
 import sitemap from "./sitemap";
@@ -39,6 +44,11 @@ const clientReturning = (rows: unknown[]) => ({
 
 beforeEach(() => {
   anonymousClientMock.mockReset();
+  getSiteFeaturesMock.mockResolvedValue({
+    salesforce_automation_selector: true,
+    workflow_savings_estimator: false,
+    seasonal_effects: true,
+  });
   anonymousClientMock.mockResolvedValue(
     clientReturning([
       ...VISIBLE.map((series_slug) => ({
@@ -117,5 +127,26 @@ describe("sitemap — healthy path (guest-visible only)", () => {
     // Stealth or non-live series with a cram sheet -> not emitted.
     expect(urls).not.toContain(`${siteConfig.url}/atlas/sf-agentforce-specialist/cram`);
     expect(urls).not.toContain(`${siteConfig.url}/atlas/sf-data360-consultant/cram`);
+  });
+
+  it("emits tool routes only when their feature flags are enabled", async () => {
+    const defaultUrls = (await sitemap()).map((e) => e.url);
+    expect(defaultUrls).toContain(`${siteConfig.url}/tools/automation-selector`);
+    expect(defaultUrls).not.toContain(
+      `${siteConfig.url}/tools/workflow-savings-estimator`,
+    );
+
+    getSiteFeaturesMock.mockResolvedValueOnce({
+      salesforce_automation_selector: false,
+      workflow_savings_estimator: true,
+      seasonal_effects: true,
+    });
+    const flippedUrls = (await sitemap()).map((e) => e.url);
+    expect(flippedUrls).not.toContain(
+      `${siteConfig.url}/tools/automation-selector`,
+    );
+    expect(flippedUrls).toContain(
+      `${siteConfig.url}/tools/workflow-savings-estimator`,
+    );
   });
 });

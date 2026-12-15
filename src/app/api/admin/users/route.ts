@@ -162,21 +162,46 @@ export async function POST(req: NextRequest) {
       : "member";
 
   const courseIds = Array.isArray(body.course_ids)
-    ? body.course_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+    ? [
+        ...new Set(
+          body.course_ids.filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0,
+          ),
+        ),
+      ]
     : [];
 
   const sendInvite = body.send_invite !== false;
 
   try {
+    const service = await getSupabaseServerClient();
+
+    if (courseIds.length > 0) {
+      const { data: courseRows, error: coursesErr } = await service
+        .from("courses")
+        .select("id")
+        .in("id", courseIds);
+      if (coursesErr) throw coursesErr;
+      const foundIds = new Set(
+        ((courseRows ?? []) as { id: string }[]).map((c) => c.id),
+      );
+      const missing = courseIds.filter((id) => !foundIds.has(id));
+      if (missing.length > 0) {
+        return NextResponse.json(
+          { ok: false, error: "One or more selected courses were not found" },
+          { status: 400 },
+        );
+      }
+    }
+
     const created = await authUsersModule.createAuthUserIdentity({
       email,
       name: displayName,
     });
 
-    const service = await getSupabaseServerClient();
     const now = new Date().toISOString();
 
-    await Promise.all([
+    const [roleRes, profileRes] = await Promise.all([
       service.from("user_roles").upsert(
         {
           user_id: created.id,
@@ -194,18 +219,23 @@ export async function POST(req: NextRequest) {
         { onConflict: "user_id" },
       ),
     ]);
+    if (roleRes.error) throw roleRes.error;
+    if (profileRes.error) throw profileRes.error;
 
     if (courseIds.length > 0) {
-      for (const courseId of courseIds) {
-        await service.from("user_entitlements").insert({
-          user_id: created.id,
-          course_id: courseId,
-          source: "granted",
-          grant_note: "Granted on admin user creation",
-          granted_by: gate.userId,
-          granted_at: now,
-        });
-      }
+      const entitlementRows = courseIds.map((courseId) => ({
+        user_id: created.id,
+        course_id: courseId,
+        source: "granted" as const,
+        grant_note: "Granted on admin user creation",
+        granted_by: gate.userId,
+        granted_at: now,
+        revoked_at: null,
+      }));
+      const { error: entErr } = await service
+        .from("user_entitlements")
+        .upsert(entitlementRows, { onConflict: "user_id, course_id, source" });
+      if (entErr) throw entErr;
     }
 
     let inviteSent = false;

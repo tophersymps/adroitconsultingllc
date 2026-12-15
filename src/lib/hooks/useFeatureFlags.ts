@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import {
   DEFAULT_FEATURE_FLAGS,
   isFeatureFlagKey,
@@ -9,9 +9,22 @@ import {
 } from "@/lib/feature-flags";
 
 export const FEATURE_FLAGS_CHANGED_EVENT = "adroit-feature-flags-changed";
+const FLAGS_TTL_MS = 60_000;
 
-let snapshot: FeatureFlagsMap = DEFAULT_FEATURE_FLAGS;
-let hasFetched = false;
+export const FeatureFlagsContext = createContext<FeatureFlagsMap | null>(null);
+
+interface StoreState {
+  ready: boolean;
+  flags: FeatureFlagsMap;
+}
+
+const SERVER_FALLBACK_STATE: StoreState = {
+  ready: false,
+  flags: DEFAULT_FEATURE_FLAGS,
+};
+
+let storeState: StoreState = SERVER_FALLBACK_STATE;
+let lastFetchedAt = 0;
 let inFlight: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -28,12 +41,12 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-function getSnapshot(): FeatureFlagsMap {
-  return snapshot;
+function getSnapshot(): StoreState {
+  return storeState;
 }
 
-function getServerSnapshot(): FeatureFlagsMap {
-  return DEFAULT_FEATURE_FLAGS;
+function getServerSnapshot(): StoreState {
+  return SERVER_FALLBACK_STATE;
 }
 
 function flagsEqual(a: FeatureFlagsMap, b: FeatureFlagsMap): boolean {
@@ -56,23 +69,29 @@ function coerceFlags(raw: unknown): FeatureFlagsMap | null {
 
 /** Update the shared client feature-flag cache (e.g. right after an admin toggle). */
 export function setCachedFeatureFlags(next: FeatureFlagsMap): void {
-  if (flagsEqual(snapshot, next)) return;
-  snapshot = { ...next };
-  notifyListeners();
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(FEATURE_FLAGS_CHANGED_EVENT));
+  const changed = !storeState.ready || !flagsEqual(storeState.flags, next);
+  lastFetchedAt = Date.now();
+  storeState = { ready: true, flags: { ...next } };
+  if (changed) {
+    notifyListeners();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(FEATURE_FLAGS_CHANGED_EVENT));
+    }
   }
 }
 
 /** Test-only reset to restore default feature flags and clear fetch state. */
 export function __resetFeatureFlagsCacheForTests(): void {
-  snapshot = DEFAULT_FEATURE_FLAGS;
-  hasFetched = false;
+  storeState = SERVER_FALLBACK_STATE;
+  lastFetchedAt = 0;
   inFlight = null;
 }
 
 async function ensureFeatureFlagsLoaded(): Promise<void> {
-  if (hasFetched || inFlight) return inFlight ?? undefined;
+  if (inFlight) return inFlight;
+  if (storeState.ready && Date.now() - lastFetchedAt < FLAGS_TTL_MS) {
+    return undefined;
+  }
   if (typeof window === "undefined" || typeof fetch !== "function") return;
 
   inFlight = (async () => {
@@ -85,9 +104,10 @@ async function ensureFeatureFlagsLoaded(): Promise<void> {
       } | null;
       const next = coerceFlags(json?.features);
       if (json?.ok && next) {
-        hasFetched = true;
-        if (!flagsEqual(snapshot, next)) {
-          snapshot = next;
+        const changed = !storeState.ready || !flagsEqual(storeState.flags, next);
+        lastFetchedAt = Date.now();
+        storeState = { ready: true, flags: next };
+        if (changed) {
           notifyListeners();
         }
       }
@@ -102,11 +122,14 @@ async function ensureFeatureFlagsLoaded(): Promise<void> {
 }
 
 /**
- * Subscribe to site-wide admin-controlled feature flags with hydration-safe
- * defaults (`DEFAULT_FEATURE_FLAGS` on SSR and initial mount).
+ * Subscribe to site-wide admin-controlled feature flags.
+ * Uses SSR-seeded flags from FeatureFlagsProvider until the client store
+ * resolves `/api/features` (or receives an explicit admin update), avoiding
+ * hydration flicker when default-ON flags are disabled.
  */
 export function useFeatureFlags(): FeatureFlagsMap {
-  const flags = useSyncExternalStore(
+  const serverInitial = useContext(FeatureFlagsContext);
+  const state = useSyncExternalStore(
     subscribe,
     getSnapshot,
     getServerSnapshot,
@@ -116,7 +139,7 @@ export function useFeatureFlags(): FeatureFlagsMap {
     void ensureFeatureFlagsLoaded();
   }, []);
 
-  return flags;
+  return state.ready ? state.flags : (serverInitial ?? state.flags);
 }
 
 /** Convenience hook returning a single boolean flag. */

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { posts } from "@/data/posts";
-import { requireAdminApi } from "@/lib/admin";
+import { requireAdminApi, writeAuditLog } from "@/lib/admin";
 import { checkOrigin, checkRateLimit, getClientIp } from "@/lib/api-security";
 import { getSupabaseServerClient } from "@/lib/db/server";
 import {
@@ -156,6 +156,19 @@ export async function POST(req: NextRequest) {
       { status: 502 },
     );
   }
+
+  await writeAuditLog({
+    actorUserId: gate.userId,
+    action: "email.preview_send",
+    targetType: "email",
+    targetId: targetEmail,
+    details: {
+      days,
+      postsCount: recentPosts.length,
+      resendId: result.resendId ?? null,
+      hasEditorNote: Boolean(editorNote),
+    },
+  });
 
   return NextResponse.json({
     ok: true,

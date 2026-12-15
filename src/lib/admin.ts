@@ -5,12 +5,14 @@
  * each API handler call `requireAdmin` FIRST and reject non-admins with
  * 404 (page) / 403 (API). Hiding the nav is never the only guard.
  *
- * Reads/writes inside the admin API use the SERVICE client (BYPASSRLS) only
- * AFTER the admin gate passes — never to resolve "who is the current user".
- * Every mutation writes an `admin_audit_log` row (ADR-205).
+ * Reads/writes inside the admin API run via `getSupabaseServerClient()` under
+ * the caller's JWT and `is_admin()` RLS policies, never to resolve "who is the
+ * current user" (direct `DATABASE_URL` SQL is limited to `src/lib/db/service.ts`
+ * and `src/lib/auth/users.ts`). Every mutation writes an `admin_audit_log` row (ADR-205).
  */
 import { NextResponse } from "next/server";
 import { accessSeam, getAccessUserId } from "@/lib/access";
+import * as authUsersModule from "@/lib/auth/users";
 import { isDbTokenUnavailable } from "@/lib/db/degraded-client";
 import { getSupabaseServerClient } from "@/lib/db/server";
 import type { SubscriptionRow } from "@/shared/contracts-course-catalog";
@@ -113,6 +115,30 @@ export function forbidden(): NextResponse {
 
 export function notFoundJson(): NextResponse {
   return NextResponse.json({ error: "Not found" }, { status: 404 });
+}
+
+/**
+ * Count active (non-frozen, non-tombstoned) admin accounts for last-admin
+ * lockout guards. Uses `countActiveAdmins()` (which returns null only when
+ * `DATABASE_URL` is absent in unit tests) so frozen/tombstoned admins never
+ * inflate the count; falls back to `user_roles` when `countActiveAdmins`
+ * returns null/undefined in mocked unit tests.
+ * Errors propagate so callers fail closed.
+ */
+export async function getActiveAdminCount(
+  service: Awaited<ReturnType<typeof getSupabaseServerClient>>,
+): Promise<number> {
+  if (typeof authUsersModule.countActiveAdmins === "function") {
+    const activeCount = await authUsersModule.countActiveAdmins();
+    if (typeof activeCount === "number") return activeCount;
+  }
+  const { data, count, error } = await service
+    .from("user_roles")
+    .select("user_id", { count: "exact", head: true })
+    .eq("role", "admin");
+  if (error) throw error;
+  if (typeof count === "number") return count;
+  return Array.isArray(data) ? data.length : 0;
 }
 
 /**

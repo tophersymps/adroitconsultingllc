@@ -12,8 +12,11 @@ const { mocks } = vi.hoisted(() => {
   const getAccessUserId = vi.fn();
   const isAdmin = vi.fn();
   const getAuthUser = vi.fn();
+  const countActiveAdmins = vi.fn();
   const service = { from: vi.fn() };
-  return { mocks: { getAccessUserId, isAdmin, getAuthUser, service } };
+  return {
+    mocks: { getAccessUserId, isAdmin, getAuthUser, countActiveAdmins, service },
+  };
 });
 
 vi.mock("@/lib/access", () => ({
@@ -29,6 +32,7 @@ vi.mock("@/lib/db/server", () => ({
 
 vi.mock("@/lib/auth/users", () => ({
   getAuthUser: mocks.getAuthUser,
+  countActiveAdmins: mocks.countActiveAdmins,
 }));
 
 import { PATCH } from "./route";
@@ -105,6 +109,21 @@ describe("PATCH /api/admin/users/[id]/role — lockout guards (t_10214e52)", () 
       params: Promise.resolve({ id: "admin-2" }),
     });
     expect(res.status).toBe(400);
+    expect(upserts).toHaveLength(0);
+  });
+
+  it("rejects demoting the last active admin when a second admin is frozen", async () => {
+    admin();
+    mocks.countActiveAdmins.mockResolvedValueOnce(1);
+    const upserts = wire({
+      previousRole: "admin",
+      adminCountRows: [{ user_id: ADMIN_ID }, { user_id: "admin-2" }],
+    });
+    const res = await PATCH(req("member"), {
+      params: Promise.resolve({ id: "admin-2" }),
+    });
+    expect(res.status).toBe(400);
+    expect(mocks.countActiveAdmins).toHaveBeenCalledTimes(1);
     expect(upserts).toHaveLength(0);
   });
 

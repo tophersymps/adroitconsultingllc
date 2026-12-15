@@ -6,6 +6,7 @@ import { getCramSheet } from "@/lib/cram-sheets";
 import { getAllTags } from "@/lib/tags";
 import { siteConfig } from "@/lib/seo";
 import { BLUEPRINTS } from "@/lib/blueprints";
+import { getSiteFeatures } from "@/lib/feature-flags-server";
 import {
   getGuestVisibleSeries,
   getGuestVisibleSeriesSlugs,
@@ -30,9 +31,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const blogUrl = `${siteConfig.url}${siteConfig.blogPath}`;
   const learnUrl = `${siteConfig.url}${siteConfig.learnPath}`;
 
-  // Guest-visible series (seam): DB-authoritative, fail-closed on failure.
-  const guestSlugs = await getGuestVisibleSeriesSlugs();
-  const visibleSeries = await getGuestVisibleSeries();
+  // Guest-visible series (seam) + site feature flags: DB-authoritative, fail-closed on failure.
+  const [guestSlugs, visibleSeries, features] = await Promise.all([
+    getGuestVisibleSeriesSlugs(),
+    getGuestVisibleSeries(),
+    getSiteFeatures(),
+  ]);
   const visibleLesson = (lesson: { series: string }) =>
     guestSlugs.has(lesson.series);
 
@@ -97,6 +101,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "monthly",
       priority: 0.7,
     },
+    ...(features.salesforce_automation_selector
+      ? [
+          {
+            url: `${siteConfig.url}/tools/automation-selector`,
+            changeFrequency: "monthly" as const,
+            priority: 0.85,
+          },
+        ]
+      : []),
+    ...(features.workflow_savings_estimator
+      ? [
+          {
+            url: `${siteConfig.url}/tools/workflow-savings-estimator`,
+            changeFrequency: "monthly" as const,
+            priority: 0.85,
+          },
+        ]
+      : []),
   ];
 
   // Blog post pages — lastmod derived from the post's own publish date.

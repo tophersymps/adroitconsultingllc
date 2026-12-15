@@ -154,6 +154,8 @@ export async function PATCH(req: NextRequest) {
 
   try {
     revalidateTag(FEATURE_FLAGS_TAG, { expire: 0 });
+    revalidatePath("/");
+    revalidatePath("/sitemap.xml");
     revalidatePath("/api/features");
     revalidatePath("/api/search");
     revalidatePath("/operational-intelligence");
