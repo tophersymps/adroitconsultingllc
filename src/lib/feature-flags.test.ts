@@ -21,6 +21,7 @@ describe("feature-flags registry", () => {
     expect(isFeatureFlagKey("salesforce_automation_selector")).toBe(true);
     expect(isFeatureFlagKey("workflow_savings_estimator")).toBe(true);
     expect(isFeatureFlagKey("seasonal_effects")).toBe(true);
+    expect(isFeatureFlagKey("course_payments")).toBe(true);
     expect(isFeatureFlagKey("unknown_flag")).toBe(false);
     expect(isFeatureFlagKey(null)).toBe(false);
     expect(isFeatureFlagKey(123)).toBe(false);
@@ -43,6 +44,7 @@ describe("feature-flags registry", () => {
       salesforce_automation_selector: false,
       workflow_savings_estimator: false,
       seasonal_effects: true,
+      course_payments: false,
     });
   });
 });

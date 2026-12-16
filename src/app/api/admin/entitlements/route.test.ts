@@ -46,18 +46,40 @@ function admin() {
   mocks.isAdmin.mockResolvedValue(true);
 }
 
-/** user_entitlements chain: update().eq()...is().select() → rows. */
-function revokeChain(rows: unknown, eqCalls: [string, unknown][] = []) {
-  const builder = {
-    update: () => builder,
+/** user_entitlements chain: select pre-check + update soft-revoke. */
+function revokeChain(
+  activeRows: unknown,
+  revokedRows: unknown = activeRows,
+  eqCalls: [string, unknown][] = [],
+  isCalls: [string, unknown][] = [],
+) {
+  const selectBuilder = {
+    select: () => selectBuilder,
     eq: (col: string, val: unknown) => {
       eqCalls.push([col, val]);
-      return builder;
+      return selectBuilder;
     },
-    is: () => builder,
-    select: async () => ({ data: rows, error: null }),
+    is: (col: string, val: unknown) => {
+      isCalls.push([col, val]);
+      return Promise.resolve({ data: activeRows, error: null });
+    },
   };
-  return builder;
+  const updateBuilder = {
+    eq: (col: string, val: unknown) => {
+      eqCalls.push([col, val]);
+      return updateBuilder;
+    },
+    is: (col: string, val: unknown) => {
+      isCalls.push([col, val]);
+      return updateBuilder;
+    },
+    select: async () => ({ data: revokedRows, error: null }),
+  };
+  const root = {
+    select: () => selectBuilder,
+    update: () => updateBuilder,
+  };
+  return root;
 }
 
 beforeEach(() => {
@@ -86,13 +108,19 @@ describe("DELETE /api/admin/entitlements — row-affected check (t_10214e52)", (
     expect(mocks.service.from).not.toHaveBeenCalledWith("admin_audit_log");
   });
 
-  it("revokes and writes an entitlement.revoke audit row when a row matched (including one-time)", async () => {
+  it("revokes and writes an entitlement.revoke audit row when an unpaid row matched", async () => {
     admin();
     const auditInserts: unknown[] = [];
     const eqCalls: [string, unknown][] = [];
+    const isCalls: [string, unknown][] = [];
     mocks.service.from.mockImplementation((table: string) =>
       table === "user_entitlements"
-        ? revokeChain([{ user_id: "u2", source: "one-time" }], eqCalls)
+        ? revokeChain(
+            [{ user_id: "u2", source: "one-time", order_id: null }],
+            [{ user_id: "u2", source: "one-time" }],
+            eqCalls,
+            isCalls,
+          )
         : {
             insert: async (row: unknown) => {
               auditInserts.push(row);
@@ -104,13 +132,57 @@ describe("DELETE /api/admin/entitlements — row-affected check (t_10214e52)", (
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.data.revoked).toBe(true);
-    // Does not restrict to source="granted", so one-time entitlements revoke cleanly
-    expect(eqCalls).toEqual([
-      ["user_id", "u2"],
-      ["course_id", "c1"],
-    ]);
+    expect(eqCalls).toContainEqual(["user_id", "u2"]);
+    expect(eqCalls).toContainEqual(["course_id", "c1"]);
+    expect(isCalls).toContainEqual(["order_id", null]);
     expect(mocks.service.from).toHaveBeenCalledWith("admin_audit_log");
     expect(auditInserts).toHaveLength(1);
     expect(auditInserts[0]).toMatchObject({ action: "entitlement.revoke" });
+  });
+
+  it("409s a paid order-backed entitlement unless allowPaidRevoke is explicitly true (SEC-18)", async () => {
+    admin();
+    const chain = revokeChain([{ user_id: "u2", source: "one-time", order_id: "ord-123" }]);
+    const updateSpy = vi.spyOn(chain, "update");
+    mocks.service.from.mockImplementation((table: string) =>
+      table === "user_entitlements" ? chain : { insert: async () => ({ error: null }) },
+    );
+
+    const blocked = await DELETE(req({ userId: "u2", courseId: "c1" }));
+    expect(blocked.status).toBe(409);
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(mocks.service.from).not.toHaveBeenCalledWith("admin_audit_log");
+
+    const auditInserts: unknown[] = [];
+    const isCalls: [string, unknown][] = [];
+    mocks.service.from.mockImplementation((table: string) =>
+      table === "user_entitlements"
+        ? revokeChain(
+            [{ user_id: "u2", source: "bundle", order_id: "ord-123" }],
+            [{ user_id: "u2", source: "bundle" }],
+            [],
+            isCalls,
+          )
+        : {
+            insert: async (row: unknown) => {
+              auditInserts.push(row);
+              return { error: null };
+            },
+          },
+    );
+
+    const override = await DELETE(
+      req({ userId: "u2", courseId: "c1", allowPaidRevoke: true, note: "manual fix" }),
+    );
+    expect(override.status).toBe(200);
+    expect(isCalls).not.toContainEqual(["order_id", null]);
+    expect(auditInserts[0]).toMatchObject({
+      action: "entitlement.revoke",
+      details: {
+        note: "manual fix",
+        sources: ["bundle"],
+        allow_paid_revoke: true,
+      },
+    });
   });
 });

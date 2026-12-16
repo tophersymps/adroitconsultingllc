@@ -81,6 +81,20 @@ export function hasGrantedEntitlementFor(
   );
 }
 
+/** True when the user holds a commercial direct entitlement (`one-time`, `bundle`, or `voucher`). */
+export function hasDirectCourseEntitlementFor(
+  courseId: string,
+  entitlements: UserEntitlementRow[],
+): boolean {
+  return entitlements.some(
+    (e) =>
+      (e.source === "one-time" ||
+        e.source === "bundle" ||
+        e.source === "voucher") &&
+      e.course_id === courseId,
+  );
+}
+
 /** True when a live course's access_model grants the user access. */
 export function courseGrantsAccess(
   model: AccessModel,
@@ -97,19 +111,14 @@ export function courseGrantsAccess(
       // Scope to a matching granted entitlement for THIS course (v4 stealth).
       return hasGrantedEntitlementFor(courseId, entitlements);
     case "one-time":
-      return entitlements.some(
-        (e) => e.source === "one-time" && e.course_id === courseId,
-      );
+      return hasDirectCourseEntitlementFor(courseId, entitlements);
     case "subscription":
       return subscriptions.some((s) => activeSubGrantsAccess(s, now));
     case "sub-or-one-time":
       return (
         subscriptions.some((s) => activeSubGrantsAccess(s, now)) ||
-        entitlements.some(
-          (e) =>
-            (e.source === "one-time" || e.source === "granted") &&
-            e.course_id === courseId,
-        )
+        hasDirectCourseEntitlementFor(courseId, entitlements) ||
+        hasGrantedEntitlementFor(courseId, entitlements)
       );
   }
 }
@@ -161,9 +170,8 @@ export function effectiveAccessState(input: {
   if (course.access_model === "free") return "free";
   if (hasGrantedEntitlementFor(course.id, entitlements)) return "granted";
   if (
-    entitlements.some(
-      (e) => e.source === "one-time" && e.course_id === course.id,
-    )
+    course.access_model !== "granted" &&
+    hasDirectCourseEntitlementFor(course.id, entitlements)
   ) {
     return "one-time";
   }

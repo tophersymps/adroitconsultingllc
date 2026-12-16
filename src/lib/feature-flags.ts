@@ -12,9 +12,10 @@ export const FEATURE_FLAGS_TAG = "site-features";
 export type FeatureFlagKey =
   | "salesforce_automation_selector"
   | "workflow_savings_estimator"
-  | "seasonal_effects";
+  | "seasonal_effects"
+  | "course_payments";
 
-export type FeatureFlagCategory = "Tools" | "Site Experience";
+export type FeatureFlagCategory = "Tools" | "Site Experience" | "Commerce";
 
 export interface FeatureFlagDefinition {
   key: FeatureFlagKey;
@@ -75,12 +76,26 @@ export const FEATURE_FLAG_REGISTRY: readonly FeatureFlagDefinition[] = [
       "/settings Appearance toggle",
     ],
   },
+  {
+    key: "course_payments",
+    label: "Course Payments & Vouchers",
+    description:
+      "Paid course checkouts, bundles, subscriptions, coupons, and 100%-off voucher redemption (disabled until live verification passes).",
+    category: "Commerce",
+    defaultEnabled: false,
+    affectedSurfaces: [
+      "Course paywall checkout",
+      "/atlas/redeem voucher redemption",
+      "/api/payments/* checkout & coupon APIs",
+    ],
+  },
 ] as const;
 
 export const DEFAULT_FEATURE_FLAGS: FeatureFlagsMap = {
   salesforce_automation_selector: true,
   workflow_savings_estimator: false,
   seasonal_effects: true,
+  course_payments: false,
 };
 
 const DEFINITION_BY_KEY: Record<FeatureFlagKey, FeatureFlagDefinition> =

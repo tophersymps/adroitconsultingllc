@@ -392,6 +392,7 @@ export async function POST(req: NextRequest) {
       .eq("course_id", courseId)
       .in("user_id", uniqueUserIds)
       .is("revoked_at", null)
+      .is("order_id", null)
       .select("user_id");
 
     if (revokeErr) {

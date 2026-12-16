@@ -75,7 +75,7 @@ export function AccessPanel({
   onSetRole: (userId: string, role: UserRole) => Promise<boolean>;
   onGrant: (userId: string, courseId: string, source: "granted" | "one-time") => Promise<boolean>;
   onRevoke: (userId: string, courseId: string) => Promise<boolean>;
-  onAdjust: (userId: string, courseId: string, from: EntitlementSource, to: EntitlementSource) => Promise<boolean>;
+  onAdjust: (userId: string, courseId: string, from: EntitlementSource, to: "granted" | "one-time") => Promise<boolean>;
   onCreateUser?: (input: CreateAdminUserInput) => Promise<CreateAdminUserResult>;
   onSetFrozenStatus?: (
     userId: string,

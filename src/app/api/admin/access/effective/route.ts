@@ -49,6 +49,13 @@ export interface AdminAccessEffectiveResponse {
   };
 }
 
+const ENTITLEMENT_SOURCE_PRIORITY: Record<EntitlementSource, number> = {
+  granted: 4,
+  "one-time": 3,
+  bundle: 2,
+  voucher: 1,
+};
+
 export async function GET() {
   const gate = await requireAdminApi();
   if (!gate.ok) return gate.response;
@@ -160,7 +167,14 @@ export async function GET() {
     const userRows: AdminUserListRow[] = combinedUsers.map((u) => {
       const entitlements: Record<string, EntitlementSource> = {};
       for (const e of entsByUser.get(u.id) ?? []) {
-        entitlements[e.course_id] = e.source;
+        const prev = entitlements[e.course_id];
+        if (
+          !prev ||
+          (ENTITLEMENT_SOURCE_PRIORITY[e.source] ?? 0) >
+            (ENTITLEMENT_SOURCE_PRIORITY[prev] ?? 0)
+        ) {
+          entitlements[e.course_id] = e.source;
+        }
       }
       const detail = lifecycleByUser.get(u.id);
       const profileName = nameByUser.get(u.id) ?? detail?.name ?? null;

@@ -150,6 +150,34 @@ ALL_EXPECTED_POLICIES = EXPECTED_POLICIES + NEON_ONLY_POLICIES
 EXPECTED_POLICY_COUNT = len(ALL_EXPECTED_POLICIES)
 ORIGIN_POLICY_COUNT = len(EXPECTED_POLICIES)
 
+# Server-only payment tables (migration 013): RLS ENABLED + ZERO policies +
+# REVOKE ALL FROM PUBLIC, authenticated, anonymous. Keeping them policy-free
+# preserves the 37-policy Data API inventory while blocking all client access.
+SERVER_ONLY_PAYMENT_TABLES = [
+    "billing_customers",
+    "course_bundles",
+    "course_bundle_items",
+    "subscription_plans",
+    "voucher_batches",
+    "coupons",
+    "coupon_targets",
+    "orders",
+    "order_items",
+    "coupon_redemptions",
+    "payment_webhook_events",
+    "payment_email_deliveries",
+    "api_rate_limits",
+]
+
+PAYMENT_SECURITY_DEFINER_RPCS = [
+    "check_rate_limit_atomic",
+    "redeem_voucher_atomic",
+    "create_pending_order_atomic",
+    "fulfill_order_paid_atomic",
+    "reconcile_entitlements_on_order_revoke",
+    "complete_order_refund_atomic",
+]
+
 # F-3: every public table any Data API role can reach must have RLS on. An
 # exception is a policy decision, not a convenience — a table listed here must
 # carry the reason it is safe to leave RLS off.
@@ -252,6 +280,8 @@ def build_sql() -> str:
         part for part in (policy_values, neon_only_values) if part
     )
     tables_sql = ", ".join("'%s'" % t for t, _ in USER_SCOPED)
+    payment_tables_sql = ", ".join("'%s'" % t for t in SERVER_ONLY_PAYMENT_TABLES)
+    payment_rpcs_sql = ", ".join("'%s'" % f for f in PAYMENT_SECURITY_DEFINER_RPCS)
     allowlist_sql = ", ".join(
         "'%s'" % t.replace("'", "''") for t in sorted(GRANT_RLS_ALLOWLIST)
     )
@@ -377,6 +407,13 @@ def build_sql() -> str:
             f"select pg_temp.is_('{uid[-2:]}.audit_log.insert_denied', pg_temp.try_sql("
             f"'insert into public.admin_audit_log(actor_user_id, action, target_type) values (''{uid}'',''x'',''y'')'), 'denied:42501');",
             "",
+            "-- server-only payment tables are not exposed to authenticated",
+            *(
+                f"select pg_temp.is_('{uid[-2:]}.payment_{tbl}.read_denied', pg_temp.try_sql("
+                f"'select count(*) from public.{tbl}'), 'denied:42501');"
+                for tbl in SERVER_ONLY_PAYMENT_TABLES
+            ),
+            "",
             "-- auth user table is not exposed to the Data API roles",
             f"select pg_temp.is_('{uid[-2:]}.user_table.read_denied', pg_temp.try_sql("
             f"'select count(*) from public.\"user\"'), 'denied:42501');",
@@ -449,6 +486,33 @@ def build_sql() -> str:
         "select pg_temp.eq('grants.user_table.policy_count', (",
         "  select count(*) from pg_policies",
         "  where schemaname = 'public' and tablename = 'user'), 0);",
+        "",
+        "-- ── 1b-pay. server-only payment tables & SECURITY DEFINER RPCs (013) ──",
+        "select pg_temp.eq('grants.payment_tables.rls_enabled', (",
+        "  select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace",
+        f"  where n.nspname = 'public' and c.relkind = 'r' and c.relname in ({payment_tables_sql}) and c.relrowsecurity), {len(SERVER_ONLY_PAYMENT_TABLES)});",
+        "select pg_temp.eq('grants.payment_tables.policy_count', (",
+        f"  select count(*) from pg_policies where schemaname = 'public' and tablename in ({payment_tables_sql})), 0);",
+        "select pg_temp.eq('grants.payment_tables.client_privileges', (",
+        "  select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace",
+        f"  where n.nspname = 'public' and c.relkind = 'r' and c.relname in ({payment_tables_sql})",
+        "    and (has_table_privilege('authenticated', c.oid, 'SELECT')",
+        "      or has_table_privilege('authenticated', c.oid, 'INSERT')",
+        "      or has_table_privilege('authenticated', c.oid, 'UPDATE')",
+        "      or has_table_privilege('authenticated', c.oid, 'DELETE')",
+        "      or has_table_privilege('anonymous', c.oid, 'SELECT')",
+        "      or has_table_privilege('anonymous', c.oid, 'INSERT')",
+        "      or has_table_privilege('anonymous', c.oid, 'UPDATE')",
+        "      or has_table_privilege('anonymous', c.oid, 'DELETE'))), 0);",
+        "select pg_temp.eq('grants.payment_rpcs.present', (",
+        "  select count(distinct p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace",
+        f"  where n.nspname = 'public' and p.prosecdef and p.proname in ({payment_rpcs_sql})), {len(PAYMENT_SECURITY_DEFINER_RPCS)});",
+        "select pg_temp.eq('grants.secdef_functions.unexpected_client_exec', (",
+        "  select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace",
+        "  where n.nspname = 'public' and p.prosecdef and p.proname <> 'is_admin'",
+        "    and (has_function_privilege('public', p.oid, 'EXECUTE')",
+        "      or has_function_privilege('authenticated', p.oid, 'EXECUTE')",
+        "      or has_function_privilege('anonymous', p.oid, 'EXECUTE'))), 0);",
         "",
         "-- ── 1c. identity sequence not behind its data (F-1) ───────────────",
         "-- Asserted BEFORE the seed, against committed data only: the branch is",
@@ -528,6 +592,11 @@ def build_sql() -> str:
         "'insert into public.catalog_sections(slug, name) values (''rls-leak'',''leak'')'), 'denied:42501');",
         "select pg_temp.is_('anonymous.user_table.read_denied', pg_temp.try_sql("
         "'select count(*) from public.\"user\"'), 'denied:42501');",
+        *(
+            f"select pg_temp.is_('anonymous.payment_{tbl}.read_denied', pg_temp.try_sql("
+            f"'select count(*) from public.{tbl}'), 'denied:42501');"
+            for tbl in SERVER_ONLY_PAYMENT_TABLES
+        ),
         "reset role;",
         "",
         "-- ── 5b. grant independence: a stray GRANT on public.\"user\" is inert ──",
@@ -537,9 +606,14 @@ def build_sql() -> str:
         "-- With RLS enabled and ZERO policies the grant must be inert: 0 rows,",
         "-- not every user's email. The GRANT is rolled back with the txn.",
         "grant select on public.\"user\" to authenticated;",
+        "grant select on public.orders, public.coupons to authenticated;",
         "set local role authenticated;",
         "select pg_temp.eq('grants.user_table.stray_grant_rows', "
         "(select count(*) from public.\"user\"), 0);",
+        "select pg_temp.eq('grants.payment_orders.stray_grant_rows', "
+        "(select count(*) from public.orders), 0);",
+        "select pg_temp.eq('grants.payment_coupons.stray_grant_rows', "
+        "(select count(*) from public.coupons), 0);",
         "reset role;",
         "",
         "-- ── 6. owner path keeps working (server-side privileged connection) ──",
