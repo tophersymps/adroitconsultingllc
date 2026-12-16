@@ -68,6 +68,7 @@ const PRIVILEGED = [
   "src/lib/payments/fulfillment-service.ts",
   "src/lib/payments/checkout-service.ts",
   "src/lib/payments/refund-service.ts",
+  "src/lib/payments/route-guards.ts",
 ];
 
 function walk(dir: string, out: string[] = []): string[] {

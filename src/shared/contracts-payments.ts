@@ -85,8 +85,8 @@ export interface PaymentsCatalogResponse {
 
 export interface CouponValidationRequest {
   code: string;
-  targetType: PurchaseTargetType;
-  targetId: string;
+  targetType?: PurchaseTargetType;
+  targetId?: string;
 }
 
 export interface CouponValidationResponse {
@@ -101,12 +101,17 @@ export interface CouponValidationResponse {
   netTotalCents: number;
   requiresCard: boolean;
   message: string;
+  resolvedTarget?: {
+    targetType: "course" | "bundle";
+    targetId: string;
+    title: string;
+  };
 }
 
 export interface VoucherRedeemRequest {
   code: string;
-  targetType: "course" | "bundle";
-  targetId: string;
+  targetType?: "course" | "bundle";
+  targetId?: string;
 }
 
 export interface VoucherRedeemResponse {
