@@ -336,6 +336,61 @@ export function checkOrigin(req: NextRequest): string | null {
   return "Forbidden origin";
 }
 
+/**
+ * Strict CSRF + content-type guard for state-changing commerce/admin JSON
+ * mutations (SEC-14). Unlike `checkOrigin()`, fails closed when both `Origin`
+ * and `Referer` are absent, rejects `sec-fetch-site: cross-site`, and
+ * requires `application/json`.
+ */
+export function checkStrictMutationOrigin(req: NextRequest): string | null {
+  const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
+  if (!contentType.startsWith("application/json")) {
+    return "Content-Type must be application/json";
+  }
+
+  const fetchSite = (req.headers.get("sec-fetch-site") ?? "")
+    .trim()
+    .toLowerCase();
+  if (fetchSite === "cross-site") {
+    return "Cross-site requests are not allowed";
+  }
+
+  const rawOrigin = req.headers.get("origin");
+  const rawReferer = req.headers.get("referer");
+  const candidate = rawOrigin || rawReferer;
+  if (!candidate) {
+    return "Missing origin header";
+  }
+
+  const normalized = normalizeOrigin(candidate);
+  if (!normalized) return "Forbidden origin";
+
+  if (isSameOriginRequest(req, normalized)) return null;
+  if (getAllowedOrigins().has(normalized)) return null;
+
+  return "Forbidden origin";
+}
+
+/**
+ * Canonical deployment origin for Stripe `success_url`, `cancel_url`, and
+ * Billing Portal `return_url` (SEC-09). Never trusts raw `Host` headers in
+ * production; off-production accepts a verified `requestOrigin(req)` if present
+ * in `getAllowedOrigins()`.
+ */
+export function canonicalSiteOrigin(req?: NextRequest): string {
+  const canonical = siteOrigin();
+  if (process.env.VERCEL_ENV === "production") {
+    return canonical;
+  }
+  if (req) {
+    const reqOrigin = requestOrigin(req);
+    if (reqOrigin && getAllowedOrigins().has(reqOrigin)) {
+      return reqOrigin;
+    }
+  }
+  return canonical;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Error helpers (F5)                                                 */
 /* ------------------------------------------------------------------ */

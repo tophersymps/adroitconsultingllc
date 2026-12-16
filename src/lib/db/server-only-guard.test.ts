@@ -22,6 +22,8 @@ const SRC = join(process.cwd(), "src");
 const DATABASE_URL_READERS = [
   // Reads DATABASE_URL and writes SQL directly (deny-client-insert tables).
   "src/lib/db/service.ts",
+  // Reads DATABASE_URL for the 13 zero-policy payment tables & atomic RPCs.
+  "src/lib/db/payments.ts",
   // Reads DATABASE_URL for admin auth-user reads.
   "src/lib/auth/users.ts",
 ];
@@ -58,6 +60,14 @@ const PRIVILEGED = [
   // Wraps service.ts listSiteFeatures() with unstable_cache; server-only so
   // the direct SQL path is never pulled into a client bundle.
   "src/lib/feature-flags-server.ts",
+  // PR 2 course payments: Stripe credentials, VOUCHER_PEPPER, and direct SQL orchestration.
+  "src/lib/payments/voucher-codes.ts",
+  "src/lib/payments/stripe-provider.ts",
+  "src/lib/payments/index.ts",
+  "src/lib/payments/emails.ts",
+  "src/lib/payments/fulfillment-service.ts",
+  "src/lib/payments/checkout-service.ts",
+  "src/lib/payments/refund-service.ts",
 ];
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -89,7 +99,7 @@ describe("server-only build-time guards (SEC-R2-2-M2)", () => {
     expect(guarded.sort()).toEqual([...PRIVILEGED].sort());
   });
 
-  it("no module outside service.ts / users.ts reads DATABASE_URL", () => {
+  it("no module outside service.ts / payments.ts / users.ts reads DATABASE_URL", () => {
     const readers = files.filter((f) =>
       /process\.env\.DATABASE_URL(_UNPOOLED)?\b/.test(readFileSync(join(process.cwd(), f), "utf8")),
     );
