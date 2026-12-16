@@ -36,6 +36,7 @@ import {
   buildPaywallView,
 } from "@/lib/paywall";
 import { LockedContentPage } from "@/components/Catalog/LockedContentPage";
+import { loadPaywallCommerceContext } from "@/lib/payments/paywall-context";
 import { getLessonsForSeries } from "@/lib/learn";
 import { nextLessonAfter } from "@/lib/lesson-checks";
 
@@ -115,10 +116,20 @@ export default async function KnowledgeCheckPage({ params }: Props) {
     const lessons = getLessonsForSeries(series);
     const courseRow = degraded ? null : await getCourseRowBySlug(series);
     if (!degraded && !courseRow) notFound();
+    const commerce =
+      !degraded && decision?.kind === "paywall" && courseRow
+        ? await loadPaywallCommerceContext({
+            courseRow,
+            userId,
+            returnPath: `/atlas/${series}/check/${n}`,
+            totalLessons: s.totalLessons,
+          })
+        : null;
     return (
       <LockedContentPage
         seriesSlug={series}
         degraded={degraded}
+        commerce={commerce}
         view={
           courseRow
             ? buildPaywallView({

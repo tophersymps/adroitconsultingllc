@@ -16,10 +16,14 @@ import Footer from "@/components/Footer";
 import ThemeToggle from "@/components/Theme/ThemeToggle";
 import SeasonalToggle from "@/components/Seasonal/SeasonalToggle";
 import EmailUpdatesToggle from "@/components/Email/EmailUpdatesToggle";
+import SettingsBillingSection from "@/components/Payments/SettingsBillingSection";
 import { getSupabaseServerClient } from "@/lib/db/server";
 import { getEmailSubscription } from "@/lib/db/service";
+import { getLearnerBillingSnapshot } from "@/lib/db/payments";
+import { getConfiguredPaymentProviderId } from "@/lib/payments/paywall-context";
 import { buildMetadata } from "@/lib/seo";
 import type { ThemePref } from "@/shared/contracts-account";
+import type { LearnerBillingResponse } from "@/shared/contracts-payments";
 
 export const dynamic = "force-dynamic";
 
@@ -67,19 +71,32 @@ export default async function SettingsPage() {
     // fall back to false
   }
 
+  let initialBilling: LearnerBillingResponse | null = null;
+  try {
+    initialBilling = await getLearnerBillingSnapshot(
+      user.id,
+      getConfiguredPaymentProviderId(),
+    );
+  } catch {
+    initialBilling = null;
+  }
+
   return (
     <div className="min-h-screen flex flex-col">
       <Header />
       <main id="main" className="flex-1">
-        <div className="max-w-[560px] mx-auto px-6 py-14">
+        <div className="max-w-[760px] mx-auto px-6 py-14">
           <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-[var(--accent)] uppercase tracking-[0.08em] mb-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
             Adroit Academy — Settings
           </div>
           <h1 className="text-3xl font-extrabold text-[var(--ink-primary)] tracking-[-0.02em] mb-2">Settings</h1>
           <p className="text-[14px] text-[var(--ink-muted)] mb-7">
-            Manage your appearance and email notification preferences.
+            Manage your billing, appearance, and email notification preferences.
           </p>
+
+          {/* Section — Billing & Access (#billing) */}
+          <SettingsBillingSection initialBilling={initialBilling} />
 
           {/* Section — Appearance (WS-2: the dark mode toggle) */}
           <section

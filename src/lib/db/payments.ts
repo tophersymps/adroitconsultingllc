@@ -658,6 +658,15 @@ export async function listLivePublicBundles(): Promise<PublicBundleDto[]> {
   });
 }
 
+export async function getLivePublicBundleBySlug(
+  slug: string,
+): Promise<PublicBundleDto | null> {
+  const normalized = slug.trim();
+  if (!normalized) return null;
+  const bundles = await listLivePublicBundles();
+  return bundles.find((b) => b.slug === normalized) ?? null;
+}
+
 export async function getSubscriptionPlanById(
   planId: string,
 ): Promise<SubscriptionPlanRecord | null> {

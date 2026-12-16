@@ -100,6 +100,12 @@ const nextConfig: NextConfig = {
         destination: "/atlas",
         permanent: true,
       },
+      // Short alias for direct bulk voucher redemption (preserves ?code= on redirect)
+      {
+        source: "/redeem",
+        destination: "/atlas/redeem",
+        permanent: false,
+      },
       // kelexconsulting.com → adroit.io (path-preserving 301)
       {
         source: "/:path*",
@@ -183,6 +189,16 @@ const nextConfig: NextConfig = {
               "base-uri 'self'",
               "form-action 'self'",
             ].join("; "),
+          },
+        ],
+      },
+      {
+        // SEC-19: strip Referer on single-use voucher redemption route so URL codes never leak.
+        source: "/atlas/redeem",
+        headers: [
+          {
+            key: "Referrer-Policy",
+            value: "no-referrer",
           },
         ],
       },

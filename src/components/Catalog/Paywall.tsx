@@ -1,5 +1,7 @@
 import Link from "next/link";
+import PaywallCommercePanel from "@/components/Payments/PaywallCommercePanel";
 import type { PaywallView } from "@/shared/contracts-course-catalog";
+import type { PaywallCommerceContext } from "@/shared/contracts-payments";
 
 /**
  * Copy for the R2-5 degraded state. Deliberately vague: no HTTP status, no
@@ -20,6 +22,7 @@ export default function Paywall({
   view,
   seriesSlug,
   degraded = false,
+  commerce = null,
 }: {
   view: PaywallView;
   seriesSlug: string;
@@ -31,7 +34,11 @@ export default function Paywall({
    * text (never colour alone) so it is distinguishable from a plain lock.
    */
   degraded?: boolean;
+  /** Live pricing, bundles, and plans when `course_payments` is enabled. */
+  commerce?: PaywallCommerceContext | null;
 }) {
+  const showInteractiveCommerce = Boolean(!degraded && commerce);
+
   return (
     <div className="max-w-[720px] mx-auto px-6 pt-10 pb-16">
       <div className="paywall-panel">
@@ -85,41 +92,50 @@ export default function Paywall({
             start learning in order.
           </p>
 
-          {/* Real access options for this course's access model */}
-          <ul className="space-y-2.5 mb-6">
-            {view.options.map((opt) => (
-              <li
-                key={opt.model}
-                className="flex items-center justify-between gap-4 rounded-xl bg-white/[0.06] border border-white/10 px-4 py-3"
-                style={{
-                  opacity: opt.actionable ? 1 : "var(--paywall-locked-row-opacity)",
-                }}
-              >
-                <span className="text-[14px] font-semibold text-white">
-                  {opt.label}
-                </span>
-                {opt.actionable ? (
-                  <span className="font-mono text-[11px] font-bold uppercase tracking-[0.05em] text-[var(--paywall-accent)]">
-                    Available
-                  </span>
-                ) : (
-                  <span className="font-mono text-[11px] font-bold uppercase tracking-[0.05em] text-white/60">
-                    Info
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
+          {/* Live commerce offers (when enabled & healthy) or static access options fallback */}
+          {showInteractiveCommerce && commerce ? (
+            <PaywallCommercePanel
+              commerce={commerce}
+              peekLessonSlug={view.peekLessonSlug}
+            />
+          ) : (
+            <>
+              <ul className="space-y-2.5 mb-6">
+                {view.options.map((opt) => (
+                  <li
+                    key={opt.model}
+                    className="flex items-center justify-between gap-4 rounded-xl bg-white/[0.06] border border-white/10 px-4 py-3"
+                    style={{
+                      opacity: opt.actionable ? 1 : "var(--paywall-locked-row-opacity)",
+                    }}
+                  >
+                    <span className="text-[14px] font-semibold text-white">
+                      {opt.label}
+                    </span>
+                    {opt.actionable ? (
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-[0.05em] text-[var(--paywall-accent)]">
+                        Available
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-[0.05em] text-white/60">
+                        Info
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
 
-          {view.peekLessonSlug ? (
-            <Link
-              href={`/atlas/${seriesSlug}/preview`}
-              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white/80 no-underline hover:text-white transition-colors min-h-[44px] px-2"
-            >
-              Preview first lesson
-              <span aria-hidden>&rarr;</span>
-            </Link>
-          ) : null}
+              {view.peekLessonSlug ? (
+                <Link
+                  href={`/atlas/${seriesSlug}/preview`}
+                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white/80 no-underline hover:text-white transition-colors min-h-[44px] px-2"
+                >
+                  Preview first lesson
+                  <span aria-hidden>&rarr;</span>
+                </Link>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
     </div>

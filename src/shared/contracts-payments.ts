@@ -79,6 +79,20 @@ export interface PaymentsCatalogResponse {
   plans: PublicSubscriptionPlanDto[];
 }
 
+export interface PaywallCommerceContext {
+  paymentsEnabled: true;
+  courseId: string;
+  seriesSlug: string;
+  courseTitle: string;
+  accessModel: "subscription" | "one-time" | "sub-or-one-time";
+  coursePriceCents: number | null;
+  bundles: PublicBundleDto[];
+  plans: PublicSubscriptionPlanDto[];
+  isSignedIn: boolean;
+  returnPath: string;
+  totalLessons?: number;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Learner Coupon Validation, Voucher Redemption & Checkout DTOs     */
 /* ------------------------------------------------------------------ */

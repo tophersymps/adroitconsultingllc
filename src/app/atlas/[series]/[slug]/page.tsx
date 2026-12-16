@@ -42,6 +42,7 @@ import Paywall from "@/components/Catalog/Paywall";
 import { AudioPlayerLazy } from "@/components/BlogPost/AudioPlayerLazy";
 import { lessonAudio } from "@/data/lesson-audio";
 import { accessSeam, getAccessUserId, getCourseRowBySlug } from "@/lib/access";
+import { loadPaywallCommerceContext } from "@/lib/payments/paywall-context";
 import {
   buildDegradedPaywallView,
   buildPaywallView,
@@ -173,11 +174,25 @@ export default async function LessonPage({ params }: Props) {
     const view = courseRow
       ? buildPaywallView({ course: courseRow, series: seriesInfo, peekLessonSlug })
       : buildDegradedPaywallView(seriesInfo, peekLessonSlug);
+    const commerce =
+      !degraded && decision?.kind === "paywall" && courseRow
+        ? await loadPaywallCommerceContext({
+            courseRow,
+            userId,
+            returnPath: `/atlas/${series}/${slug}`,
+            totalLessons: seriesInfo.totalLessons,
+          })
+        : null;
     return (
       <div className="min-h-screen flex flex-col">
         <Header />
         <main id="main" className="flex-1">
-          <Paywall seriesSlug={series} view={view} degraded={degraded} />
+          <Paywall
+            seriesSlug={series}
+            view={view}
+            degraded={degraded}
+            commerce={commerce}
+          />
         </main>
         <Footer />
       </div>

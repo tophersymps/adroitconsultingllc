@@ -7,6 +7,7 @@
  * edits name/username) + CertificateSection (derived certificates).
  */
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -125,6 +126,13 @@ export default async function ProfilePage() {
                   <div className="font-mono text-[13px] text-[var(--ink-muted)]">@{profile.username}</div>
                 ) : null}
                 <div className="mt-1 break-all font-mono text-[11.5px] text-[var(--ink-faint)]">{email}</div>
+                <Link
+                  href="/settings#billing"
+                  className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-semibold text-[var(--accent)] no-underline hover:underline"
+                >
+                  Billing &amp; receipts
+                  <span aria-hidden>&rarr;</span>
+                </Link>
               </div>
             </div>
             <hr className="mb-5 border-t border-[var(--border-subtle)]" />
