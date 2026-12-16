@@ -95,6 +95,17 @@ const ADMIN_ROUTES: { module: string; path: string; methods: string[] }[] = [
   { module: "./users/route", path: "/api/admin/users", methods: ["GET"] },
   { module: "./users/[id]/route", path: "/api/admin/users/user-1", methods: ["GET"] },
   { module: "./users/[id]/role/route", path: "/api/admin/users/user-1/role", methods: ["PATCH"] },
+  { module: "./offers/route", path: "/api/admin/offers", methods: ["GET", "POST"] },
+  { module: "./offers/[id]/route", path: "/api/admin/offers/user-1", methods: ["PATCH"] },
+  { module: "./offers/batches/route", path: "/api/admin/offers/batches", methods: ["POST"] },
+  { module: "./offers/batches/[id]/route", path: "/api/admin/offers/batches/user-1", methods: ["PATCH"] },
+  { module: "./offers/batches/[id]/export/route", path: "/api/admin/offers/batches/user-1/export", methods: ["GET"] },
+  { module: "./bundles/route", path: "/api/admin/bundles", methods: ["GET", "POST"] },
+  { module: "./bundles/[id]/route", path: "/api/admin/bundles/user-1", methods: ["PATCH"] },
+  { module: "./plans/route", path: "/api/admin/plans", methods: ["GET", "POST"] },
+  { module: "./plans/[id]/route", path: "/api/admin/plans/user-1", methods: ["PATCH"] },
+  { module: "./orders/route", path: "/api/admin/orders", methods: ["GET"] },
+  { module: "./orders/[id]/refund/route", path: "/api/admin/orders/user-1/refund", methods: ["GET", "POST"] },
 ];
 
 let captured: CapturedRequest[] = [];

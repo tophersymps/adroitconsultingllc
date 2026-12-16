@@ -10,6 +10,13 @@
 import "server-only";
 import { neon } from "@neondatabase/serverless";
 import type {
+  AdminBundleCourseDto,
+  AdminBundleDto,
+  AdminCouponDto,
+  AdminOrderDto,
+  AdminOrderRefundPreviewDto,
+  AdminSubscriptionPlanDto,
+  AdminVoucherBatchDto,
   CouponKind,
   CouponScopeType,
   CouponTargetType,
@@ -1551,5 +1558,1191 @@ export async function getLearnerBillingSnapshot(
     subscription,
     activeDirectCourses,
     orders,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Admin Commerce Queries & Mutations (PR 5)                         */
+/* ------------------------------------------------------------------ */
+
+export class CommerceInputError extends Error {
+  status: 400 | 404 | 409;
+  constructor(message: string, status: 400 | 404 | 409 = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function assertTargetsCommercial(
+  targetType: CouponTargetType,
+  targetIds: string[],
+): Promise<void> {
+  if (targetIds.length === 0) return;
+  const sql = sqlClient();
+  if (targetType === "course") {
+    const rows = (await sql.query(
+      `SELECT id, title, status, access_model, price_cents
+         FROM public.courses
+        WHERE id = ANY($1::uuid[])`,
+      [targetIds],
+    )) as Record<string, unknown>[];
+    if (rows.length !== targetIds.length) {
+      throw new CommerceInputError("One or more target courses do not exist.", 400);
+    }
+    for (const r of rows) {
+      const status = String(r.status);
+      const model = String(r.access_model);
+      const price = r.price_cents === null ? 0 : Number(r.price_cents);
+      if (
+        status !== "live" ||
+        (model !== "one-time" && model !== "sub-or-one-time") ||
+        price < 50
+      ) {
+        throw new CommerceInputError(
+          `Course "${String(r.title)}" must be live, priced >= $0.50, and purchasable one-time.`,
+          400,
+        );
+      }
+    }
+  } else if (targetType === "bundle") {
+    const rows = (await sql.query(
+      `SELECT id, title, status, price_cents
+         FROM public.course_bundles
+        WHERE id = ANY($1::uuid[])`,
+      [targetIds],
+    )) as Record<string, unknown>[];
+    if (rows.length !== targetIds.length) {
+      throw new CommerceInputError("One or more target bundles do not exist.", 400);
+    }
+    for (const r of rows) {
+      if (String(r.status) !== "live" || Number(r.price_cents) < 50) {
+        throw new CommerceInputError(
+          `Bundle "${String(r.title)}" must be live and priced >= $0.50.`,
+          400,
+        );
+      }
+    }
+  } else if (targetType === "subscription_plan") {
+    const rows = (await sql.query(
+      `SELECT id, name, price_cents
+         FROM public.subscription_plans
+        WHERE id = ANY($1::uuid[])`,
+      [targetIds],
+    )) as Record<string, unknown>[];
+    if (rows.length !== targetIds.length) {
+      throw new CommerceInputError(
+        "One or more subscription plans do not exist.",
+        400,
+      );
+    }
+    for (const r of rows) {
+      if (Number(r.price_cents) < 50) {
+        throw new CommerceInputError(
+          `Plan "${String(r.name)}" must be priced >= $0.50.`,
+          400,
+        );
+      }
+    }
+  }
+}
+
+export async function listAdminCoupons(query?: string): Promise<AdminCouponDto[]> {
+  const sql = sqlClient();
+  const q = query?.trim() ? `%${query.trim()}%` : null;
+  const rows = (await sql.query(
+    `SELECT c.id, c.code, c.code_hint, c.kind, c.percent_off, c.amount_off_cents,
+            c.sub_duration, c.sub_duration_months, c.scope_type, c.starts_at,
+            c.expires_at, c.max_redemptions, c.max_per_user, c.active, c.batch_id,
+            c.description, c.created_at,
+            count(r.id) FILTER (WHERE r.status = 'committed')::int AS committed_count,
+            count(r.id) FILTER (WHERE r.status = 'reserved' AND r.expires_at >= now())::int AS reserved_count
+       FROM public.coupons c
+       LEFT JOIN public.coupon_redemptions r ON r.coupon_id = c.id
+      WHERE c.batch_id IS NULL
+        AND ($1::text IS NULL OR c.code ILIKE $1 OR c.code_hint ILIKE $1 OR coalesce(c.description, '') ILIKE $1)
+      GROUP BY c.id
+      ORDER BY c.created_at DESC
+      LIMIT 200`,
+    [q],
+  )) as Record<string, unknown>[];
+
+  if (rows.length === 0) return [];
+  const couponIds = rows.map((r) => String(r.id));
+  const targetRows = (await sql.query(
+    `SELECT coupon_id, target_id
+       FROM public.coupon_targets
+      WHERE coupon_id = ANY($1::uuid[])`,
+    [couponIds],
+  )) as Record<string, unknown>[];
+
+  const targetsByCoupon = new Map<string, string[]>();
+  for (const t of targetRows) {
+    const cid = String(t.coupon_id);
+    const list = targetsByCoupon.get(cid) ?? [];
+    list.push(String(t.target_id));
+    targetsByCoupon.set(cid, list);
+  }
+
+  return rows.map((r) => {
+    const id = String(r.id);
+    return {
+      id,
+      code: r.code ? String(r.code) : null,
+      codeHint: String(r.code_hint),
+      kind: r.kind as CouponKind,
+      percentOff: r.percent_off === null ? null : Number(r.percent_off),
+      amountOffCents:
+        r.amount_off_cents === null ? null : Number(r.amount_off_cents),
+      subDuration: r.sub_duration as SubscriptionCouponDuration,
+      subDurationMonths:
+        r.sub_duration_months === null ? null : Number(r.sub_duration_months),
+      scopeType: r.scope_type as CouponScopeType,
+      startsAt: r.starts_at ? String(r.starts_at) : null,
+      expiresAt: r.expires_at ? String(r.expires_at) : null,
+      maxRedemptions:
+        r.max_redemptions === null ? null : Number(r.max_redemptions),
+      maxPerUser: Number(r.max_per_user),
+      active: Boolean(r.active),
+      batchId: r.batch_id ? String(r.batch_id) : null,
+      description: r.description ? String(r.description) : null,
+      committedCount: Number(r.committed_count ?? 0),
+      reservedCount: Number(r.reserved_count ?? 0),
+      targetIds: targetsByCoupon.get(id) ?? [],
+      createdAt: String(r.created_at),
+    };
+  });
+}
+
+export async function createAdminCoupon(input: {
+  code: string;
+  codeHash: string;
+  codeHint: string;
+  kind: CouponKind;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  subDuration: SubscriptionCouponDuration;
+  subDurationMonths: number | null;
+  scopeType: CouponScopeType;
+  targetIds: string[];
+  startsAt: string | null;
+  expiresAt: string | null;
+  maxRedemptions: number | null;
+  maxPerUser: number;
+  active: boolean;
+  description: string | null;
+  actorUserId: string;
+}): Promise<AdminCouponDto> {
+  if (input.scopeType === "course") {
+    if (input.targetIds.length === 0) {
+      throw new CommerceInputError("Select at least one course for course-scoped coupons.", 400);
+    }
+    await assertTargetsCommercial("course", input.targetIds);
+  } else if (input.scopeType === "bundle") {
+    if (input.targetIds.length === 0) {
+      throw new CommerceInputError("Select at least one bundle for bundle-scoped coupons.", 400);
+    }
+    await assertTargetsCommercial("bundle", input.targetIds);
+  } else if (input.scopeType === "subscription") {
+    if (input.kind === "voucher_100") {
+      throw new CommerceInputError("100%-off vouchers cannot apply to subscriptions.", 400);
+    }
+    if (input.targetIds.length === 0) {
+      throw new CommerceInputError("Select at least one plan for subscription coupons.", 400);
+    }
+    await assertTargetsCommercial("subscription_plan", input.targetIds);
+  }
+
+  const sql = sqlClient();
+  let inserted: Record<string, unknown> | undefined;
+  try {
+    const rows = (await sql.query(
+      `INSERT INTO public.coupons (
+         code, code_hash, code_hint, kind, percent_off, amount_off_cents,
+         sub_duration, sub_duration_months, scope_type, starts_at, expires_at,
+         max_redemptions, max_per_user, active, description, created_by
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz, $12, $13, $14, $15, $16::uuid)
+       RETURNING id, code, code_hint, kind, percent_off, amount_off_cents,
+                 sub_duration, sub_duration_months, scope_type, starts_at,
+                 expires_at, max_redemptions, max_per_user, active, batch_id,
+                 description, created_at`,
+      [
+        input.code,
+        input.codeHash,
+        input.codeHint,
+        input.kind,
+        input.percentOff,
+        input.amountOffCents,
+        input.subDuration,
+        input.subDurationMonths,
+        input.scopeType,
+        input.startsAt,
+        input.expiresAt,
+        input.maxRedemptions,
+        input.maxPerUser,
+        input.active,
+        input.description,
+        input.actorUserId,
+      ],
+    )) as Record<string, unknown>[];
+    inserted = rows[0];
+  } catch (err) {
+    const pgCode = (err as { code?: string }).code;
+    if (pgCode === "23505") {
+      throw new CommerceInputError("A coupon with that code already exists.", 409);
+    }
+    throw err;
+  }
+
+  if (!inserted) {
+    throw new Error("Failed to insert coupon");
+  }
+
+  const couponId = String(inserted.id);
+  const targetType: CouponTargetType | null =
+    input.scopeType === "course"
+      ? "course"
+      : input.scopeType === "bundle"
+        ? "bundle"
+        : input.scopeType === "subscription"
+          ? "subscription_plan"
+          : null;
+
+  if (targetType && input.targetIds.length > 0) {
+    await sql.query(
+      `INSERT INTO public.coupon_targets (coupon_id, target_type, target_id)
+       SELECT $1::uuid, $2, tid::uuid
+         FROM UNNEST($3::uuid[]) AS tid
+       ON CONFLICT DO NOTHING`,
+      [couponId, targetType, input.targetIds],
+    );
+  }
+
+  return {
+    id: couponId,
+    code: inserted.code ? String(inserted.code) : null,
+    codeHint: String(inserted.code_hint),
+    kind: inserted.kind as CouponKind,
+    percentOff: inserted.percent_off === null ? null : Number(inserted.percent_off),
+    amountOffCents:
+      inserted.amount_off_cents === null ? null : Number(inserted.amount_off_cents),
+    subDuration: inserted.sub_duration as SubscriptionCouponDuration,
+    subDurationMonths:
+      inserted.sub_duration_months === null
+        ? null
+        : Number(inserted.sub_duration_months),
+    scopeType: inserted.scope_type as CouponScopeType,
+    startsAt: inserted.starts_at ? String(inserted.starts_at) : null,
+    expiresAt: inserted.expires_at ? String(inserted.expires_at) : null,
+    maxRedemptions:
+      inserted.max_redemptions === null ? null : Number(inserted.max_redemptions),
+    maxPerUser: Number(inserted.max_per_user),
+    active: Boolean(inserted.active),
+    batchId: null,
+    description: inserted.description ? String(inserted.description) : null,
+    committedCount: 0,
+    reservedCount: 0,
+    targetIds: targetType ? input.targetIds : [],
+    createdAt: String(inserted.created_at),
+  };
+}
+
+export async function updateAdminCoupon(
+  couponId: string,
+  patch: {
+    active?: boolean;
+    expiresAt?: string | null;
+    maxRedemptions?: number | null;
+    maxPerUser?: number;
+    description?: string | null;
+  },
+): Promise<AdminCouponDto | null> {
+  const sql = sqlClient();
+  const sets: string[] = [];
+  const params: unknown[] = [couponId];
+
+  if (typeof patch.active === "boolean") {
+    params.push(patch.active);
+    sets.push(`active = $${params.length}`);
+  }
+  if (patch.expiresAt !== undefined) {
+    params.push(patch.expiresAt);
+    sets.push(`expires_at = $${params.length}::timestamptz`);
+  }
+  if (patch.maxRedemptions !== undefined) {
+    params.push(patch.maxRedemptions);
+    sets.push(`max_redemptions = $${params.length}::int`);
+  }
+  if (patch.maxPerUser !== undefined) {
+    params.push(patch.maxPerUser);
+    sets.push(`max_per_user = $${params.length}::int`);
+  }
+  if (patch.description !== undefined) {
+    params.push(patch.description);
+    sets.push(`description = $${params.length}`);
+  }
+
+  if (sets.length === 0) {
+    throw new CommerceInputError("No updatable fields supplied.", 400);
+  }
+
+  sets.push("updated_at = now()");
+  const updated = (await sql.query(
+    `UPDATE public.coupons
+        SET ${sets.join(", ")}
+      WHERE id = $1::uuid AND batch_id IS NULL
+      RETURNING id`,
+    params,
+  )) as Record<string, unknown>[];
+
+  if (updated.length === 0) return null;
+  const all = await listAdminCoupons();
+  return all.find((c) => c.id === couponId) ?? null;
+}
+
+export async function listAdminVoucherBatches(): Promise<AdminVoucherBatchDto[]> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT b.id, b.name, b.prefix, b.quantity, b.scope_type, b.notes, b.created_at,
+            max(c.expires_at) AS expires_at,
+            count(c.id) FILTER (
+              WHERE EXISTS (
+                SELECT 1 FROM public.coupon_redemptions r
+                 WHERE r.coupon_id = c.id AND r.status = 'committed'
+              )
+            )::int AS redeemed_count,
+            count(c.id) FILTER (
+              WHERE c.active = true
+                AND (c.expires_at IS NULL OR c.expires_at >= now())
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.coupon_redemptions r
+                   WHERE r.coupon_id = c.id AND r.status IN ('committed', 'reserved')
+                )
+            )::int AS active_count,
+            max(coalesce(cr.title, cb.title)) AS target_name
+       FROM public.voucher_batches b
+       LEFT JOIN public.coupons c ON c.batch_id = b.id
+       LEFT JOIN public.coupon_targets ct ON ct.coupon_id = c.id
+       LEFT JOIN public.courses cr ON ct.target_type = 'course' AND cr.id = ct.target_id
+       LEFT JOIN public.course_bundles cb ON ct.target_type = 'bundle' AND cb.id = ct.target_id
+      GROUP BY b.id
+      ORDER BY b.created_at DESC
+      LIMIT 200`,
+  )) as Record<string, unknown>[];
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    prefix: String(r.prefix),
+    quantity: Number(r.quantity),
+    scopeType: r.scope_type as "site_wide" | "course" | "bundle",
+    targetName: r.target_name ? String(r.target_name) : null,
+    notes: r.notes ? String(r.notes) : null,
+    redeemedCount: Number(r.redeemed_count ?? 0),
+    activeCount: Number(r.active_count ?? 0),
+    expiresAt: r.expires_at ? String(r.expires_at) : null,
+    createdAt: String(r.created_at),
+  }));
+}
+
+export async function mintVoucherBatch(input: {
+  name: string;
+  prefix: string;
+  quantity: number;
+  scopeType: "site_wide" | "course" | "bundle";
+  targetId: string | null;
+  expiresAt: string | null;
+  notes: string | null;
+  actorUserId: string;
+  vouchers: Array<{ codeHash: string; codeHint: string }>;
+}): Promise<AdminVoucherBatchDto> {
+  if (input.quantity < 1 || input.quantity > 500 || input.vouchers.length !== input.quantity) {
+    throw new CommerceInputError("Batch quantity must be between 1 and 500.", 400);
+  }
+  let targetName: string | null = null;
+  if (input.scopeType === "course") {
+    if (!input.targetId) {
+      throw new CommerceInputError("Select a course target for course vouchers.", 400);
+    }
+    await assertTargetsCommercial("course", [input.targetId]);
+    const c = await getCourseCommercialById(input.targetId);
+    targetName = c?.title ?? null;
+  } else if (input.scopeType === "bundle") {
+    if (!input.targetId) {
+      throw new CommerceInputError("Select a bundle target for bundle vouchers.", 400);
+    }
+    await assertTargetsCommercial("bundle", [input.targetId]);
+    const b = await getBundleCommercialById(input.targetId);
+    targetName = b?.title ?? null;
+  }
+
+  const sql = sqlClient();
+  const batchRows = (await sql.query(
+    `INSERT INTO public.voucher_batches (name, prefix, quantity, scope_type, notes, created_by)
+     VALUES ($1, $2, $3::int, $4, $5, $6::uuid)
+     RETURNING id, name, prefix, quantity, scope_type, notes, created_at`,
+    [
+      input.name,
+      input.prefix,
+      input.quantity,
+      input.scopeType,
+      input.notes,
+      input.actorUserId,
+    ],
+  )) as Record<string, unknown>[];
+  const batchRow = batchRows[0];
+  if (!batchRow) throw new Error("Failed to create voucher batch");
+  const batchId = String(batchRow.id);
+
+  const hashes = input.vouchers.map((v) => v.codeHash);
+  const hints = input.vouchers.map((v) => v.codeHint);
+
+  const insertedCoupons = (await sql.query(
+    `INSERT INTO public.coupons (
+       code, code_hash, code_hint, kind, percent_off, amount_off_cents,
+       sub_duration, sub_duration_months, scope_type, starts_at, expires_at,
+       max_redemptions, max_per_user, active, batch_id, description, created_by
+     )
+     SELECT NULL, t.code_hash, t.code_hint, 'voucher_100', 100, NULL,
+            'once', NULL, $3, NULL, $4::timestamptz,
+            1, 1, true, $5::uuid, $6, $7::uuid
+       FROM UNNEST($1::text[], $2::text[]) AS t(code_hash, code_hint)
+     RETURNING id`,
+    [
+      hashes,
+      hints,
+      input.scopeType,
+      input.expiresAt,
+      batchId,
+      input.notes ?? input.name,
+      input.actorUserId,
+    ],
+  )) as Array<{ id: string }>;
+
+  if (
+    (input.scopeType === "course" || input.scopeType === "bundle") &&
+    input.targetId &&
+    insertedCoupons.length > 0
+  ) {
+    const couponIds = insertedCoupons.map((c) => String(c.id));
+    await sql.query(
+      `INSERT INTO public.coupon_targets (coupon_id, target_type, target_id)
+       SELECT cid::uuid, $2, $3::uuid
+         FROM UNNEST($1::uuid[]) AS cid
+       ON CONFLICT DO NOTHING`,
+      [couponIds, input.scopeType, input.targetId],
+    );
+  }
+
+  return {
+    id: batchId,
+    name: String(batchRow.name),
+    prefix: String(batchRow.prefix),
+    quantity: Number(batchRow.quantity),
+    scopeType: batchRow.scope_type as "site_wide" | "course" | "bundle",
+    targetName,
+    notes: batchRow.notes ? String(batchRow.notes) : null,
+    redeemedCount: 0,
+    activeCount: input.quantity,
+    expiresAt: input.expiresAt,
+    createdAt: String(batchRow.created_at),
+  };
+}
+
+export async function revokeVoucherBatchRemaining(
+  batchId: string,
+): Promise<{ found: boolean; revokedCount: number }> {
+  const sql = sqlClient();
+  const exists = await sql.query(
+    `SELECT id FROM public.voucher_batches WHERE id = $1::uuid`,
+    [batchId],
+  );
+  if (exists.length === 0) {
+    return { found: false, revokedCount: 0 };
+  }
+
+  const revokedRows = await sql.query(
+    `UPDATE public.coupons c
+        SET active = false, updated_at = now()
+      WHERE c.batch_id = $1::uuid
+        AND c.active = true
+        AND NOT EXISTS (
+          SELECT 1 FROM public.coupon_redemptions r
+           WHERE r.coupon_id = c.id AND r.status = 'committed'
+        )
+      RETURNING c.id`,
+    [batchId],
+  );
+  return { found: true, revokedCount: revokedRows.length };
+}
+
+export async function listBatchVouchersForExport(batchId: string): Promise<{
+  batch: { name: string; prefix: string; notes: string | null; targetName: string | null };
+  rows: Array<{
+    codeHint: string;
+    status: string;
+    expiresAt: string | null;
+    redeemedAt: string | null;
+  }>;
+} | null> {
+  const sql = sqlClient();
+  const batchRows = (await sql.query(
+    `SELECT name, prefix, notes FROM public.voucher_batches WHERE id = $1::uuid`,
+    [batchId],
+  )) as Record<string, unknown>[];
+  const batch = batchRows[0];
+  if (!batch) return null;
+
+  const rows = (await sql.query(
+    `SELECT c.code_hint, c.active, c.expires_at,
+            max(r.committed_at) FILTER (WHERE r.status = 'committed') AS redeemed_at,
+            bool_or(r.status = 'committed') AS is_redeemed,
+            max(coalesce(cr.title, cb.title)) AS target_name
+       FROM public.coupons c
+       LEFT JOIN public.coupon_redemptions r ON r.coupon_id = c.id
+       LEFT JOIN public.coupon_targets ct ON ct.coupon_id = c.id
+       LEFT JOIN public.courses cr ON ct.target_type = 'course' AND cr.id = ct.target_id
+       LEFT JOIN public.course_bundles cb ON ct.target_type = 'bundle' AND cb.id = ct.target_id
+      WHERE c.batch_id = $1::uuid
+      GROUP BY c.id
+      ORDER BY c.created_at ASC, c.code_hint ASC`,
+    [batchId],
+  )) as Record<string, unknown>[];
+
+  const targetName = rows[0]?.target_name ? String(rows[0].target_name) : null;
+  return {
+    batch: {
+      name: String(batch.name),
+      prefix: String(batch.prefix),
+      notes: batch.notes ? String(batch.notes) : null,
+      targetName,
+    },
+    rows: rows.map((r) => {
+      const redeemed = Boolean(r.is_redeemed);
+      const active = Boolean(r.active);
+      const status = redeemed ? "redeemed" : active ? "available" : "revoked";
+      return {
+        codeHint: String(r.code_hint),
+        status,
+        expiresAt: r.expires_at ? String(r.expires_at) : null,
+        redeemedAt: r.redeemed_at ? String(r.redeemed_at) : null,
+      };
+    }),
+  };
+}
+
+export async function listAdminBundles(): Promise<AdminBundleDto[]> {
+  const sql = sqlClient();
+  const bundleRows = (await sql.query(
+    `SELECT id, slug, title, description, status, price_cents, sort_order, created_at, updated_at
+       FROM public.course_bundles
+      ORDER BY sort_order ASC, created_at DESC`,
+  )) as Record<string, unknown>[];
+
+  if (bundleRows.length === 0) return [];
+  const bundleIds = bundleRows.map((b) => String(b.id));
+  const itemRows = (await sql.query(
+    `SELECT bi.bundle_id, c.id AS course_id, c.series_slug, c.title,
+            c.status, c.access_model, c.price_cents
+       FROM public.course_bundle_items bi
+       JOIN public.courses c ON c.id = bi.course_id
+      WHERE bi.bundle_id = ANY($1::uuid[])
+      ORDER BY bi.sort_order ASC, c.title ASC`,
+    [bundleIds],
+  )) as Record<string, unknown>[];
+
+  const byBundle = new Map<string, AdminBundleCourseDto[]>();
+  for (const r of itemRows) {
+    const bid = String(r.bundle_id);
+    const list = byBundle.get(bid) ?? [];
+    list.push({
+      courseId: String(r.course_id),
+      seriesSlug: String(r.series_slug),
+      title: String(r.title),
+      status: String(r.status),
+      accessModel: String(r.access_model),
+      priceCents: r.price_cents === null ? null : Number(r.price_cents),
+    });
+    byBundle.set(bid, list);
+  }
+
+  return bundleRows.map((b) => {
+    const courses = byBundle.get(String(b.id)) ?? [];
+    const priceCents = Number(b.price_cents);
+    const individualSumCents = courses.reduce(
+      (acc, c) => acc + (c.priceCents ?? 0),
+      0,
+    );
+    return {
+      id: String(b.id),
+      slug: String(b.slug),
+      title: String(b.title),
+      description: String(b.description),
+      status: b.status as "draft" | "live" | "archived",
+      priceCents,
+      individualSumCents,
+      savingsCents: Math.max(0, individualSumCents - priceCents),
+      sortOrder: Number(b.sort_order ?? 0),
+      courses,
+      createdAt: String(b.created_at),
+      updatedAt: String(b.updated_at),
+    };
+  });
+}
+
+export async function listCourseBundleMemberships(): Promise<
+  Record<string, Array<{ id: string; slug: string; title: string; status: string }>>
+> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT bi.course_id, b.id, b.slug, b.title, b.status
+       FROM public.course_bundle_items bi
+       JOIN public.course_bundles b ON b.id = bi.bundle_id
+      ORDER BY b.sort_order ASC, b.title ASC`,
+  )) as Record<string, unknown>[];
+  const map: Record<
+    string,
+    Array<{ id: string; slug: string; title: string; status: string }>
+  > = {};
+  for (const r of rows) {
+    const cid = String(r.course_id);
+    map[cid] ??= [];
+    map[cid]!.push({
+      id: String(r.id),
+      slug: String(r.slug),
+      title: String(r.title),
+      status: String(r.status),
+    });
+  }
+  return map;
+}
+
+async function assertBundleCoursesValid(
+  status: "draft" | "live" | "archived",
+  courseIds: string[],
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(courseIds));
+  if (status === "live" && uniqueIds.length < 2) {
+    throw new CommerceInputError(
+      "A live bundle must include at least 2 courses.",
+      400,
+    );
+  }
+  if (uniqueIds.length === 0) return;
+
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, title, status, access_model, price_cents
+       FROM public.courses
+      WHERE id = ANY($1::uuid[])`,
+    [uniqueIds],
+  )) as Record<string, unknown>[];
+  if (rows.length !== uniqueIds.length) {
+    throw new CommerceInputError("One or more selected courses do not exist.", 400);
+  }
+  for (const r of rows) {
+    const cStatus = String(r.status);
+    const cModel = String(r.access_model);
+    const price = r.price_cents === null ? 0 : Number(r.price_cents);
+    if (status === "live" && cStatus !== "live") {
+      throw new CommerceInputError(
+        `Course "${String(r.title)}" must be live before a live bundle can include it.`,
+        400,
+      );
+    }
+    if (cModel !== "one-time" && cModel !== "sub-or-one-time") {
+      throw new CommerceInputError(
+        `Course "${String(r.title)}" (${cModel}) cannot be sold inside a paid bundle.`,
+        400,
+      );
+    }
+    if (price < 50) {
+      throw new CommerceInputError(
+        `Course "${String(r.title)}" must have a one-time price >= $0.50.`,
+        400,
+      );
+    }
+  }
+}
+
+export async function createAdminBundle(input: {
+  slug: string;
+  title: string;
+  description: string;
+  status: "draft" | "live" | "archived";
+  priceCents: number;
+  sortOrder: number;
+  courseIds: string[];
+}): Promise<AdminBundleDto> {
+  if (!Number.isInteger(input.priceCents) || input.priceCents < 50) {
+    throw new CommerceInputError("Bundle price must be at least $0.50 (50 cents).", 400);
+  }
+  const uniqueIds = Array.from(new Set(input.courseIds));
+  await assertBundleCoursesValid(input.status, uniqueIds);
+
+  const sql = sqlClient();
+  let inserted: Record<string, unknown> | undefined;
+  try {
+    const rows = (await sql.query(
+      `INSERT INTO public.course_bundles (slug, title, description, status, price_cents, sort_order)
+       VALUES ($1, $2, $3, $4, $5::int, $6::int)
+       RETURNING id`,
+      [
+        input.slug,
+        input.title,
+        input.description,
+        input.status,
+        input.priceCents,
+        input.sortOrder,
+      ],
+    )) as Record<string, unknown>[];
+    inserted = rows[0];
+  } catch (err) {
+    if ((err as { code?: string }).code === "23505") {
+      throw new CommerceInputError("A bundle with that slug already exists.", 409);
+    }
+    throw err;
+  }
+
+  const bundleId = String(inserted!.id);
+  if (uniqueIds.length > 0) {
+    const orders = uniqueIds.map((_, idx) => idx);
+    await sql.query(
+      `INSERT INTO public.course_bundle_items (bundle_id, course_id, sort_order)
+       SELECT $1::uuid, cid::uuid, ord::int
+         FROM UNNEST($2::uuid[], $3::int[]) AS t(cid, ord)`,
+      [bundleId, uniqueIds, orders],
+    );
+  }
+
+  const all = await listAdminBundles();
+  return all.find((b) => b.id === bundleId)!;
+}
+
+export async function updateAdminBundle(
+  bundleId: string,
+  patch: {
+    title?: string;
+    description?: string;
+    status?: "draft" | "live" | "archived";
+    priceCents?: number;
+    sortOrder?: number;
+    courseIds?: string[];
+  },
+): Promise<AdminBundleDto | null> {
+  const existing = (await listAdminBundles()).find((b) => b.id === bundleId);
+  if (!existing) return null;
+
+  const nextStatus = patch.status ?? existing.status;
+  const nextPrice = patch.priceCents ?? existing.priceCents;
+  const nextCourseIds =
+    patch.courseIds ?? existing.courses.map((c) => c.courseId);
+
+  if (!Number.isInteger(nextPrice) || nextPrice < 50) {
+    throw new CommerceInputError("Bundle price must be at least $0.50 (50 cents).", 400);
+  }
+  const uniqueIds = Array.from(new Set(nextCourseIds));
+  await assertBundleCoursesValid(nextStatus, uniqueIds);
+
+  const sql = sqlClient();
+  await sql.query(
+    `UPDATE public.course_bundles
+        SET title = $2,
+            description = $3,
+            status = $4,
+            price_cents = $5::int,
+            sort_order = $6::int,
+            updated_at = now()
+      WHERE id = $1::uuid`,
+    [
+      bundleId,
+      patch.title ?? existing.title,
+      patch.description ?? existing.description,
+      nextStatus,
+      nextPrice,
+      patch.sortOrder ?? existing.sortOrder,
+    ],
+  );
+
+  if (patch.courseIds !== undefined) {
+    await sql.query(
+      `DELETE FROM public.course_bundle_items WHERE bundle_id = $1::uuid`,
+      [bundleId],
+    );
+    if (uniqueIds.length > 0) {
+      const orders = uniqueIds.map((_, idx) => idx);
+      await sql.query(
+        `INSERT INTO public.course_bundle_items (bundle_id, course_id, sort_order)
+         SELECT $1::uuid, cid::uuid, ord::int
+           FROM UNNEST($2::uuid[], $3::int[]) AS t(cid, ord)`,
+        [bundleId, uniqueIds, orders],
+      );
+    }
+  }
+
+  const all = await listAdminBundles();
+  return all.find((b) => b.id === bundleId) ?? null;
+}
+
+export async function listAdminSubscriptionPlans(): Promise<
+  AdminSubscriptionPlanDto[]
+> {
+  const sql = sqlClient();
+  const rows = (await sql.query(
+    `SELECT id, slug, name, description, billing_interval, price_cents,
+            provider, provider_price_id, active, sort_order, created_at, updated_at
+       FROM public.subscription_plans
+      ORDER BY sort_order ASC, price_cents ASC`,
+  )) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    slug: String(r.slug),
+    name: String(r.name),
+    description: String(r.description),
+    billingInterval: r.billing_interval as SubscriptionInterval,
+    priceCents: Number(r.price_cents),
+    provider: r.provider as PaymentProviderId,
+    providerPriceId: String(r.provider_price_id),
+    active: Boolean(r.active),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export async function createAdminSubscriptionPlan(input: {
+  slug: string;
+  name: string;
+  description: string;
+  billingInterval: SubscriptionInterval;
+  priceCents: number;
+  provider: PaymentProviderId;
+  providerPriceId: string;
+  active: boolean;
+  sortOrder: number;
+}): Promise<AdminSubscriptionPlanDto> {
+  if (!Number.isInteger(input.priceCents) || input.priceCents < 50) {
+    throw new CommerceInputError("Plan price must be at least $0.50 (50 cents).", 400);
+  }
+  const sql = sqlClient();
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await sql.query(
+      `INSERT INTO public.subscription_plans (
+         slug, name, description, billing_interval, price_cents,
+         provider, provider_price_id, active, sort_order
+       )
+       VALUES ($1, $2, $3, $4, $5::int, $6, $7, $8, $9::int)
+       RETURNING id, slug, name, description, billing_interval, price_cents,
+                 provider, provider_price_id, active, sort_order, created_at, updated_at`,
+      [
+        input.slug,
+        input.name,
+        input.description,
+        input.billingInterval,
+        input.priceCents,
+        input.provider,
+        input.providerPriceId,
+        input.active,
+        input.sortOrder,
+      ],
+    )) as Record<string, unknown>[];
+  } catch (err) {
+    if ((err as { code?: string }).code === "23505") {
+      throw new CommerceInputError(
+        "A subscription plan with that slug or provider price ID already exists.",
+        409,
+      );
+    }
+    throw err;
+  }
+  const r = rows[0]!;
+  return {
+    id: String(r.id),
+    slug: String(r.slug),
+    name: String(r.name),
+    description: String(r.description),
+    billingInterval: r.billing_interval as SubscriptionInterval,
+    priceCents: Number(r.price_cents),
+    provider: r.provider as PaymentProviderId,
+    providerPriceId: String(r.provider_price_id),
+    active: Boolean(r.active),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export async function updateAdminSubscriptionPlan(
+  planId: string,
+  patch: {
+    name?: string;
+    description?: string;
+    priceCents?: number;
+    providerPriceId?: string;
+    active?: boolean;
+    sortOrder?: number;
+  },
+): Promise<AdminSubscriptionPlanDto | null> {
+  if (
+    patch.priceCents !== undefined &&
+    (!Number.isInteger(patch.priceCents) || patch.priceCents < 50)
+  ) {
+    throw new CommerceInputError("Plan price must be at least $0.50 (50 cents).", 400);
+  }
+  const sql = sqlClient();
+  const sets: string[] = [];
+  const params: unknown[] = [planId];
+
+  if (patch.name !== undefined) {
+    params.push(patch.name);
+    sets.push(`name = $${params.length}`);
+  }
+  if (patch.description !== undefined) {
+    params.push(patch.description);
+    sets.push(`description = $${params.length}`);
+  }
+  if (patch.priceCents !== undefined) {
+    params.push(patch.priceCents);
+    sets.push(`price_cents = $${params.length}::int`);
+  }
+  if (patch.providerPriceId !== undefined) {
+    params.push(patch.providerPriceId);
+    sets.push(`provider_price_id = $${params.length}`);
+  }
+  if (typeof patch.active === "boolean") {
+    params.push(patch.active);
+    sets.push(`active = $${params.length}`);
+  }
+  if (patch.sortOrder !== undefined) {
+    params.push(patch.sortOrder);
+    sets.push(`sort_order = $${params.length}::int`);
+  }
+
+  if (sets.length === 0) {
+    throw new CommerceInputError("No updatable fields supplied.", 400);
+  }
+  sets.push("updated_at = now()");
+
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await sql.query(
+      `UPDATE public.subscription_plans
+          SET ${sets.join(", ")}
+        WHERE id = $1::uuid
+        RETURNING id, slug, name, description, billing_interval, price_cents,
+                  provider, provider_price_id, active, sort_order, created_at, updated_at`,
+      params,
+    )) as Record<string, unknown>[];
+  } catch (err) {
+    if ((err as { code?: string }).code === "23505") {
+      throw new CommerceInputError("Duplicate provider price ID.", 409);
+    }
+    throw err;
+  }
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    slug: String(r.slug),
+    name: String(r.name),
+    description: String(r.description),
+    billingInterval: r.billing_interval as SubscriptionInterval,
+    priceCents: Number(r.price_cents),
+    provider: r.provider as PaymentProviderId,
+    providerPriceId: String(r.provider_price_id),
+    active: Boolean(r.active),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export async function listAdminOrders(opts: {
+  query?: string;
+  status?: string;
+  userId?: string;
+  limit?: number;
+} = {}): Promise<AdminOrderDto[]> {
+  const sql = sqlClient();
+  const q = opts.query?.trim() ? `%${opts.query.trim()}%` : null;
+  const statusFilter =
+    opts.status && opts.status !== "all" ? opts.status.trim() : null;
+  const userIdFilter = opts.userId?.trim() || null;
+  const limit = Math.min(200, Math.max(1, opts.limit ?? 100));
+
+  const orderRows = (await sql.query(
+    `SELECT o.id, o.user_id, o.customer_email_snapshot, o.provider, o.order_kind,
+            o.status, o.currency, o.subtotal_cents, o.discount_cents, o.tax_cents,
+            o.total_cents, o.refunded_cents, c.code_hint AS coupon_hint,
+            o.provider_payment_intent_id, o.provider_subscription_id,
+            o.provider_invoice_id, o.receipt_url, o.invoice_url, o.refund_reason,
+            o.paid_at, o.refunded_at, o.disputed_at, o.created_at
+       FROM public.orders o
+       LEFT JOIN public.coupons c ON c.id = o.coupon_id
+      WHERE ($1::uuid IS NULL OR o.user_id = $1::uuid)
+        AND ($2::text IS NULL OR o.status = $2)
+        AND (
+          $3::text IS NULL
+          OR o.customer_email_snapshot ILIKE $3
+          OR o.id::text ILIKE $3
+          OR coalesce(o.provider_payment_intent_id, '') ILIKE $3
+          OR coalesce(o.provider_invoice_id, '') ILIKE $3
+          OR coalesce(c.code_hint, '') ILIKE $3
+        )
+      ORDER BY o.created_at DESC
+      LIMIT $4::int`,
+    [userIdFilter, statusFilter, q, limit],
+  )) as Record<string, unknown>[];
+
+  if (orderRows.length === 0) return [];
+  const orderIds = orderRows.map((o) => String(o.id));
+  const itemRows = (await sql.query(
+    `SELECT order_id, item_type, course_id, bundle_id, plan_id, title_snapshot, unit_cents
+       FROM public.order_items
+      WHERE order_id = ANY($1::uuid[])
+      ORDER BY created_at ASC`,
+    [orderIds],
+  )) as Record<string, unknown>[];
+
+  const itemsByOrder = new Map<string, LearnerOrderItemDto[]>();
+  for (const item of itemRows) {
+    const oid = String(item.order_id);
+    const list = itemsByOrder.get(oid) ?? [];
+    list.push({
+      itemType: item.item_type as CouponTargetType,
+      courseId: item.course_id ? String(item.course_id) : null,
+      bundleId: item.bundle_id ? String(item.bundle_id) : null,
+      planId: item.plan_id ? String(item.plan_id) : null,
+      titleSnapshot: String(item.title_snapshot),
+      unitCents: Number(item.unit_cents),
+    });
+    itemsByOrder.set(oid, list);
+  }
+
+  return orderRows.map((o) => {
+    const id = String(o.id);
+    return {
+      id,
+      userId: o.user_id ? String(o.user_id) : null,
+      customerEmailSnapshot: String(o.customer_email_snapshot),
+      provider: o.provider as OrderProvider,
+      orderKind: o.order_kind as OrderKind,
+      status: o.status as OrderStatus,
+      currency: String(o.currency),
+      subtotalCents: Number(o.subtotal_cents),
+      discountCents: Number(o.discount_cents),
+      taxCents: Number(o.tax_cents),
+      totalCents: Number(o.total_cents),
+      refundedCents: Number(o.refunded_cents),
+      couponHint: o.coupon_hint ? String(o.coupon_hint) : null,
+      providerPaymentIntentId: o.provider_payment_intent_id
+        ? String(o.provider_payment_intent_id)
+        : null,
+      providerSubscriptionId: o.provider_subscription_id
+        ? String(o.provider_subscription_id)
+        : null,
+      providerInvoiceId: o.provider_invoice_id
+        ? String(o.provider_invoice_id)
+        : null,
+      receiptUrl: o.receipt_url ? String(o.receipt_url) : null,
+      invoiceUrl: o.invoice_url ? String(o.invoice_url) : null,
+      refundReason: o.refund_reason ? String(o.refund_reason) : null,
+      paidAt: o.paid_at ? String(o.paid_at) : null,
+      refundedAt: o.refunded_at ? String(o.refunded_at) : null,
+      disputedAt: o.disputed_at ? String(o.disputed_at) : null,
+      createdAt: String(o.created_at),
+      items: itemsByOrder.get(id) ?? [],
+    };
+  });
+}
+
+export async function getOrderRefundPreview(
+  orderId: string,
+): Promise<AdminOrderRefundPreviewDto | null> {
+  const sql = sqlClient();
+  const orders = await listAdminOrders({ query: orderId, limit: 20 });
+  const order = orders.find((o) => o.id === orderId) ?? null;
+  if (!order) return null;
+
+  let ineligibleReason: string | null = null;
+  if (order.provider === "internal_voucher") {
+    ineligibleReason = "Zero-dollar voucher orders cannot be refunded monetarily.";
+  } else if (order.status === "refunded") {
+    ineligibleReason = "Order is already refunded.";
+  } else if (order.status !== "paid") {
+    ineligibleReason = `Only paid orders can be refunded (current status: ${order.status}).`;
+  } else if (!order.providerPaymentIntentId) {
+    ineligibleReason = "Order has no Stripe payment intent ID to refund.";
+  }
+
+  const willCancelSubscription =
+    order.orderKind.startsWith("subscription_") &&
+    Boolean(order.providerSubscriptionId);
+
+  let coursesToRevoke: AdminOrderRefundPreviewDto["coursesToRevoke"] = [];
+  const retainedViaOtherGrantOrSub: AdminOrderRefundPreviewDto["retainedViaOtherGrantOrSub"] =
+    [];
+
+  if (order.userId) {
+    const entRows = (await sql.query(
+      `SELECT e.course_id, c.series_slug, c.title
+         FROM public.user_entitlements e
+         JOIN public.courses c ON c.id = e.course_id
+        WHERE e.user_id = $1::uuid
+          AND e.order_id = $2::uuid
+          AND e.revoked_at IS NULL
+        ORDER BY c.title ASC`,
+      [order.userId, order.id],
+    )) as Record<string, unknown>[];
+
+    const hasSub = !willCancelSubscription
+      ? await userHasActiveSubscription(order.userId)
+      : false;
+
+    const otherEnts = (await sql.query(
+      `SELECT course_id, source
+         FROM public.user_entitlements
+        WHERE user_id = $1::uuid
+          AND revoked_at IS NULL
+          AND (order_id IS NULL OR order_id <> $2::uuid)`,
+      [order.userId, order.id],
+    )) as Array<{ course_id: string; source: string }>;
+
+    const otherByCourse = new Map<string, string>();
+    for (const r of otherEnts) {
+      otherByCourse.set(String(r.course_id), String(r.source));
+    }
+
+    coursesToRevoke = entRows.map((r) => ({
+      courseId: String(r.course_id),
+      seriesSlug: String(r.series_slug),
+      title: String(r.title),
+    }));
+
+    for (const c of coursesToRevoke) {
+      const otherSrc = otherByCourse.get(c.courseId);
+      if (otherSrc) {
+        retainedViaOtherGrantOrSub.push({
+          courseId: c.courseId,
+          reason: `User also holds a separate "${otherSrc}" entitlement`,
+        });
+      } else if (hasSub) {
+        retainedViaOtherGrantOrSub.push({
+          courseId: c.courseId,
+          reason: "User holds an active All-Access subscription",
+        });
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    order,
+    refundable: ineligibleReason === null,
+    ineligibleReason,
+    willCancelSubscription,
+    coursesToRevoke,
+    retainedViaOtherGrantOrSub,
   };
 }

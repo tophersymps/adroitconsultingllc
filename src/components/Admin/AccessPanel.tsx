@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { formatUsdCents } from "@/lib/payments/format";
+import type { AdminOrderDto } from "@/shared/contracts-payments";
 import type {
   AdminBulkUsersRequest,
   AdminBulkUsersResult,
@@ -110,6 +113,12 @@ export function AccessPanel({
   // Bulk Selection State
   const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
 
+  // Orders fetched when Subscriptions & Billing tab is open (derived loading avoids sync setState-in-effect)
+  const [ordersState, setOrdersState] = useState<{
+    forUserId: string | null;
+    orders: AdminOrderDto[];
+  }>({ forUserId: null, orders: [] });
+
   // Dialog states
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [userToDelete, setUserToDelete] = useState<AdminUserListRow | null>(null);
@@ -173,6 +182,47 @@ export function AccessPanel({
 
   const selected =
     users.find((u) => u.user_id === selectedId) ?? filtered[0] ?? null;
+
+  const selectedUserId = selected?.user_id ?? null;
+  const ordersLoading =
+    activeTab === "subscriptions" &&
+    Boolean(selectedUserId) &&
+    ordersState.forUserId !== selectedUserId;
+  const userOrders =
+    ordersState.forUserId === selectedUserId ? ordersState.orders : [];
+
+  useEffect(() => {
+    if (activeTab !== "subscriptions" || !selectedUserId) return;
+    let cancelled = false;
+    async function loadUserOrders() {
+      try {
+        const res = await fetch(
+          `/api/admin/orders?userId=${encodeURIComponent(selectedUserId!)}`,
+          { cache: "no-store" },
+        );
+        if (!res?.ok) {
+          if (!cancelled) setOrdersState({ forUserId: selectedUserId!, orders: [] });
+          return;
+        }
+        const json = (await res.json()) as {
+          ok?: boolean;
+          orders?: AdminOrderDto[];
+        };
+        if (!cancelled) {
+          setOrdersState({
+            forUserId: selectedUserId!,
+            orders: json?.ok && Array.isArray(json.orders) ? json.orders : [],
+          });
+        }
+      } catch {
+        if (!cancelled) setOrdersState({ forUserId: selectedUserId!, orders: [] });
+      }
+    }
+    void loadUserOrders();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedUserId]);
 
   const isSelectedTombstoned =
     selected?.status === "tombstoned" || Boolean(selected?.deleted_at);
@@ -539,7 +589,11 @@ export function AccessPanel({
                   <div className="font-mono text-[11px] text-[var(--ink-faint)] mt-0.5 flex items-center gap-2 flex-wrap">
                     <span>{selected.email} · <span title={selected.user_id}>{selected.user_id.slice(0, 8)}…</span></span>
                     <span className="px-2 py-0.5 rounded text-[10.5px] bg-[var(--surface-sunken)] text-[var(--ink-muted)]">
-                      {selected.subscription?.status === "active" ? "Active subscription" : "No active subscription — Coming with billing"}
+                      {selected.subscription?.status === "active"
+                        ? "Active subscription"
+                        : selected.subscription?.status === "past_due"
+                          ? "Past due subscription"
+                          : "No active subscription"}
                     </span>
                   </div>
                 </div>
@@ -662,18 +716,27 @@ export function AccessPanel({
                             {subNote}
                           </div>
                           <div className="flex flex-wrap gap-1.5 justify-end min-w-[200px]">
-                            <RowActions
-                              state={state}
-                              live={course.status === "live"}
-                              disabled={isSelectedTombstoned}
-                              onGrant={(s) => onGrant(selected.user_id, course.id, s)}
-                              onRevoke={() => onRevoke(selected.user_id, course.id)}
-                              onAdjust={(to) =>
-                                src
-                                  ? onAdjust(selected.user_id, course.id, src, to)
-                                  : Promise.resolve(false)
-                              }
-                            />
+                            {src === "bundle" || src === "voucher" ? (
+                              <Link
+                                href={`/admin/offers?tab=orders&q=${encodeURIComponent(selected.email)}`}
+                                className="font-mono text-[10.5px] font-semibold text-[var(--accent)] underline py-1"
+                              >
+                                {src === "voucher" ? "Voucher order" : "Bundle order"} &rarr;
+                              </Link>
+                            ) : (
+                              <RowActions
+                                state={state}
+                                live={course.status === "live"}
+                                disabled={isSelectedTombstoned}
+                                onGrant={(s) => onGrant(selected.user_id, course.id, s)}
+                                onRevoke={() => onRevoke(selected.user_id, course.id)}
+                                onAdjust={(to) =>
+                                  src
+                                    ? onAdjust(selected.user_id, course.id, src, to)
+                                    : Promise.resolve(false)
+                                }
+                              />
+                            )}
                           </div>
                         </div>
                       );
@@ -851,11 +914,11 @@ export function AccessPanel({
                 </div>
               )}
 
-              {/* TAB 3: SUBSCRIPTIONS */}
+              {/* TAB 3: SUBSCRIPTIONS & BILLING */}
               {activeTab === "subscriptions" && (
-                <div className="p-6">
+                <div className="p-6 space-y-5">
                   <div
-                    className="rounded-2xl border border-dashed px-6 py-8 text-center space-y-2"
+                    className="rounded-2xl border px-5 py-4 space-y-1"
                     style={{
                       borderColor: "var(--admin-table-border)",
                       background: "var(--surface-sunken)",
@@ -863,27 +926,73 @@ export function AccessPanel({
                   >
                     {selected.subscription ? (
                       <>
-                        <div className="text-sm font-bold text-[var(--ink-primary)]">
-                          <span className="font-mono text-[var(--ink-muted)]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-sm font-bold text-[var(--ink-primary)]">
+                            All-Access Membership ({selected.subscription.plan})
+                          </div>
+                          <span className="font-mono text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                             {selected.subscription.status}
                           </span>
-                          {" · "}
-                          {selected.subscription.plan}
                         </div>
                         <div className="text-xs text-[var(--ink-muted)]">
-                          Renews {selected.subscription.current_period_end ?? "—"}
+                          Period end: {formatShortDate(selected.subscription.current_period_end)}
                         </div>
                       </>
                     ) : (
                       <>
-                        <div className="text-2xl">💳</div>
                         <div className="text-sm font-bold text-[var(--ink-primary)]">
                           No active subscription
                         </div>
-                        <p className="text-xs text-[var(--ink-muted)] max-w-sm mx-auto">
-                          Subscriber is a derived access state (an active/trialing sub), not a role. Active · Trialing · Past due · Canceled resolve here when billing ships.
+                        <p className="text-xs text-[var(--ink-muted)]">
+                          Subscriptions, bundles, and single-course orders sync automatically from Stripe and voucher redemptions.
                         </p>
                       </>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-mono text-[10.5px] font-bold uppercase tracking-[0.07em] text-[var(--ink-faint)]">
+                        Recent Orders &amp; Vouchers
+                      </h3>
+                      <Link
+                        href={`/admin/offers?tab=orders&q=${encodeURIComponent(selected.email)}`}
+                        className="text-xs font-semibold text-[var(--accent)] underline"
+                      >
+                        Manage orders &amp; refunds &rarr;
+                      </Link>
+                    </div>
+                    {ordersLoading ? (
+                      <p className="text-xs text-[var(--ink-muted)]">Loading orders...</p>
+                    ) : userOrders.length === 0 ? (
+                      <p className="text-xs text-[var(--ink-muted)]">
+                        No payment or voucher orders recorded for this user.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {userOrders.map((ord) => (
+                          <div
+                            key={ord.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs"
+                            style={{ borderColor: "var(--admin-table-border)" }}
+                          >
+                            <div>
+                              <div className="font-semibold text-[var(--ink-primary)]">
+                                {ord.items.map((i) => i.titleSnapshot).join(", ") || ord.orderKind}
+                              </div>
+                              <div className="font-mono text-[10.5px] text-[var(--ink-faint)]">
+                                {formatShortDate(ord.paidAt ?? ord.createdAt)} · {ord.provider}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-3 font-mono">
+                              <span className="font-bold">{formatUsdCents(ord.totalCents)}</span>
+                              <span className="uppercase text-[10.5px] px-2 py-0.5 rounded bg-[var(--surface-sunken)]">
+                                {ord.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>
