@@ -1,0 +1,125 @@
+---
+title: "Model Retirement Is an Agent Outage With a Published Date"
+slug: ai-model-retirement-agent-outage-2026
+excerpt: "Every model ID has a shutdown date on a public page. On the day, your agent either errors out or gets swapped to a model you never tested."
+category: "AI & Consulting"
+categoryColor: ai
+categoryGradient: "from-amber to-amber-dark"
+date: "December 16, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "11 min read"
+tags: [AI Agents, Model Lifecycle, Model Retirement, AI Operations, LLM, Vendor Management]
+bannerImage: "/banners/ai-model-retirement-agent-outage-2026.webp"
+ogImage: "/banners/ai-model-retirement-agent-outage-2026-og.jpg"
+---
+
+On November 30, the model ID `claude-sonnet-4-5-20250929` stopped answering requests on the Claude API. Anthropic had posted the date on September 30, on its model deprecations page, with a recommended replacement sitting next to it.
+
+An agent still calling that ID at the end of November did not get that notice inside its own loop. It got a 404, because the Messages API returns a `not_found_error` for a retired model.[^1]
+
+I spent an afternoon going through the lifecycle pages at Anthropic, OpenAI, Microsoft Foundry and Amazon Bedrock looking for what actually stops on the day. Every one of them publishes the date months ahead. None of them can tell your agent what to do about it.
+
+So what does a model retirement break in an agent, and what can you still fix before the date arrives?
+
+<TLDR>
+
+- Model IDs retire on published dates. Anthropic gives at least 60 days' notice, OpenAI promises 6 months for generally available models and as little as 2 weeks for previews, and Microsoft sets a general-availability retirement date 18 months out at launch.
+- What arrives on the day depends on where you run the model: a 404 on the Claude API, a 410 from Microsoft Foundry, or an automatic swap to a replacement you never tested.
+- The work is finding every place the model name is written, checking which request shapes the successor rejects, and running your own evals before the date, not after it.
+
+</TLDR>
+
+## The day the model stops answering
+
+Every provider uses a different word for the end. Anthropic calls the state Retired and says requests to retired models fail. Microsoft Foundry also calls it Retired, and returns `410 Gone` for every inference request.[^3] OpenAI's third lifecycle state is Shutdown, after which the model no longer accepts requests through the standard API.[^2] On Amazon Bedrock a model reaches end-of-life, is removed from all regions, and requests to it fail. The docs state plainly that migration does not happen automatically.[^7]
+
+That is the simple version. The part that catches teams is that "the model" is really a version, and versions do not share a date.
+
+Microsoft's retirement schedule lists them side by side. The `gpt-4o` version `2024-05-13` retires on January 14, 2027. The `2024-08-06` version retires on April 14, 2027, and so does `2024-11-20`, which the same page still labels Legacy rather than Deprecated.[^4] If your deployment is named `gpt-4o` and nothing else, which of those rows is yours?
+
+Some of the calendar has already gone by. On Foundry, `o1`, `o3`, `o3-mini`, `o3-pro` and `o4-mini` reached retirement on November 19, 2026. `codex-mini` went on November 17, and `mistral-medium-2505` on December 9.[^4] If one of those names sits in a config file, the agent behind it is already failing. The error will read like a credential problem until somebody looks at the status code.
+
+![Three ways a retired model reaches an agent: a 404 or 410 error, an automatic upgrade to a replacement, or a deployment that simply stops](</diagrams/ai-model-retirement-agent-outage-2026/1-three-outcomes.png>)
+
+The first thing to understand about a retirement is that it does not look like a vendor bug. It looks like your agent stopped.
+
+## How to check what the successor will reject
+
+In one case there is no error at all, which is harder to notice.
+
+On Microsoft Foundry, Global Standard, Data Zone Standard and Standard deployments are auto-upgraded to the replacement model at retirement. The roll-out is regional. Provisioned deployments are not auto-upgraded, and the docs tell those customers to build a replacement deployment and move traffic themselves.[^3] Microsoft's own example is the January date above: `gpt-4o` `2024-05-13` deployments become `gpt-5.1` `2025-11-13` at retirement.
+
+You do have a switch. A deployment's `versionUpgradeOption` can be `OnceNewDefaultVersionAvailable`, `OnceCurrentVersionExpired`, or `NoAutoUpgrade`. The docs describe the third one in a single sentence: never auto-upgrade, and the deployment stops working at retirement.[^3]
+
+So which failure would you rather have? You can take the swap and re-test afterwards, or refuse the swap and own the outage date yourself. Either way, the successor is not your old model with a new name. It has its own request rules, its own defaults and its own price.
+
+Anthropic's migration guide for Claude Opus 5.5 lists what a request has to satisfy now, and a few of those land squarely in an agent loop. Thinking runs on every request, so a response can start with thinking blocks before any text. Code that reads the reply by position, such as `content[0].text`, breaks on the first response. In a tool-use loop you have to pass the thinking blocks back unmodified, or the API rejects the turn with a 400.[^6]
+
+A second group is about parameters you have been sending for a year. On API version `2026-10-21`, `temperature`, `top_p` and `top_k` return a 400 error even at their default value. Anthropic's note adds that no other setting replaces what a lowered temperature was doing for you.[^5] Forced tool choice of the `any` or `tool` type is rejected on Opus 5.5, and so is ending `messages` with a prefilled assistant turn.[^6]
+
+Here is the line in that guide that should worry anyone running a fallback chain. If a router or fallback changes models, check which model switches keep thinking blocks. On the other switches the API drops them without an error.[^6] Your agent then works from a history that quietly lost what it had been thinking.
+
+The bill moves with the model as well. Opus 5.5 costs $4 per million input tokens and $20 per million output tokens, against $5 and $25 for Opus 5. But thinking is billed as output tokens even when the thinking text is not returned. `max_tokens` now covers thinking plus the reply, so a workload that ran without thinking can spend more output tokens per request on the cheaper model.[^6]
+
+The other half of this problem is in [Pinning a Model Is a Timer, Not a Lock](/field-notes/model-version-pinning-drift-2026): an alias that re-points, and a snapshot that drifts underneath. A retirement date is what happens when the timer runs out.
+
+![Request shapes the successor rejects: sampling parameters, a reply read by position, tool loops that drop thinking blocks, forced tool choice, a prefilled assistant turn](</diagrams/ai-model-retirement-agent-outage-2026/2-what-the-successor-rejects.png>)
+
+## How much notice you actually get
+
+The dates are public, but a date on a documentation page is only useful if you know how long you had to react to it.
+
+Anthropic gives at least 60 days' notice before retiring a publicly released model. It announces the date on the deprecations page and emails customers with active deployments on the Claude API.[^1] Partner-operated platforms set their own schedules, so a date on Bedrock or Google Cloud is not the date on the Claude API.
+
+OpenAI's minimums run at least 6 months for generally available models and at least 3 months for specialised variants such as a Codex or deep-research model. Preview models may get as little as 2 weeks, and the docs advise against previews for business-critical production workloads unless you can migrate on short notice.[^2]
+
+Microsoft sets a general-availability model's retirement date 18 months out at launch, programmatically, so there is no separate announcement to wait for. Deprecation starts at 12 months, when new customers lose access, and the replacement is named about 90 to 120 days before retirement. Email notice goes to subscription owners with active deployments at least 60 days out. Preview deployments get 30 days and can be force-upgraded. Generally available Anthropic, DeepSeek, Fireworks and Mistral models on Foundry follow a 12-month lifecycle instead of 18.[^3]
+
+Amazon Bedrock runs its own dates, which its docs warn may differ from the provider's. Most models get a 6-month Legacy period before end-of-life, and some get 45 days. The end-of-life date appears on the model card when Legacy begins.[^7]
+
+Each of these is a minimum, and each platform keeps an escape hatch. Microsoft reserves the right to invoke an emergency retirement with shortened notice for a security or compliance issue.[^3] Treat the calendar as a schedule you check, not a promise that you will always have a quarter.
+
+So where do you find your own dates? It is a download, not a research project. Anthropic's console exports API usage as a CSV broken down by API key and model, which gives you the model IDs you actually call.[^1] On Azure, the Models API returns `lifecycleStatus` and a per-SKU `deprecationDate`. Read the field names carefully: the API reports a retired model as `lifecycleStatus: "Deprecated"` with a date in the past.[^3] OpenAI exposes `shutdown_date` on each model record and recommends checking it in CI. A `null` there means no date has been announced.[^2] I would not read that null as safe.
+
+One trap sits inside the Anthropic table. The notice for `claude-opus-4-5-20251101` also covers `claude-opus-4-5`, the same model's ID without a date. Both retire on January 22, 2027.[^1] If your code uses the shorter name because it looked more stable, the date arrives anyway.
+
+![Notice periods: 6 months for OpenAI general availability, 60 days for Anthropic and Microsoft, a 6-month Legacy period on Bedrock](</diagrams/ai-model-retirement-agent-outage-2026/3-notice-periods.png>)
+
+## How to find every model date in your stack
+
+The work between now and a retirement date is mostly inventory, and it is the same list every time.
+
+Start with the model IDs, because they are written in more places than the one you are thinking of. The agent's own configuration is the obvious spot. Your eval fixtures and your grader's model are the two that teams forget. OpenAI's migration guidance names both: look for model IDs in eval assertions, including nested ones. If you replace a grader, check how often the new grader agrees with human labels before trusting its scores.[^2]
+
+If you route between models, a gateway gives you one place to change an ID instead of six: [The Model Gateway Is the Control Plane Your LLM Stack Needs](/field-notes/llm-gateway-model-routing-2026).
+
+Fine-tuned models have their own calendar, which is the second thing worth counting. OpenAI says fine-tuned versions of a retiring model follow the same shutdown schedule as the underlying base model.[^2] Microsoft splits the same event into two phases: training retirement, then deployment retirement. For `gpt-4o` `2024-08-06`, training retirement is no earlier than April 1, 2027 and deployment retirement is October 1, 2027.[^4] Which of those two dates applies to the endpoint you call? A fine-tune trained in the spring can be unusable for new jobs long before the endpoint dies.
+
+There is also a deadline that has already arrived for new fine-tuning jobs. OpenAI's deprecation page set December 15, 2026 as the cutoff for new self-serve fine-tuning jobs, and asks customers to save job IDs, training file IDs and checkpoint records first, because job status and history will no longer be readable afterwards.[^2]
+
+Then compare the replacement against your own tasks, not against a leaderboard. OpenAI's migration guidance suggests comparing quality, latency and cost per successful task, including the usage that retries and corrections add. If the old model has already shut down, saved outputs, timings and usage are your baseline. Use the same grader and the same rubric on saved and new outputs so the comparison means something. Re-baseline your comparisons too, because the successor's default effort level and token accounting may not match what you measured.[^6]
+
+Last, decide what to do about the automatic upgrade. If your deployment is one Microsoft will auto-upgrade, the change lands whether or not you tested for it. If you set it to never upgrade, you have chosen an outage on a date you picked. Both are defensible. The failure is not noticing that you picked one.
+
+Three actions to start this week:
+
+1. Export usage by model and API key from your provider's console, write every model ID on one page, and mark which ones the published retirement dates apply to.
+2. Add the shutdown date to CI: `shutdown_date` on an OpenAI model record, `lifecycleStatus` and the deprecation date on Azure, the model card on Bedrock. Fail the build when a date falls inside your next release window.
+3. Run your own eval on the replacement before you touch production, and keep the old outputs, timings and token counts. When the date arrives, that file is the only comparison you will have.
+
+![CI gate reading OpenAI shutdown_date, Azure lifecycleStatus and deprecationDate, and the Bedrock model card, failing the build when a date falls inside the release window](</diagrams/ai-model-retirement-agent-outage-2026/4-ci-gate.png>)
+
+[^1]: Anthropic, "Model deprecations." Lifecycle terms (Active, Legacy, Deprecated, Retired), the 404 `not_found_error` for retired models, 60 days' minimum notice for public models, email notice to customers with active deployments, the console usage export by API key and model, and the retirement dates for `claude-sonnet-4-5-20250929` (November 30, 2026) and `claude-opus-4-5-20251101` including its dateless alias (January 22, 2027). [platform.claude.com](https://platform.claude.com/docs/en/about-claude/model-deprecations)
+
+[^2]: OpenAI, "Deprecations." Lifecycle states (Active, Deprecated, Shutdown), notice periods (6 months for generally available models, 3 months for specialised variants, 2 weeks for previews), fine-tuned versions following the base model's shutdown schedule, the `shutdown_date` field on the model record and checking it in CI, migration guidance on saved outputs and eval assertions, and the December 15, 2026 self-serve fine-tuning shutdown. [developers.openai.com](https://developers.openai.com/api/docs/deprecations)
+
+[^3]: Microsoft Learn, "Microsoft Foundry Models lifecycle and support policy." Retired models return 410 Gone; 18-month general-availability lifecycle with the date set at launch; deprecation at 12 months; replacement named 90 to 120 days out; 60-day notice for general availability and 30 days for previews; automatic upgrades on Global Standard, Data Zone Standard and Standard deployments; Provisioned deployments not auto-upgraded; `versionUpgradeOption` values including `NoAutoUpgrade`; the 12-month lifecycle for Anthropic, DeepSeek, Fireworks and Mistral models on Foundry; emergency retirements. [learn.microsoft.com](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirements)
+
+[^4]: Microsoft Learn, "Model retirement schedule." Per-version retirement dates for `gpt-4o` versions `2024-05-13`, `2024-08-06` and `2024-11-20`; the November 19, 2026 retirements of `o1`, `o3`, `o3-mini`, `o3-pro` and `o4-mini`; `codex-mini` retiring November 17, 2026; `mistral-medium-2505` retiring December 9, 2026; fine-tuned training and deployment retirement dates for `gpt-4o` `2024-08-06`. [learn.microsoft.com](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule)
+
+[^5]: Anthropic, "Migrating to API version 2026-10-21." Sampling parameters `temperature`, `top_p` and `top_k` return a 400 error even at their default value. [platform.claude.com](https://platform.claude.com/docs/en/api/migration-2026-10-21)
+
+[^6]: Anthropic, "Claude Opus 5.5 migration guide." Thinking runs on every request; responses can begin with thinking blocks; reading content by position breaks; tool-use loops must return thinking blocks unmodified or the API rejects them; forced tool choice and prefilled assistant turns are rejected; thinking blocks are dropped without an error on some model switches; pricing and effort-level defaults; cost control for thinking tokens. [platform.claude.com](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide)
+
+[^7]: Amazon Web Services, "Model lifecycle." Active, Legacy and end-of-life states; Legacy periods of 6 months or 45 days; end-of-life dates on the model card; requests fail after end-of-life and migration is not automatic; Bedrock dates may differ from provider-published dates. [docs.aws.amazon.com](https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html)
