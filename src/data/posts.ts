@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "ai-model-retirement-agent-outage-2026",
+    "title": "Model Retirement Is an Agent Outage With a Published Date",
+    "excerpt": "Every model ID has a shutdown date on a public page. On the day, your agent either errors out or gets swapped to a model you never tested.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 16, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "11 min read",
+    "featured": false,
+    "tags": [
+      "AI Agents",
+      "Model Lifecycle",
+      "Model Retirement",
+      "AI Operations",
+      "LLM",
+      "Vendor Management"
+    ],
+    "bannerImage": "/banners/ai-model-retirement-agent-outage-2026.webp",
+    "ogImage": "/banners/ai-model-retirement-agent-outage-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "salesforce-report-dashboard-disagreement-2026",
     "title": "Your Report and Dashboard Are Answering Different Questions",
     "excerpt": "The dashboard is a dated snapshot taken as someone else, inside a summary ceiling. The report is live. Here is how to tell which number is wrong.",
