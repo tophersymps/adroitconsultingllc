@@ -2,6 +2,29 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "site-slow-three-numbers-2026",
+    "title": "The Three Numbers That Settle Whether Your Site Is Slow",
+    "excerpt": "A user says the site is slow. That is one page load, not a verdict. Three field measurements at the 75th percentile tell you if they speak for your traffic.",
+    "category": "React & Web Dev",
+    "categoryColor": "react",
+    "categoryGradient": "from-emerald to-emerald-dark",
+    "date": "December 17, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "9 min read",
+    "featured": false,
+    "tags": [
+      "Web Performance",
+      "Core Web Vitals",
+      "Real User Monitoring",
+      "Web Development",
+      "Site Speed"
+    ],
+    "bannerImage": "/banners/site-slow-three-numbers-2026.webp",
+    "ogImage": "/banners/site-slow-three-numbers-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "ai-model-retirement-agent-outage-2026",
     "title": "Model Retirement Is an Agent Outage With a Published Date",
     "excerpt": "Every model ID has a shutdown date on a public page. On the day, your agent either errors out or gets swapped to a model you never tested.",

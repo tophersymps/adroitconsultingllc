@@ -1,0 +1,130 @@
+---
+title: "The Three Numbers That Settle Whether Your Site Is Slow"
+slug: site-slow-three-numbers-2026
+excerpt: "A user says the site is slow. That is one page load, not a verdict. Three field measurements at the 75th percentile tell you if they speak for your traffic."
+category: "React & Web Dev"
+categoryColor: react
+categoryGradient: "from-emerald to-emerald-dark"
+date: "December 17, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "9 min read"
+tags: [Web Performance, Core Web Vitals, Real User Monitoring, Web Development, Site Speed]
+bannerImage: "/banners/site-slow-three-numbers-2026.webp"
+ogImage: "/banners/site-slow-three-numbers-2026-og.jpg"
+---
+
+The ticket says the checkout page is slow. You open the checkout page on your laptop, it loads in about a second, and now two people in the same room believe the other is wrong.
+
+Neither of them made it up. A complaint is one page load on one device over one network, and your laptop is a sample of one as well. The real question is whether that visit looks like most of your traffic or sits at the unlucky end of it.
+
+I spent a week reading the Chrome documentation that defines these measurements, and one sentence in it kept recurring. Field data is what you use to prioritize. Lab data is what you use to explain.[^5] The second half gets all the attention.
+
+**Slow is three different faults wearing one word. Measure all three first.**
+
+- **Loading:** how long until the largest thing in view is painted. The target is 2.5 seconds or less.
+- **Responsiveness:** how long from a tap or click to the next painted frame. The target is 200 milliseconds or less.
+- **Visual stability:** how much content jumps around while the page loads and runs. The target is 0.1 or less.
+
+Every target is judged at the 75th percentile of page loads, mobile and desktop separately. Passing means three visits in four met it or beat it.[^1]
+
+## Three feelings, three numbers
+
+Your user never said "the largest contentful paint took four seconds". They said the site is slow, and that sentence can describe three different failures. Which one did they mean?
+
+The first is waiting for content. Largest Contentful Paint (LCP) reports the render time of the largest image, text block or video visible in the viewport, measured from the moment navigation starts.[^2] On a page that paints a headline first and a hero photograph two seconds later, LCP takes the later value. The browser re-reports whenever a bigger element finishes rendering.[^2]
+
+The second is a control that does not respond. Interaction to Next Paint (INP) watches every click, tap and key press through the visit and reports the slowest one, ignoring rare outliers.[^3] It measures the time from the input to the next frame: the wait before the handler runs, the handler itself, and the paint after it.[^3] Scrolling and hovering are not counted.
+
+The third is a page that moves while you read it. Cumulative Layout Shift (CLS) scores the largest burst of unexpected movement inside a session window.[^4] Within that window, an element that was stable in one frame jumps to a new position in the next. A font swap that pushes the button down, or an ad slot that expands after load, is what that number records.
+
+![Three ways a page feels slow: loading at 2.5 seconds, responsiveness at 200 milliseconds, and visual stability at 0.1](</diagrams/site-slow-three-numbers-2026/1-three-symptoms.png>)
+
+Each metric has two lines rather than one. LCP is good at 2.5 seconds or less, needs improvement above that, and poor past 4 seconds. INP is good at 200 milliseconds or less and poor past 500. CLS is good at 0.1 or less and poor past 0.25.[^1] Those numbers turn "it feels slow" into a test with a pass mark.
+
+So why the 75th percentile instead of the average? An average page load of 1.4 seconds matches no user's experience and hides the visitor who waited nine seconds at the end of the distribution.[^6] The 75th percentile asks a sharper question. How bad was the load for the slowest quarter of your visits?
+
+## How to check their claim without guessing
+
+Start with the data Google already collects from real Chrome users. The Chrome User Experience Report (CrUX) measures actual visits to your pages. PageSpeed Insights shows its numbers in the field section at the top of a report.[^1] Those numbers cover a rolling 28-day window and report the 75th percentile for each metric, split between mobile and desktop.[^8]
+
+Two things to check before you trust what you see. Look at whether the report is showing page-level or origin-level data, because page and origin are separate datasets. Then check whether the page qualifies at all. CrUX only includes pages that are publicly indexable and popular enough to produce a stable sample.[^7]
+
+The Chrome-only limit matters more than it sounds. CrUX covers Chrome on desktop and Android, including Custom Tabs, and nothing else. No Chrome on iOS, no Android WebView, no Edge, and only users who opted in to sharing usage statistics with history sync on.[^7]
+
+That is why the second source earns its place. Your own Real User Monitoring (RUM) sees the visits CrUX never counts, and you can slice them by route, country, device class and release.
+
+The smallest useful setup is the web-vitals library from the Chrome team. It wraps the browser APIs so one function call per metric produces the same number Chrome reports.[^9] Its attribution build adds the diagnostic fields for the next step, and the library uses a buffered observer so it can load late without losing early timings.[^9]
+
+```js
+import {onLCP, onINP, onCLS} from 'web-vitals/attribution';
+
+function report(metric) {
+  const body = JSON.stringify({
+    name: metric.name,
+    value: metric.value,
+    id: metric.id,
+    page: location.pathname,
+    release: window.__RELEASE__,
+    attribution: metric.attribution,
+  });
+  navigator.sendBeacon('/rum', body);
+}
+
+onLCP(report);
+onINP(report);
+onCLS(report);
+```
+
+Three habits from Google's own field-measurement guide make that data usable. Report the distribution at the 75th percentile instead of an average. Send the metric when the page becomes hidden rather than on unload. Tag every record with the deploy version, so a regression cannot be confused with a cache clearing.[^6]
+
+Now the verdict on your user. If the 75th percentile is over the line, they are right. At least one page load in four is worse than that value, and every one of those visits is a candidate for the session they described. If every metric passes, they are describing the slow tail. Pull the 90th percentile for their device class, country and page.
+
+![Decision flow for a slow-site complaint: read the 75th percentile first, then either accept the complaint or segment the slow tail](</diagrams/site-slow-three-numbers-2026/2-is-the-user-right.png>)
+
+Lighthouse belongs at the end of this chain, not the beginning. It is a single visit in a controlled box: one device, one network, one location.[^5] It cannot tell you how many of your users are affected, so it does not answer whether your user is right. It reproduces a mechanism once field data has pointed at a page.
+
+## What the numbers still miss
+
+A failing percentile tells you that something is slow for a quarter of visits. It does not tell you which element, which script, or which phase of the interaction swallowed the time. So where do you look?
+
+I keep coming back to the attribution build. It fills that gap. For LCP it names the element and splits the total into four parts: time to first byte, resource load delay, resource load duration, and element render delay.[^10] For INP it captures the element, the interaction type and time, and three phases: input delay, processing duration and presentation delay.[^11] For CLS it names the element that shifted.[^11]
+
+The split usually settles the argument. A four-second LCP made mostly of resource load delay points at an image discovered too late, not at a slow server. An INP of 900 milliseconds with almost all of it in processing points at JavaScript on the main thread. The trail often ends at bundle weight, and the method for that is in [The Import Graph Decides What Your Next.js Bundle Ships](/field-notes/nextjs-bundle-import-graph-2026).
+
+Layout shifts caused by animated layout changes are a design-system question, covered in [Motion Belongs in the Design System](/field-notes/motion-design-system-2026).
+
+![Where a slow LCP and a slow INP go: four LCP parts above and the three INP phases below](</diagrams/site-slow-three-numbers-2026/3-where-the-time-goes.png>)
+
+One kind of site reads these field numbers badly. On a single-page application (SPA), clicking a link swaps the content and rewrites the URL without a full page load. Until October 2026, CrUX recorded only the first hard load.[^12] Every route change after it, every interaction from the whole session and every layout shift was folded into the landing page.
+
+Chrome changed that on 13 October 2026. It published experimental versions of all three Core Web Vitals in CrUX that count these soft navigations, built on the Soft Navigations API that shipped in Chrome 151.[^12] The stable scores are unchanged for now. Chrome aims to graduate the new ones in May 2027, with Search Console switching afterwards.[^12]
+
+So how much would that move your numbers? It depends on your traffic. Roughly 70 percent of origins have almost no soft navigations, while 7 to 11 percent use them for most page views. Among the top 1,000 sites that share is 35 to 42 percent.[^12]
+
+For sites in that last group the change is large. Among origins whose page views are 75 to 100 percent soft navigations, the share rated good on LCP rose from 26 percent to 87 percent on Android. The INP pass rate roughly doubled.[^12]
+
+If route changes make up most of your traffic, today's CrUX number understates how slow navigation feels. Your own RUM can measure each view now. web-vitals v6 reports a separate set of metrics per soft navigation on Chromium 151 and later, with the URL attached.[^9]
+
+![Single-page apps before and after soft navigations joined CrUX: in-app route changes counted separately, lifting the good LCP share from 26 to 87 percent](</diagrams/site-slow-three-numbers-2026/4-soft-navigations.png>)
+
+Two blind spots remain even after that. Browser measurement APIs cannot see inside an iframe, while CrUX includes iframe content. A page with an embedded player or chat widget can hand you two different numbers for the same visitors.[^8]
+
+The other blind spot is coverage. Every field number describes only the people who managed to load your page. The visitor whose connection never finished is absent from the dataset, which is where a throttled lab test still earns its place.
+
+Ask the complainer which page, what device and what they were doing when it went wrong. Open PageSpeed Insights for that URL and read the 75th percentile for the metric their sentence describes, mobile and desktop separately.
+
+If it fails, add the attribution build to your RUM and segment by route, device class and release. If it passes, pull the 90th percentile for their segment before you tell them nothing is wrong. Then run one Lighthouse pass to reproduce the mechanism, and fix the element that shows up most often in those visits.
+
+[^1]: Google web.dev, "Web Vitals" (Philip Walton), updated 31 October 2024. The Core Web Vitals thresholds, the 75th percentile rule split by mobile and desktop, and the field versus lab split. [web.dev](https://web.dev/articles/vitals)
+[^2]: Google web.dev, "Largest Contentful Paint (LCP)" (Philip Walton and Barry Pollard), updated 4 September 2025. Definition of the metric, the element types it considers, and re-reporting as a larger element renders. [web.dev](https://web.dev/articles/lcp)
+[^3]: Google web.dev, "Interaction to Next Paint (INP)" (Jeremy Wagner and Barry Pollard), updated 2 September 2025. Interaction types observed, the input delay, processing duration and presentation delay phases, and the 200 millisecond and 500 millisecond thresholds. [web.dev](https://web.dev/articles/inp)
+[^4]: Google web.dev, "Cumulative Layout Shift (CLS)" (Milica Mihajlija and Philip Walton). The session window definition and the 0.1 and 0.25 thresholds. [web.dev](https://web.dev/articles/cls)
+[^5]: Google web.dev, "Why lab and field data can be different (and what to do about it)" (Philip Walton). Lab tests run one device, one network and one location; use field data to prioritize and lab data to explain. [web.dev](https://web.dev/articles/lab-and-field-data-differences)
+[^6]: Google web.dev, "Best practices for measuring Web Vitals in the field" (Philip Walton). Avoid averages, report the 75th percentile, send on visibilitychange, and version your changes. [web.dev](https://web.dev/articles/vitals-field-measurement-best-practices)
+[^7]: Chrome for Developers, "CrUX methodology". Public discoverability, minimum popularity, and the user eligibility rules: usage statistics, history sync, and supported platforms. [developer.chrome.com](https://developer.chrome.com/docs/crux/methodology)
+[^8]: Google web.dev, "Why is CrUX data different from my RUM data?" (Barry Pollard), updated 17 December 2025. Chrome-only coverage, opt-in users, the 28-day 75th percentile alignment, and the iframe gap between CrUX and RUM. [web.dev](https://web.dev/articles/crux-and-rum-differences)
+[^9]: GitHub, "GoogleChrome/web-vitals" README. The standard and attribution builds, the buffered PerformanceObserver, the reportSoftNavs option for Chromium 151 and later, and the v6 soft navigation support released 21 July 2026. [github.com](https://github.com/GoogleChrome/web-vitals)
+[^10]: Chrome for Developers, "Metrics" (Chrome UX Report), updated 13 October 2026. LCP image subparts: time to first byte, resource load delay, resource load duration, element render delay. [developer.chrome.com](https://developer.chrome.com/docs/crux/methodology/metrics)
+[^11]: Google web.dev, "Debug performance in the field" (Philip Walton). Layout shift attribution and the INP attribution fields reported by the web-vitals attribution build. [web.dev](https://web.dev/articles/debug-performance-in-the-field)
+[^12]: Google web.dev blog, "Experimental soft navigation metrics now available in CrUX" (Annie Sullivan), 13 October 2026. Chrome 151 Soft Navigations API, the October 2026 experimental CrUX metrics, the share of origins by soft navigation traffic, the 26 to 87 percent LCP change, and the May 2027 graduation target. [web.dev](https://web.dev/blog/crux-experimental-soft-navs/)
