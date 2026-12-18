@@ -182,6 +182,7 @@ export const articleAudio: ArticleAudio[] = [
   { slug: "salesforce-stack-cost-modeling-2026", voice: "af_heart", storagePath: "blog/salesforce-stack-cost-modeling-2026/af_heart.mp3", timingsStoragePath: "blog/salesforce-stack-cost-modeling-2026/af_heart.timing.json" },
   { slug: "salesforce-stack-testing-2026", voice: "af_heart", storagePath: "blog/salesforce-stack-testing-2026/af_heart.mp3", timingsStoragePath: "blog/salesforce-stack-testing-2026/af_heart.timing.json" },
   { slug: "salesforce-summer-26-three-things", voice: "af_heart", storagePath: "blog/salesforce-summer-26-three-things/af_heart.mp3", timingsStoragePath: "blog/salesforce-summer-26-three-things/af_heart.timing.json" },
+  { slug: "salesforce-upgrade-second-calendar-2026", voice: "af_heart", storagePath: "blog/salesforce-upgrade-second-calendar-2026/af_heart.mp3", timingsStoragePath: "blog/salesforce-upgrade-second-calendar-2026/af_heart.timing.json" },
   { slug: "salesforce-winter-27-headless-2026", voice: "af_heart", storagePath: "blog/salesforce-winter-27-headless-2026/af_heart.mp3", timingsStoragePath: "blog/salesforce-winter-27-headless-2026/af_heart.timing.json" },
   { slug: "salesforce-write-api-failure-modes-2026", voice: "af_heart", storagePath: "blog/salesforce-write-api-failure-modes-2026/af_heart.mp3", timingsStoragePath: "blog/salesforce-write-api-failure-modes-2026/af_heart.timing.json" },
   { slug: "scalable-react-2026", voice: "af_heart", storagePath: "blog/scalable-react-2026/af_heart.mp3", timingsStoragePath: "blog/scalable-react-2026/af_heart.timing.json" },
