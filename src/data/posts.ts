@@ -2,6 +2,29 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "salesforce-upgrade-second-calendar-2026",
+    "title": "The Second Calendar Behind the Salesforce Upgrade",
+    "excerpt": "Salesforce upgrades every org on a fixed weekend and cannot be talked out of it. What breaks rides a second calendar in Setup, and it is already running.",
+    "category": "Salesforce",
+    "categoryColor": "sf",
+    "categoryGradient": "from-sky to-sky-dark",
+    "date": "December 18, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "10 min read",
+    "featured": false,
+    "tags": [
+      "Salesforce",
+      "Release Updates",
+      "Spring 27",
+      "Release Management",
+      "Security"
+    ],
+    "bannerImage": "/banners/salesforce-upgrade-second-calendar-2026.webp",
+    "ogImage": "/banners/salesforce-upgrade-second-calendar-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "site-slow-three-numbers-2026",
     "title": "The Three Numbers That Settle Whether Your Site Is Slow",
     "excerpt": "A user says the site is slow. That is one page load, not a verdict. Three field measurements at the 75th percentile tell you if they speak for your traffic.",

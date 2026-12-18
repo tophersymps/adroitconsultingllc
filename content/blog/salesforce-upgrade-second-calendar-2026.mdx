@@ -1,0 +1,154 @@
+---
+title: "The Second Calendar Behind the Salesforce Upgrade"
+slug: "salesforce-upgrade-second-calendar-2026"
+excerpt: "Salesforce upgrades every org on a fixed weekend and cannot be talked out of it. What breaks rides a second calendar in Setup, and it is already running."
+category: "Salesforce"
+categoryColor: "sf"
+categoryGradient: "from-sky to-sky-dark"
+date: "December 18, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "10 min read"
+tags: [Salesforce, Release Updates, Spring 27, Release Management, Security]
+bannerImage: "/banners/salesforce-upgrade-second-calendar-2026.webp"
+ogImage: "/banners/salesforce-upgrade-second-calendar-2026-og.jpg"
+---
+
+<TLDR>
+
+- Salesforce upgrades every org three times a year, on a calendar it will not move, and the upgrade is silent with zero downtime.
+- What breaks is a second list: release updates enforced with your upgrade weekend, retirements on fixed dates such as February 20, 2027, and code still pinned to an old API version.
+- The list is specific to your org. Open Setup, then Release Updates, check Login History for six months, and get one sandbox onto a preview instance before 6 p.m. Pacific on January 7.
+
+</TLDR>
+
+Your Salesforce org gets an upgrade notice before each release: the platform will update automatically, in a scheduled window, with no downtime. The notice gives you the weekend. It does not give you the list.
+
+The list lives one click away in Setup, on a page called Release Updates, and it is already counting down.
+
+Salesforce changes your org on three clocks at once. The release calendar is the loud one: Spring, Summer and Winter, published a year ahead. The enforcement schedule is quieter: a card for every change Salesforce has decided to make to existing behavior, each with its own date.
+
+The third clock is the age of what you built, because custom code keeps the API version it was saved at, the number that fixes how the platform treats it.
+
+I read the Spring '27 entries on that page this week. Three described failures quiet enough to miss in a summary: a Lightning component rendering a blank field, a platform event's early writes rolling back, and a sharing check seeing yesterday's access.
+
+## How to read the automatic upgrade
+
+Salesforce ships three releases a year: Spring in February, Summer in June and Winter in October. The company's FAQ is blunt: upgrades are mandatory and cannot be delayed or opted out of.
+
+They are silent, with zero downtime. If a regression shows up, there is no rollback: the remedy is a case to Salesforce, and issues caused by Salesforce code are fixed in maintenance releases. A managed package installation cannot be rolled back either.[^1] That is why the sandbox preview exists: it is the only rehearsal you get.
+
+A preview sandbox takes a copy of your org into the new release about a month before production.[^1] Which release comes next? Spring '27.
+
+Pre-release orgs opened on December 17, and the release notes preview is scheduled for December 21.[^3] Preview sandboxes upgrade on January 8 and 9, 2027.
+
+Your sandbox must be on a preview instance before 6 p.m. Pacific on January 7. A refresh is the only way to move it.[^2] Production arrives on three weekends.
+
+Salesforce's admin blog lists January 15, February 5 and February 20, 2027, and Trust, Salesforce's status site, has the exact window for your org.[^3]
+
+Now the part that gets missed. Salesforce says new features that could affect existing implementations are disabled by default, so they wait for your switch.[^1] Release Updates are the exception.
+
+Each one changes behavior your org already uses and is enforced on a date. Until then you can test it in a sandbox, and for most switch a test run on and off.[^4] Once enforced, you cannot reverse it.[^5]
+
+Custom code is the clock people forget to wind. When your org moves to a new release, the Apex code (Salesforce's programming language), Lightning components and integrations you built keep their API version.[^16]
+
+An Apex class saved at version 60 keeps version 60 behavior even while the org runs 68. The release leaves your code alone.
+
+What moves is the retirement date. Salesforce's guidance is to stay on API versions released in the past three years; versions 31.0 through 40.0 are deprecated in Summer '27 and removed in Summer '28.[^16][^15] After that, the calls fail.
+
+![What the automatic upgrade touches: new features are opt-in, release updates are enforced on a date, and your code keeps its API version](</diagrams/salesforce-upgrade-second-calendar-2026/1-three-clocks.png>)
+
+## What a release update changes in a working org
+
+A release update is different. It changes something that already works, which is why the cards read like warnings from a building inspector. More than a dozen are scheduled for Spring '27; the dated ones are where you start.[^4]
+
+Take the update that changes what an Aura action returns. Aura is the older of the two ways a Lightning component, a building block of a Salesforce page, asks the server for data, and its response carries records.
+
+In Spring '27, Salesforce removes fields from those responses that are not part of the public API for your org. Internal fields reserved for Salesforce use go, and so do fields tied to features you have not enabled.[^7]
+
+Documented system fields such as Id and CreatedDate stay, and so do custom fields. A component that read whatever the server happened to return can show a blank value or throw a JavaScript error.
+
+Nothing in your Apex changed. The response got smaller.
+
+A second update changes what a failed trigger keeps. A platform event is a message one process inside Salesforce puts on a bus, and an Apex trigger listens on the other end.
+
+Today, a trigger that throws an unhandled exception partway through leaves behind what it already wrote. From Spring '27, the whole transaction rolls back.[^8] A handler that logs before the failing line stops producing its row. Any report that counted those rows loses its history.
+
+The third one is harder to see because it is about timing. After Spring '27, some sharing recalculations, the rules that decide who can see which records, run asynchronously. A share record after a large group or role change may not exist on the next line of your code.[^9] Salesforce narrows the risk. The org must have large data volumes with heavy ownership skew, code that modifies group membership or roles, and code that needs the change visible immediately.
+
+There is no test run for this one. The documented rehearsal is a Sharing Settings option that makes Apex tests model asynchronous recalculation.[^18]
+
+What does a missing card mean? You may find one you saw last month is gone. A release update appears only in orgs that meet its requirement. Some do not appear in orgs created after the new behavior became the default.[^6] Salesforce postpones them too. The username-password flow retirement moved from Winter '27 to February 20, 2027. The instanced-URL change slipped from Spring '26 into a phased schedule through 2027.[^11][^13] Read the date on your own card.
+
+![Three Spring '27 release updates, what each changes in an existing customization, and the symptom a user would report](</diagrams/salesforce-upgrade-second-calendar-2026/2-three-updates.png>)
+
+## The dates that are not your upgrade weekend
+
+A weekend upgrade gets attention because everyone knows it is coming. The other calendar entries are single dates, and no maintenance window reminds you.
+
+The largest is February 20, 2027, the day Salesforce retires the OAuth 2.0 username-password flow for connected apps. The release note is blunt: the update "will break all connected app integrations that use this flow."[^11] An OAuth flow is the handshake that gets an app its token. The username-password flow sends a user's username and password in the request itself. The same date retires the older user-agent flows, which handed access tokens to the browser.[^10]
+
+Apps using either flow stop getting tokens. If the app is a vendor's or a managed package's (an AppExchange app), the fix belongs to that vendor.
+
+What happens before that date is just as sharp. On January 7 in sandboxes and February 4 in production, Salesforce blocks direct password login for single sign-on users without a registered multi-factor authentication method.[^12] Their single sign-on login still works. API logins are unaffected. The bookmarked password login they used on a phone stops. You can see how each user signs in on the Login History page; the fix is for them to register a passkey or another method.
+
+Two dates have already passed. On November 30, 2026 the OAuth device flow was restricted to local external client apps. On December 1, 2026 SOAP API login(), an older way for integrations to sign in, began requiring the Use Any API Auth permission.[^4][^14] January brings two more. From December 15 in sandboxes and January 31, 2027 in production, SOAP login() from a very broad IP range needs a security token. A one-time check also turns SOAP login() off in orgs with no SOAP login in the trailing six months.[^14] An annual job can look unused and then fail.
+
+Then there is the part tied to the release. Salesforce to Salesforce stops working entirely in Spring '27. The Salesforce Connect cross-org adapter's legacy authentication retires in the same release.[^4][^14][^17] Summer '27 removes more. SOAP API login() goes in versions 31.0 to 64.0, and API versions 31.0 to 40.0 are deprecated in Summer '27 before their June 2028 removal.[^4][^14][^15]
+
+The instanced URL change is next. An integration that sends API traffic to a hard-coded instance name instead of your org's login address will be blocked from January 12, 2027.[^13] The last batch goes on March 23. The sandbox phase ran in October and November, so a sandbox test still tells you which jobs are affected.
+
+Which of these can you still test? Most of them. The cards carry a test run for most changes, and Salesforce keeps six months of Login History to show which apps signed in.[^18] The gap is the rare job. It has not run in those six months.
+
+![The fixed dates around Spring '27, from the two already enforced to the 2028 API retirement](</diagrams/salesforce-upgrade-second-calendar-2026/3-deadlines.png>)
+
+## Find your own list before January 7
+
+Every org's list is different, which is why nobody can hand you yours. Open Setup, type Release Updates in Quick Find, and read the cards.
+
+The page opens on Needs Action, with Due Soon, Overdue and Archived beside it.[^5] Its bottom left shows the enforcement line: a release name or a date.
+
+One trap catches people every release. Marking a card complete moves it to the Archived tab and records that your team finished the steps, but it does not apply the change or enforce it.
+
+Only Salesforce enforces, on the scheduled date, and after that you cannot reverse it.[^5] Where do you find the ones that apply to your org?
+
+Start on the Release Updates page, because it has already filtered the list. A card from a release-note roundup may be missing because it was completed, enforced or canceled.[^5] The Archived tab holds all three.
+
+Test runs are next. Most cards with a future date let you switch the behavior on in a sandbox, check your flows and components, and switch it back off.
+
+The button disappears after the Complete Steps By date, and Salesforce warns a sandbox test period can end before that date.[^6] A few updates have no test run. For the sharing recalculation change, the rehearsal is a Sharing Settings option that makes Apex tests model asynchronous recalculation.[^18] Logins are the other list.
+
+Open Login History and filter by login subtype: SOAP logins show as SOAP, and the retiring flows show as OAuthUserAgent, OAuthHybridUserAgent or OAuthDevice.[^18] Salesforce keeps six months of history. A clean page proves only that nothing used the flow this half-year. Match each application name to an owner or a vendor, and write the name down.
+
+For old API versions rather than old logins, the API Total Usage event log sees what metadata misses; the method is in [this article](/field-notes/salesforce-api-version-advance-2026).
+
+![Three places to look in one sitting: the Release Updates page, Login History, and the Trust maintenance calendar](</diagrams/salesforce-upgrade-second-calendar-2026/4-where-to-look.png>)
+
+Then use the preview window. Refresh one sandbox onto a preview instance before 6 p.m. Pacific on January 7.[^2] It upgrades on January 8 or 9; run the test runs there.
+
+A sandbox already on a preview instance needs no action. One that has to move needs a refresh before January 7, and a refresh deletes whatever was in the sandbox.[^2] Production arrives on three weekends. The Trust maintenance calendar names yours.[^3]
+
+What to do this week, not in February:
+
+1. Open Setup, then Release Updates, and write down every card with a Spring '27 date, its Complete Steps By date, and whether a test run exists.
+2. Pull the last six months of Login History and the Connected Apps OAuth Usage page, and give every application that authenticates with a retiring flow a named owner and a cutover date.
+3. Move one sandbox onto a preview instance before 6 p.m. Pacific on January 7, turn on the test runs when it upgrades, and check the flows or components your business would notice missing.
+
+[^1]: Salesforce Help, "Salesforce upgrade release schedule FAQ" (005224913). Three releases a year; upgrades mandatory and silent; regressions answered by case and fixed in maintenance releases; managed package installations cannot be rolled back. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=005224913&language=en_US&type=1)
+[^2]: Salesforce Help, "Salesforce Sandbox Preview Instructions" (000391927, 14 December 2026). Preview upgrades 8 to 9 January 2027; cutoff 6 p.m. PT on 7 January. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=000391927&language=en_US&type=1)
+[^3]: Salesforce Admins, "Admin Release Countdown: Get Ready for Spring '27" (Lisa Dick, 14 December 2026). Release notes 21 December; production 15 January, 5 February and 20 February 2027. [admin.salesforce.com](https://admin.salesforce.com/blog/2026/admin-release-countdown-get-ready-for-spring-27)
+[^4]: Salesforce Help, "Release Updates," Winter '27 Release Notes. Enforcement lists before and in Spring '27. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_ru.htm&language=en_US&release=264&type=5)
+[^5]: Salesforce Help, "Get Information About a Release Update." Card fields, tabs, completed versus enforced. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.release_updates_view.htm&language=en_US&type=5)
+[^6]: Salesforce Help, "Troubleshoot Release Updates." Missing updates; completing a card does not apply its changes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.release_updates_troubleshoot.htm&language=en_US&type=5)
+[^7]: Salesforce Help, "Remove Non-Public Fields from Record Data in Aura Action Responses (Release Update)," Winter '27 Release Notes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_lc_rus_remove_nonpublic_fields_ru.htm&language=en_US&release=264&type=5)
+[^8]: Salesforce Help, "Roll Back Platform Event Trigger Transactions on Unhandled Exceptions," Winter '27 Release Notes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_roll_back_platform_event_trigger_transactions_on_unhandled_exceptions.htm&language=en_US&release=264&type=5)
+[^9]: Salesforce Help, "Update Apex Code and Flows for Changed Sharing Recalculation Behavior (Release Update)," Winter '27 Release Notes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_sharing_apex_recalc.htm&language=en_US&release=264&type=5)
+[^10]: Salesforce Help, "OAuth User-Agent and Hybrid User-Agent Flows Retirement (Release Update)," Winter '27 Release Notes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_security_oauth_useragent.htm&language=en_US&release=264&type=5)
+[^11]: Salesforce Help, "Retirement of OAuth 2.0 Username-Password Flow for Connected Apps (Release Update)," Winter '27 Release Notes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_security_oauth_unpw.htm&language=en_US&release=264&type=5)
+[^12]: Salesforce Help, "Block Direct Login for Single Sign-On Users Without Salesforce-Registered MFA (Release Update)," Winter '27 Release Notes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_security_block_direct_login.htm&language=en_US&release=264&type=5)
+[^13]: Salesforce Help, "End-of-Support Schedule for Incorrect Instanced URLs in API Traffic" (005228941, 11 August 2026). [help.salesforce.com](https://help.salesforce.com/s/articleView?id=005228941&language=en_US&type=1)
+[^14]: Salesforce Help, "Platform SOAP API login() Retirement & new Security Requirements" (005132110, November 2026). [help.salesforce.com](https://help.salesforce.com/s/articleView?id=005132110&language=en_US&type=1)
+[^15]: Salesforce Help, "Salesforce Platform API Versions 31.0 through 40.0 Retirement" (005321531). [help.salesforce.com](https://help.salesforce.com/s/articleView?id=005321531&language=en_US&type=1)
+[^16]: Salesforce, "Apex Versioned Behavior Changes," Apex Developer Guide. [developer.salesforce.com](https://developer.salesforce.com/docs/atlas.en-us.apexref.meta/apexref/versioned_behavior_changes.htm)
+[^17]: Salesforce Help, "Salesforce to Salesforce Is Being Retired (Release Update)," Winter '27 Release Notes. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_sales_salesforce_to_salesforce_retiring_ru.htm&language=en_US&release=264&type=5)
+[^18]: Salesforce Ben, "Salesforce Spring '27 Release: What to Expect and How to Prepare," Parts 1 and 2 (Tom Bassett, November 2026). [salesforceben.com](https://www.salesforceben.com/salesforce-spring-27-release-what-to-expect-and-how-to-prepare-part-1/)
