@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "professional-services-invoice-ai-2026",
+    "title": "What Can AI Actually Read Off Your Invoice PDF?",
+    "excerpt": "An invoice reader gets the header of your PDF right most of the time. The time entries underneath are where the arithmetic, and the errors, add up.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 21, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "11 min read",
+    "featured": false,
+    "tags": [
+      "Invoice Processing",
+      "Document AI",
+      "Accounts Payable",
+      "Professional Services",
+      "Time and Materials",
+      "Billing"
+    ],
+    "bannerImage": "/banners/professional-services-invoice-ai-2026.webp",
+    "ogImage": "/banners/professional-services-invoice-ai-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "salesforce-upgrade-second-calendar-2026",
     "title": "The Second Calendar Behind the Salesforce Upgrade",
     "excerpt": "Salesforce upgrades every org on a fixed weekend and cannot be talked out of it. What breaks rides a second calendar in Setup, and it is already running.",
