@@ -44,9 +44,9 @@ The draft model is where the engineering sits. It has to be small enough that it
 
 ## The acceptance rate is the business case
 
-If the draft model proposes gamma tokens and each is accepted with probability alpha, the expected number of tokens emitted per verification step, including the bonus token, is 1 + alpha times gamma. vLLM computes it exactly this way: mean acceptance length equals one plus accepted draft tokens divided by speculation steps.[^3] A measured acceptance rate and a configured draft count are enough to predict the payout before you run a benchmark.
+If the draft model proposes gamma tokens and the measured acceptance rate, accepted draft tokens divided by proposed draft tokens, is alpha, the mean number of tokens emitted per verification step, including the bonus token, is exactly 1 + alpha times gamma. That is a bookkeeping identity over aggregates, not a per-token expectation: under the longest-prefix rule an independent per-token acceptance probability alpha yields the smaller geometric value, 2.95 rather than 3.40 at alpha 0.80 and three drafts. vLLM computes it exactly this way: mean acceptance length equals one plus accepted draft tokens divided by speculation steps.[^3] A measured acceptance rate and a configured draft count are enough to predict the payout before you run a benchmark.
 
-The numbers are unforgiving. At alpha of 0.80 and three drafts, a step returns 3.40 tokens. At alpha of 0.35 and three drafts, the same step returns 2.07 tokens. At alpha of 0.28 and four drafts, it returns 2.13. The draft count is not a free multiplier; every extra candidate is another chance to be wrong, and acceptance falls as the block grows. Red Hat's gpt-oss-120B benchmark shows the shape precisely: 45.4 percent acceptance at two draft tokens, 35.6 percent at three, 28.3 percent at four, with mean acceptance lengths of 1.91, 2.07, and 2.13.[^7]
+The numbers are unforgiving. At alpha of 0.80 and three drafts, a step returns 3.40 tokens. At an acceptance rate of 0.356 and three drafts, the same step returns 2.07 tokens. At 0.283 and four drafts, it returns 2.13. The draft count is not a free multiplier; every extra candidate is another chance to be wrong, and acceptance falls as the block grows. Red Hat's gpt-oss-120B benchmark shows the shape precisely: 45.4 percent acceptance at two draft tokens, 35.6 percent at three, 28.3 percent at four, with mean acceptance lengths of 1.91, 2.07, and 2.13.[^7]
 
 Those measured lengths match 1 + alpha times gamma to two decimal places. That is not a coincidence, it is the definition. It also means you can instrument one number and forecast the rest.
 
@@ -69,6 +69,8 @@ EAGLE 3.1 addressed a subtler failure. The team traced fragility across chat tem
 **Model-free drafting.** N-gram and suffix methods need no draft weights at all. They look up continuations in the token history or a suffix cache and propose the tokens that followed a matching pattern last time. vLLM lists n-gram and suffix decoding as lighter methods with modest gains; llama.cpp ships several variants (`ngram-simple`, `ngram-map-k`, `ngram-map-k4v`) and notes the obvious use case: rewriting source code or any task where the model is reproducing text already in context.[^2][^9] The trade is narrowness. On copy-heavy work acceptance can be high because the answer is literally in the prompt. On novel prose there is nothing to look up, and the drafter contributes nothing but overhead.
 
 llama.cpp has also moved past one-token-at-a-time drafting. DFlash emits a whole block of draft tokens in a single forward pass using block diffusion and injects the target's hidden states into the draft attention. DSpark extends that with a semi-autoregressive Markov head so each position's logits are biased by the previous token, recovering some left-to-right signal. Both require a draft checkpoint trained for the specific target, and both clamp the draft count to the trained block size.[^9] The direction is clear: the draft is becoming a specialized head, not a second general model.
+
+![Three drafter families compared on extra VRAM, extra forward passes, what drives acceptance, and best-fit workload.](</diagrams/speculative-decoding-draft-verify-2026/5-drafter-families.png>)
 
 ## What the production numbers show
 
@@ -99,6 +101,8 @@ There is also a cost that does not show up in throughput charts: the drafter's w
 ## Instrument the acceptance curve, not the average
 
 The average acceptance rate is a summary that hides the thing you need. Acceptance decays by position: the first draft token is far more likely to be accepted than the fourth. vLLM exposes a per-position vector for exactly this reason, computed as accepted tokens per position divided by the number of drafts.[^4] A flat average of 35 percent can mean 70 percent at position one and 10 percent at position four, or it can mean a uniform 35 percent everywhere. Those two systems need different fixes. The first should keep drafting but shorten the block. The second should question the drafter itself.
+
+![Two drafter systems averaging 35 percent acceptance: one decays from 70 to 10 across positions, one stays flat, and they need opposite fixes.](</diagrams/speculative-decoding-draft-verify-2026/6-position-decay.png>)
 
 The metric definitions are worth pinning down because vendor writeups quote them differently. vLLM's mean acceptance length includes the bonus token: one plus accepted draft tokens divided by speculation steps. The per-request field `draft_acceptance_rate` is accepted draft tokens divided by draft tokens proposed, and the response object sits under `metrics.speculative_decoding`, which the docs mark experimental with a shape that may change.[^3] A vendor quoting 2.4 accepted tokens per verification step may be excluding the bonus token, so its mean acceptance length is 3.4 in vLLM's terms. Getting that convention wrong inflates or deflates a speedup forecast by a full token per step.
 
