@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "ai-agent-cost-before-demo-2026",
+    "title": "What an AI Agent Costs Before You Demo It",
+    "excerpt": "A twelve-step agent run costs 37 cents on a mid-tier model when it works first time. Count retries, tool calls and human review, and the ticket costs $1.16.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 22, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "11 min read",
+    "featured": false,
+    "tags": [
+      "AI Agents",
+      "Cost Estimation",
+      "LLM Pricing",
+      "Token Economics",
+      "Consulting Delivery",
+      "Unit Economics"
+    ],
+    "bannerImage": "/banners/ai-agent-cost-before-demo-2026.webp",
+    "ogImage": "/banners/ai-agent-cost-before-demo-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "professional-services-invoice-ai-2026",
     "title": "What Can AI Actually Read Off Your Invoice PDF?",
     "excerpt": "An invoice reader gets the header of your PDF right most of the time. The time entries underneath are where the arithmetic, and the errors, add up.",
