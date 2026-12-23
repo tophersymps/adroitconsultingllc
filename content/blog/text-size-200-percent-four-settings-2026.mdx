@@ -1,0 +1,155 @@
+---
+title: "The Four Settings Behind a Text Size Complaint"
+slug: "text-size-200-percent-four-settings-2026"
+excerpt: "A customer says the text is at 200 percent and the Approve button is gone. Four settings can put that ticket in your queue, and each breaks something different."
+category: "UI/UX"
+categoryColor: ux
+categoryGradient: "from-violet to-violet-dark"
+date: "December 23, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "11 min read"
+tags: [UI/UX, Accessibility, Design Systems, WCAG, Responsive Design, Interface Patterns]
+bannerImage: "/banners/text-size-200-percent-four-settings-2026.webp"
+ogImage: "/banners/text-size-200-percent-four-settings-2026-og.jpg"
+---
+
+A support ticket arrives with a screenshot attached: the customer says the text is set to 200 percent and the Approve button is gone. The engineer who picks it up zooms the browser to 200 percent, watches the layout reflow exactly as the design promised, and cannot reproduce a thing. If you have ever worked a support queue, you have had a version of this ticket.
+
+**Four settings can produce that screenshot, and they break different things.**
+
+- Zoom enlarges the words and the box around them, so the page reflows and the button holds.
+- A text-only setting enlarges the words and leaves the box, so every fixed height becomes a pair of scissors.
+- The repair starts the same way for all four: find the setting the customer changed, reproduce it, then let the box grow.
+
+## Four settings, one complaint
+
+The sentence in the ticket names none of the settings that can produce it. Four exist, and they disagree about what should grow. Pick the wrong one and you will spend an afternoon on a bug that is not in your code.
+
+**Page zoom** is the one everyone knows. Ctrl plus or Cmd plus, or the zoom control in the browser menu. It scales the whole render and hands the page a narrower layout viewport, so a layout built on relative units reflows into a single column as you approach it.
+
+Zoom is the setting your team has most likely tested, because it is the shortcut you reach for yourself.
+
+**The browser's default font size** sits in the browser's own settings. Chrome keeps it under Settings > Appearance > Font size, with five presets: 9, 12, 16, 20 and 24 pixels [^2]. Medium, 16 pixels, is the default, so the top of that menu is 150 percent and not 200.
+
+A user who wants 200 percent opens Customize fonts beside it and moves the slider to 32. Firefox has a default size of its own, and a Zoom text only checkbox that turns its zoom into a text-only control [^3].
+
+**The operating system's text size** lives on the phone and in accessibility settings. Each platform keeps it somewhere different:
+
+- Windows: Settings > Accessibility > Text size, 100 to 225 percent [^1].
+- macOS: System Settings > Accessibility > Display, Text size [^6].
+- iPhone: Settings > Accessibility > Display & Text Size, Larger Text [^6].
+- Android: Settings > Accessibility > Display size and text, Font size, up to 200 percent since Android 14 [^4].
+
+When the customer is on a phone, this is the setting they changed, and you cannot reproduce it in a desktop browser.
+
+**Display scale** is the fourth, and people use it without thinking of it as a text setting. Windows calls it Scale, under Settings > System > Display. The iPhone calls it Display Zoom. It resizes the interface, icons and images included.
+
+Microsoft's own instructions note that people "use a bit of both", meaning the text slider and the scale together [^1]. Check both before you blame the page.
+
+The four also stack. A Windows laptop at 125 percent scale, a 125 percent browser zoom and a 150 percent text setting put the smallest text at roughly 234 percent of its original size, and no control on that screen reads 200 percent. So which one do you reproduce?
+
+The split that matters is whether the box moves with the words. Page zoom and display scale enlarge the box with the words. The browser's font size and the operating system's text size enlarge the words alone. A text-only setting asks a layout a question that a fixed height has already answered.
+
+![Four text settings compared: page zoom and display scale scale boxes and words; the browser font size and OS text size scale words only](</diagrams/text-size-200-percent-four-settings-2026/1-four-settings.png>)
+
+## Test the setting your customer flipped
+
+The question that resolves this is not in the bug report, and it is not what browser the customer uses. It is whether the whole page looks bigger or only the words: everything enlarged points at page zoom or display scale, and words alone points at the browser's font size or the operating system's.
+
+Ask it before you open the developer tools.
+
+I set Chrome's default font size to 32 pixels, 200 percent of the default, and opened a page built the way a business form usually is: body copy in rem, a helper label at 0.75rem, one label hard-coded at 12 pixels, and three versions of an Approve button.
+
+You can rebuild those four elements in ten minutes.
+
+Body copy went from 16 pixels to 32, and the helper label from 12 to 24. The hard-coded label stayed at 12.
+
+A 150-pixel-wide button reading "Approve invoice" needed 223 pixels for its label and offered 148, so 75 pixels of the words were cut with no ellipsis and no tooltip. A 40-pixel-tall button that let the label wrap wanted 64 pixels of height and showed 38, cutting the second line in half.
+
+The same button built with min-height instead of height grew from 38 to 80 and showed all of it.
+
+Those are the failures the WCAG working group names for this criterion: text clipped, truncated or obscured, form controls that do not resize, and viewport units misused for type [^9]. Your forms almost certainly contain one of them.
+
+Then I zoomed the page to 200 percent instead of raising the default font size, and all three buttons held, because the box doubles with the words. If your QA pass only ever uses zoom, that is why it never finds any of this.
+
+One more measurement is worth framing. Adding a single line to the stylesheet, `html { font-size: 16px }`, the kind of reset a framework emits without comment, made the browser's font-size setting do nothing at all.
+
+At a 32-pixel default the page was still laid out at 16. Check your own stylesheet for that line before you touch a component.
+
+Google's own help page for the setting says the quiet part: "Some websites don't let browsers change only the text size. For those sites, Chrome won't be able to adjust the font size." [^2]
+
+A size written in px resolves to the same CSS pixel value whatever the setting says. rem resolves against the root font size and em against its parent's, so those two move and px does not. So which unit is your type scale written in?
+
+![The same Approve button at a 16 pixel and a 32 pixel default: fixed width and fixed height cut the label, min-height lets it grow](</diagrams/text-size-200-percent-four-settings-2026/2-measured-clipping.png>)
+
+## Where the platform decides how far the setting reaches
+
+An installed app reads the operating system's setting rather than the browser's, and each platform hands it to a different set of apps. If your product ships as an app rather than a web page, no browser test has looked at any of this. Where does your stack sit?
+
+Windows is the bluntest about it. Microsoft's guidance says WinUI apps support text scaling by default, while DirectWrite, GDI and XAML SwapChainPanels do not natively support it and Win32 support is limited to menus, icons and toolbars [^1].
+
+On a classic Windows desktop application, the text slider moves the menus and the icon captions and nothing inside the document window, so you have to handle the change yourself. The scaling it does apply is not a straight multiply either: the text scale factor runs from 1 to 2.25, and larger text is affected less than smaller text [^1].
+
+Android went furthest. Since version 14 the system scales fonts to 200 percent and applies a non-linear curve, so text that is already large does not double [^4]. Before that, the top of the slider on a Pixel was 130 percent [^4].
+
+Google's instruction to app developers is the local version of the rule everywhere else: size text in scaled pixels, called sp, and do not compute a size from Configuration.fontScale or DisplayMetrics.scaledDensity, which the curve has made inaccurate [^4].
+
+If your Android app multiplies a base size by fontScale by hand, the number you draw and the number the system expects have stopped agreeing.
+
+Apple's benchmark is 200 percent. Dynamic Type, the system that lets an app's text follow the user's preferred size, passes 200 percent at the AX3 size and 300 percent at AX5 [^5].
+
+Since iOS 26, the App Store product page carries an Accessibility Nutrition Label that an app can claim for Larger Text, defined as text increasing to 200 percent or more, and the label is not offered for Mac [^5]. Apple's criteria also say plainly that Zoom and Hover Text do not count toward the claim [^5].
+
+The labels are voluntary today, and Apple says they will become required to submit new apps and updates, so the 200 percent question becomes a public one.
+
+macOS is the quiet one. Its Text size slider sits under Accessibility > Display and changes text in compatible apps and system features, with a per-app pop-up for a size of its own [^6]. If your product is a Mac app, that clause in Apple's instructions decides whether the desktop slider reaches you at all.
+
+The World Health Organization puts at least 2.2 billion people with a near or distance vision impairment, and names presbyopia as the main cause of near vision impairment at 826 million [^8].
+
+![Platform reach: Windows scales WinUI apps to 225 percent but only Win32 menus and toolbars; Android reaches 200 percent since 14; iOS passes 200](</diagrams/text-size-200-percent-four-settings-2026/3-platform-reach.png>)
+
+## Reproduce their setting, then fix the box
+
+Ask which setting they changed. A screenshot of a browser at 200 percent zoom will not tell you what a Windows text slider did, and one question settles it: did the boxes grow with the words, and is this a phone or a computer?
+
+If the answer is unclear, reproduce the two text-only settings first; those are the ones that clip.
+
+![Three questions that narrow four text-size settings to one: did the boxes grow with the words, phone or computer, and browser or system setting](</diagrams/text-size-200-percent-four-settings-2026/4-which-setting.png>)
+
+The reproduction is three settings and four screens. Set the browser's default font size to 32 pixels once and keep it as a test profile. Set page zoom to 200 percent for the layout test.
+
+On a Windows machine set Accessibility > Text size to 200 percent, and on a Mac move the Text size slider. Then open the screens that carry your risk: a form with a primary button, a table, a dialog, and the navigation.
+
+What you are looking for is one property repeated across the code: a box with a size it cannot leave. The repairs are short and most of them are deletions.
+
+Convert the type scale to rem and delete any `html { font-size }` rule while you are there. Replace height with min-height on any container that holds words. Let labels wrap, and keep nowrap for strings whose length you control. Set scroll-padding-top to the height of a sticky header, or a focused field will scroll underneath it [^7].
+
+Check what your breakpoints hide, because a side column set to display:none at 640 pixels is a tidy layout at 100 percent and a missing link list at 200. The repair order for the standard's own text-size criteria is in [our piece on 320 pixels and 200 percent text](/blog/reflow-zoom-text-resize-2026).
+
+In a native app the same instruction arrives in the platform's vocabulary: sp on Android, Dynamic Type on iOS, and the TextScaleFactorChanged event for Windows UI that is not WinUI [^1].
+
+A team that tests only page zoom has tested the single setting that cannot clip a fixed height, which is why the check passes and the ticket keeps arriving.
+
+- Ask which setting the customer changed, and reproduce that one rather than the one you had open.
+- Set 32 pixels as your browser default and leave it there.
+- Replace fixed heights on text containers with min-height, and let labels wrap.
+- Add a 200 percent text row to the QA checklist beside the 320-pixel one.
+
+[^1]: Microsoft Learn, "Text scaling" (Windows text scaling runs 100 to 225 percent; WinUI apps support it by default; Win32 support is limited to menus, icons and toolbars), "Accessible text requirements" (TextScaleFactor runs from 1 to 2.25), Microsoft Support, "Make text and apps bigger" (Text size and Scale are independent controls), and "Appendix D: Set up your device for screen comfort" (there are two independent controls: text size enlarges only text, Scale enlarges everything, and many people use a bit of both). [learn.microsoft.com](https://learn.microsoft.com/en-us/windows/apps/develop/input/text-scaling), [learn.microsoft.com](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/accessible-text-requirements), [support.microsoft.com](https://support.microsoft.com/en-us/accessibility/windows/make-text-and-apps-bigger), [support.microsoft.com](https://support.microsoft.com/en-us/accessibility/windows/magnifier/appendix-d-set-up-your-device-for-screen-comfort)
+
+[^2]: Google Chrome Help, "Change text, image & video sizes (zoom)" (Page zoom and Font size are separate controls, and the page warns that some websites don't let browsers change only the text size), and Chromium's appearance settings source (Font size presets 9, 12, 16, 20 and 24 pixels). [support.google.com](https://support.google.com/chrome/answer/96810), [chromium.googlesource.com](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/settings/appearance_page/appearance_page.ts)
+
+[^3]: Mozilla Support, "Font size and zoom - increase the size of web pages" (default zoom, a Zoom text only checkbox, and a minimum font size). [support.mozilla.org](https://support.mozilla.org/en-US/kb/font-size-and-zoom-increase-size-of-web-pages)
+
+[^4]: Android Developers, "Features and APIs Overview" for Android 14 (non-linear font scaling to 200 percent, sp units, and the warning that scaledDensity is no longer accurate), and the Android Developers Blog, "The first developer preview of Android 14" (the previous maximum on Pixel devices was 130 percent). [developer.android.com](https://developer.android.com/about/versions/14/features), [android-developers.googleblog.com](https://android-developers.googleblog.com/2023/02/first-developer-preview-android14.html)
+
+[^5]: Apple Developer, App Store Connect Help, "Larger Text evaluation criteria" (Dynamic Type passes 200 percent at AX3 and 300 percent at AX5; don't rely on Zoom or Hover Text) and "Overview of Accessibility Nutrition Labels" (Larger Text means text increases to 200 percent or more, the label is not supported on Mac, and labels appear on devices running iOS 26 or later). [developer.apple.com](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/larger-text-evaluation-criteria/), [developer.apple.com](https://developer.apple.com/help/app-store-connect/manage-app-accessibility/overview-of-accessibility-nutrition-labels/)
+
+[^6]: Apple Support, "Make text easier to read on iPhone" (Settings > Accessibility > Display & Text Size > Larger Text), "Increase the size of what's on the Mac screen" (System Settings > Accessibility > Display > Text size), and "Increase font size and icons on Mac" (the same Text size slider, with a pop-up menu next to each listed app to set a different text size for that app). [support.apple.com](https://support.apple.com/guide/iphone/make-text-easier-to-read-iph3c076905a/26/ios/26), [support.apple.com](https://support.apple.com/guide/mac-help/increase-the-size-of-whats-on-your-screen-mchlbc4c53ca/mac), [support.apple.com](https://support.apple.com/guide/mac-help/increase-font-size-and-icons-mchld786f2cd/mac)
+
+[^7]: W3C WAI, "Understanding SC 2.4.11: Focus Not Obscured (Minimum)." Sticky headers and footers as the usual cause, and CSS scroll-padding as the remedy. [w3.org](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html)
+
+[^8]: World Health Organization, "Blindness and vision impairment" fact sheet. At least 2.2 billion people have a near or distance vision impairment, and presbyopia is the main cause of near vision impairment at 826 million. [who.int](https://www.who.int/news-room/fact-sheets/detail/blindness-and-visual-impairment/)
+
+[^9]: W3C WAI, "Understanding SC 1.4.4: Resize Text." The criterion at 200 percent, and failure techniques F69 (clipped, truncated or obscured text), F80 (form controls that do not resize) and F94 (misused viewport units). [w3.org](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html)

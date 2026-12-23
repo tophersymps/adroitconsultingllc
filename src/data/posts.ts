@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "text-size-200-percent-four-settings-2026",
+    "title": "The Four Settings Behind a Text Size Complaint",
+    "excerpt": "A customer says the text is at 200 percent and the Approve button is gone. Four settings can put that ticket in your queue, and each breaks something different.",
+    "category": "UI/UX",
+    "categoryColor": "ux",
+    "categoryGradient": "from-violet to-violet-dark",
+    "date": "December 23, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "11 min read",
+    "featured": false,
+    "tags": [
+      "UI/UX",
+      "Accessibility",
+      "Design Systems",
+      "WCAG",
+      "Responsive Design",
+      "Interface Patterns"
+    ],
+    "bannerImage": "/banners/text-size-200-percent-four-settings-2026.webp",
+    "ogImage": "/banners/text-size-200-percent-four-settings-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "ai-agent-cost-before-demo-2026",
     "title": "What an AI Agent Costs Before You Demo It",
     "excerpt": "A twelve-step agent run costs 37 cents on a mid-tier model when it works first time. Count retries, tool calls and human review, and the ticket costs $1.16.",
