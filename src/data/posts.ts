@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "what-a-fixed-price-leaves-out-2026",
+    "title": "What the Fixed Price Leaves Out",
+    "excerpt": "A fixed-price statement of work is a number sitting on five things nobody showed you. Four questions decide who pays when the description runs out.",
+    "category": "Project Management",
+    "categoryColor": "pm",
+    "categoryGradient": "from-teal to-teal-dark",
+    "date": "December 24, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "12 min read",
+    "featured": false,
+    "tags": [
+      "Project Management",
+      "Fixed Price",
+      "Statement of Work",
+      "Contract Review",
+      "Delivery Practice",
+      "Consulting Delivery"
+    ],
+    "bannerImage": "/banners/what-a-fixed-price-leaves-out-2026.webp",
+    "ogImage": "/banners/what-a-fixed-price-leaves-out-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "text-size-200-percent-four-settings-2026",
     "title": "The Four Settings Behind a Text Size Complaint",
     "excerpt": "A customer says the text is at 200 percent and the Approve button is gone. Four settings can put that ticket in your queue, and each breaks something different.",
