@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "sales-report-trust-2026",
+    "title": "Three Tests That Make a Sales Report Believable",
+    "excerpt": "Nobody in the room thinks the report is lying. They cannot check it, so they bring their own number. A receipt, a row count and a sample of twenty settle it.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 25, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "12 min read",
+    "featured": false,
+    "tags": [
+      "Data Quality",
+      "Reporting",
+      "Analytics",
+      "Sales Operations",
+      "Data Governance",
+      "Consulting"
+    ],
+    "bannerImage": "/banners/sales-report-trust-2026.webp",
+    "ogImage": "/banners/sales-report-trust-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "what-a-fixed-price-leaves-out-2026",
     "title": "What the Fixed Price Leaves Out",
     "excerpt": "A fixed-price statement of work is a number sitting on five things nobody showed you. Four questions decide who pays when the description runs out.",
