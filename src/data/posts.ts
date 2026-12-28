@@ -2116,7 +2116,7 @@ export const posts: BlogPost[] = [
   },
   {
     "slug": "llm-judge-truth-vs-format-2026",
-    "title": "The Reviewer Cannot See the Truth",
+    "title": "An 84% Agreement Score Overstates the Judge",
     "excerpt": "An 84% agreement LLM judge still measures format, not truth. Chance-corrected agreement tells a truer story. Add the source-fidelity review layer.",
     "category": "AI & Consulting",
     "categoryColor": "ai",
