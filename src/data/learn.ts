@@ -11812,7 +11812,7 @@ export const learnSeries: LearningSeries[] = [
         "excerpt": "A practice grows not by signing more clients but by allocating scarce delivery capability across the ones it already has. Which accounts deserve expansion, which earn renewal, and which should be allowed to churn. Why the portfolio decision, not the sales pipeline, is where the practice's long-term revenue actually gets made.",
         "date": "September 06, 2026",
         "author": "Adroit Consulting",
-        "readTime": "14 min read",
+        "readTime": "18 min read",
         "tags": [
           "AI Agents",
           "Consulting",
@@ -21446,7 +21446,7 @@ export const learnLessons: LearnLesson[] = [
     "excerpt": "A practice grows not by signing more clients but by allocating scarce delivery capability across the ones it already has. Which accounts deserve expansion, which earn renewal, and which should be allowed to churn. Why the portfolio decision, not the sales pipeline, is where the practice's long-term revenue actually gets made.",
     "date": "September 06, 2026",
     "author": "Adroit Consulting",
-    "readTime": "14 min read",
+    "readTime": "18 min read",
     "tags": [
       "AI Agents",
       "Consulting",
