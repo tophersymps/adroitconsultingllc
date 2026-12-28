@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "field-service-scheduling-handover-2026",
+    "title": "Field Service Scheduling: What to Hand Over and What to Keep",
+    "excerpt": "Nearly half of field appointments do not go as scheduled, and a change costs a dispatcher fifteen minutes. The job splits into three decisions.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "December 28, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "12 min read",
+    "featured": false,
+    "tags": [
+      "Field Service",
+      "Scheduling",
+      "AI Agents",
+      "Dispatching",
+      "Service Operations",
+      "Operations"
+    ],
+    "bannerImage": "/banners/field-service-scheduling-handover-2026.webp",
+    "ogImage": "/banners/field-service-scheduling-handover-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "sales-report-trust-2026",
     "title": "Three Tests That Make a Sales Report Believable",
     "excerpt": "Nobody in the room thinks the report is lying. They cannot check it, so they bring their own number. A receipt, a row count and a sample of twenty settle it.",
