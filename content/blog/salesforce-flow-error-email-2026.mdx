@@ -1,0 +1,130 @@
+---
+title: "When Your Flow Fails, Who Gets the Email?"
+slug: "salesforce-flow-error-email-2026"
+excerpt: "A failed flow decides two things: what happens to the record, and who hears about it. The second answer is a named person, usually whoever saved the flow last."
+category: "Salesforce"
+categoryColor: "sf"
+categoryGradient: "from-sky to-sky-dark"
+date: "December 29, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "11 min read"
+tags: [Salesforce, Flow, Automation, Error Handling, Admin]
+bannerImage: "/banners/salesforce-flow-error-email-2026.webp"
+ogImage: "/banners/salesforce-flow-error-email-2026-og.jpg"
+---
+
+The flow error email arrives addressed to a person, not a team, and the person is whoever saved the flow last. On the day it fails they may be on another project, on leave, or gone from the company.
+
+I have watched one of those sit unread for eleven days while a flow failed on the first of every month. The email was detailed and accurate. It had been sitting in one mailbox the whole time, and nobody was reading that mailbox.
+
+Salesforce's automation builder is called Flow. A flow is a short program that runs when someone saves a record, when a user clicks a button, or on a schedule, and each step in it is an element. When a step cannot finish, Salesforce calls it a fault. So what happens to the record someone just changed, and who hears about it?
+
+**A fault has two outcomes, and most orgs have chosen both of them by accident.**
+
+- What happens to the record: with nothing in place to handle it, Salesforce undoes the change and tells the user to contact an administrator.
+- Who gets told: by default one named admin, the person who last saved the flow, and the email carries the data the run touched, including password fields in plain text.
+- What a fault path changes: on a record-triggered flow it stops the undo, which is a different promise from the one most people think they are making. From Spring '27 the subject line finally admits it.
+
+## What happens to the record when the step fails
+
+Start with the default: it is what runs when nobody has built anything. Salesforce documents the behaviour by flow type, and the shape is the same in all three: an unhandled fault rolls the transaction back and shows the user a message with nothing in it [^1].
+
+Salesforce's documentation quotes the message, word for word, as the user sees it on the record page:
+
+> An unhandled fault has occurred in this flow
+> An unhandled fault has occurred while processing the flow. Please contact your system administrator for more information.
+
+A service rep reads that and opens a ticket saying the flow is broken. It cannot name the flow, the step or the record. None of it is in the message. All of it is in the error email that goes out to the configured recipient.
+
+The rollback is the part that matters, and it is bigger than it looks. On a record-triggered flow, Salesforce blocks the change that started the flow and rolls the transaction back. If a validation rule caused the fault, the user sees the rule's own message instead of that wall of text [^1].
+
+For the data, the rollback is the safer outcome and the uglier one for the rep. Whatever the flow was halfway through building does not land, and neither does the edit that started it.
+
+Say a rep edits an opportunity and a flow on that object creates a task and a case. The case hits a validation rule and faults. With no fault path the opportunity edit is undone as well, the task never existed, and the rep has lost the change with no more explanation than a message telling them to call IT [^1].
+
+What Salesforce keeps is a record of the failed run, called a failed interview. How long do you have? A failed interview is kept for 14 days, capped at 100 per flow in any 24 hour period and 3,000 across the org in the same window, and anything over 1 megabyte is skipped entirely.
+
+It is saved for screen flows, record-triggered flows, schedule-triggered flows and untriggered autolaunched flows, and it is what you open to step through. A batch of up to 200 failed interviews in one transaction counts as one saved interview [^2].
+
+![What happens to the record and to the user, by flow type, with no fault path and with a fault path](</diagrams/salesforce-flow-error-email-2026/1-record-outcome.png>)
+
+## Who gets the email, and what is in it
+
+The recipient is a setting, and its default is a mailbox nobody owns. Setup has a page called Process Automation Settings, and on it a field called Send Process or Flow Email to with two options [^3].
+
+The default reads User Who Last Modified the Process or Flow. Read that back as a sentence about your team: the person who hears about every failure of a flow is whichever admin saved it most recently. The other option, Apex Exception Email Recipients, sends to the addresses on the Apex Exception Email page in Setup [^3].
+
+So which one do you pick? One admin on the team, the default reaches the right person and there is nothing to fix. Any larger org, the named list wins, because it survives people changing jobs and you can add a shared inbox to it without touching a single flow [^3].
+
+What arrives in the inbox is a better document than the screen message: the error, the flow name and version, the element that failed, and a stack trace [^4]. Element labels are what someone reads at eight in the morning. A flow full of Get Records 1 and Assignment 3 is a flow you will be debugging twice [^4].
+
+The same email carries data. Salesforce states that flow error emails include the data involved in the flow, including user-entered data. In the same document, under screen elements, it says password fields display in plain text [^2][^3].
+
+Put those two sentences together. What a user typed, a password included, arrives as plain text in one person's inbox, and the person is defined by who last saved the flow. If your screen flow asks for anything sensitive, the recipient of these emails is a security question before it is an inbox preference.
+
+Two smaller details still catch teams out. A flow installed from a managed package, if it is not a template, sends error email with no element detail and addresses it to whoever installed the flow or, if set, the Apex exception email recipients [^2]. An error inside a subflow emails the parent flow's author while the subject names the referenced flow, so the person who built the half that works reads about the half that broke [^2].
+
+![Two panels: who receives a flow error email by default and by the org setting, and what the email carries](</diagrams/salesforce-flow-error-email-2026/2-recipient-and-contents.png>)
+
+## What a fault path changes about the failure
+
+A fault path is the connector you draw out of an element for when it fails. Salesforce's advice is to add one to every element that performs a database operation, and it is right [^5]. The sentence that follows is the one people skip: the path changes what happens to the transaction.
+
+On a record-triggered flow, an element with a fault path that is not empty stops blocking the change that triggered the flow, and Salesforce no longer rolls the transaction back. The flow runs your fault path instead, and the user sees a message only if that path holds a Custom Error element [^1].
+
+Walk it through. A rep edits an opportunity, the flow's Create Case step faults, your fault path sends an email and ends. The opportunity edit saves. The case does not exist. The rep sees no error message at all, and the edit they made is saved [^1].
+
+That is a decision about which half of the work matters, made by where a connector sits rather than by anyone choosing.
+
+The email does not stop either. Salesforce says an error email can still be sent when a fault path handles the error [^4]. That is the reason the Spring '27 release note exists: from that release the subject of a handled error begins "A handled error occurred with your", the flow name inserted in quotes, while an unhandled one begins "An error occurred with your" [^4][^6].
+
+The subject also starts with the org name and org ID, and a sandbox subject adds the sandbox name, so one mail rule can file handled errors into a folder and leave the rest in front of you [^6].
+
+![One flow error subject line before and after Spring 27, with handled errors marked by one extra word](</diagrams/salesforce-flow-error-email-2026/3-subject-line.png>)
+
+One more thing leaves when a fault path handles an error: the saved interview. Salesforce does not save a failed interview for an error that a fault connector handled, so the run you would otherwise open is not there to open [^2].
+
+An empty fault path belongs in the same conversation. A connector drawn to nothing behaves exactly like no connector at all, so the flow reverts to the default outcome and the email goes to the usual address [^1][^5].
+
+Can you keep the rollback and still give the user a useful message? On a record-triggered flow, yes, by putting a Custom Error element on the fault path. Salesforce's reference for it says the change that triggered the flow is rolled back, and the user gets the message you wrote [^7].
+
+Two limits: it works only on the before-save or after-save path of a record-triggered flow, and some objects such as OpportunityTeamMember and CampaignMember do not support custom errors from a record-triggered flow running before a deletion [^7].
+
+Screen flows have their own version of the trap. A screen flow with a fault path runs that path and then finishes, and whatever the flow already wrote commits unless the fault path includes a Roll Back Records element. That element rolls back the current transaction and nothing earlier, and a screen is what ends a transaction. Anything saved before the last screen is already in the database.
+
+Trailhead makes the practical point that the rollback has to come before the error screen, because a screen pauses the flow and a user who closes the window stops whatever was meant to run after it [^8].
+
+![Five steps of a screen flow with two transaction brackets: Roll Back Records covers only the work since the last screen](</diagrams/salesforce-flow-error-email-2026/4-transaction-boundary.png>)
+
+## A fault path that leaves something behind
+
+Salesforce's recommended fault path is one Send Email action carrying the fault message and the values the flow had in scope, with every other element that can fail wired to it [^9]. Copy the pattern and change the content: the fault message, the record Id, and the two or three values that explain it.
+
+That email is the only record of the run once a fault path handled the error, because the interview is not saved [^2]. The documented examples go further: create a Case from the fault path with the error message attached and show the user the case number, or branch to a screen that asks them to correct the input [^10].
+
+Whichever you pick, what you are building is a note that names the record and the reason. After the run ends, the note you wrote is the only thing left to read.
+
+Then decide what a failure should mean for the record. Should this record exist if that step did not run? If the record should not exist when the step fails, make the failure block: Custom Error on a record-triggered flow, Roll Back Records on a screen flow. If the record is fine without the step, let the fault path log it and end.
+
+One flow, one of those two answers. When you cannot say which of those two you want, you have found the first flow to fix.
+
+Spring '27 reaches preview sandboxes on 8 January 2027, with the rest following through the release weekends [^11]. The dates and the release updates riding them are in [the December upgrade piece](/field-notes/salesforce-upgrade-second-calendar-2026). The handled and unhandled split in the subject line is the cheapest triage you will get all quarter, and it works only for the faults you have actually handled.
+
+Start with the recipient field: it takes two minutes and it decides who finds out. Pick three flows you would least like to hear about from a rep, and give each one a fault path that says what should happen to the record. Then work through the three items below, which take about an hour between them.
+
+- Open Process Automation Settings and check the recipient field. If it is still the default, ask whether the admin who last saved your busiest flow is the person you would choose to hear about it.
+- Add a fault path to every element in those three flows that writes data, and answer the rollback question once per flow.
+- On 8 January, write one mail rule for "A handled error occurred" and keep the rest in your inbox. Then open the flows behind the handled errors, because a handled error is a step that did not happen.
+
+[^1]: Salesforce Help, "Default Flow Error Handling." The table of outcomes by flow type, the unhandled-fault message text, and the Flow Builder debug link. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_build_logic_fault_default.htm)
+[^2]: Salesforce Help, "Considerations for Flow Error Emails." Password fields in plain text, failed interviews not saved when a fault connector handled the error, the 14-day and 24-hour interview caps, the managed-package and subflow caveats. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_troubleshoot_email_limitations.htm)
+[^3]: Salesforce Help, "Select Flow and Process Error Email Recipients." The two recipient options, the Setup path, and the sentence about emails including user-entered data. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_troubleshoot_error_email.htm)
+[^4]: Salesforce Help, "Troubleshooting Flow Run Time Errors." What an error email contains, the note that a handled error can still send one, the element-naming advice. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_troubleshoot_email.htm)
+[^5]: Salesforce Help, "Customize What Happens When a Flow Fails." What a fault path is, which elements take one, the empty-path rule. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_build_logic_fault.htm)
+[^6]: Salesforce Help, Spring '27 Release Notes, "Triage Flow Error Emails at a Glance." The new subject line format and both worked examples. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=release-notes.rn_automate_flow_fault_email_subject_266.htm&release=266)
+[^7]: Salesforce Help, "Custom Error Element." The rollback the element restores, where it is allowed, the objects that reject it. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_ref_elements_custom_error.htm)
+[^8]: Trailhead, "Roll Back Changes After an Error," Flow Implementation 2. The rollback element by flow type, the transaction boundary, the advice to place elements before the error screen. [trailhead.salesforce.com](https://trailhead.salesforce.com/content/learn/modules/flow-implementation-2/roll-back-changes-after-an-error)
+[^9]: Salesforce Help, "Configure Every Fault Path to Send You an Email." The recommended Send Email pattern with the fault message and resource values. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_build_logic_fault_email.htm)
+[^10]: Salesforce Help, "Other Examples of Error Handling in Flows." The create-a-case pattern, the bypass trick, the screen that shows the fault message to the user. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=platform.flow_build_logic_fault_examples.htm)
+[^11]: Salesforce Help, "Salesforce Sandbox Preview Instructions," article 000391927, published 14 December 2026. The Spring '27 preview window starting 8 January 2027. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=000391927&type=1)

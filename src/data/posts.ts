@@ -2,6 +2,29 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "salesforce-flow-error-email-2026",
+    "title": "When Your Flow Fails, Who Gets the Email?",
+    "excerpt": "A failed flow decides two things: what happens to the record, and who hears about it. The second answer is a named person, usually whoever saved the flow last.",
+    "category": "Salesforce",
+    "categoryColor": "sf",
+    "categoryGradient": "from-sky to-sky-dark",
+    "date": "December 29, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "11 min read",
+    "featured": false,
+    "tags": [
+      "Salesforce",
+      "Flow",
+      "Automation",
+      "Error Handling",
+      "Admin"
+    ],
+    "bannerImage": "/banners/salesforce-flow-error-email-2026.webp",
+    "ogImage": "/banners/salesforce-flow-error-email-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "field-service-scheduling-handover-2026",
     "title": "Field Service Scheduling: What to Hand Over and What to Keep",
     "excerpt": "Nearly half of field appointments do not go as scheduled, and a change costs a dispatcher fifteen minutes. The job splits into three decisions.",
