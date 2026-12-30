@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "project-extension-reassessment-2026",
+    "title": "Four Questions to Ask Before You Approve Another Dollar",
+    "excerpt": "Manitoba's auditor found years of warning signs and not one documented reassessment. Four questions turn a request for more money into a decision.",
+    "category": "Project Management",
+    "categoryColor": "pm",
+    "categoryGradient": "from-teal to-teal-dark",
+    "date": "December 30, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "14 min read",
+    "featured": false,
+    "tags": [
+      "Project Management",
+      "Project Governance",
+      "Change Control",
+      "Vendor Management",
+      "Client Advisory",
+      "Delivery Practice"
+    ],
+    "bannerImage": "/banners/project-extension-reassessment-2026.webp",
+    "ogImage": "/banners/project-extension-reassessment-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "salesforce-flow-error-email-2026",
     "title": "When Your Flow Fails, Who Gets the Email?",
     "excerpt": "A failed flow decides two things: what happens to the record, and who hears about it. The second answer is a named person, usually whoever saved the flow last.",
