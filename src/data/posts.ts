@@ -2,6 +2,30 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "data-360-credit-meter-2026",
+    "title": "Some Data 360 Bills Were Wrong for Four Months",
+    "excerpt": "Salesforce counted some Data 360 credits wrong for four months in 2026. A bill is a row meter with eleven readings, and the big one costs 25,000 times a query.",
+    "category": "Salesforce",
+    "categoryColor": "sf",
+    "categoryGradient": "from-sky to-sky-dark",
+    "date": "December 31, 2026",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "12 min read",
+    "featured": false,
+    "tags": [
+      "Salesforce",
+      "Data 360",
+      "Data Cloud",
+      "Pricing",
+      "Admin",
+      "Consumption"
+    ],
+    "bannerImage": "/banners/data-360-credit-meter-2026.webp",
+    "ogImage": "/banners/data-360-credit-meter-2026-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "project-extension-reassessment-2026",
     "title": "Four Questions to Ask Before You Approve Another Dollar",
     "excerpt": "Manitoba's auditor found years of warning signs and not one documented reassessment. Four questions turn a request for more money into a decision.",

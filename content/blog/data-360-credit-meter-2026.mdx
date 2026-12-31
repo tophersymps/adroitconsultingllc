@@ -1,0 +1,174 @@
+---
+title: "Some Data 360 Bills Were Wrong for Four Months"
+slug: "data-360-credit-meter-2026"
+excerpt: "Salesforce counted some Data 360 credits wrong for four months in 2026. A bill is a row meter with eleven readings, and the big one costs 25,000 times a query."
+category: "Salesforce"
+categoryColor: "sf"
+categoryGradient: "from-sky to-sky-dark"
+date: "December 31, 2026"
+author: "Adroit Consulting"
+authorInitials: "AC"
+readTime: "12 min read"
+tags: [Salesforce, Data 360, Data Cloud, Pricing, Admin, Consumption]
+bannerImage: "/banners/data-360-credit-meter-2026.webp"
+ogImage: "/banners/data-360-credit-meter-2026-og.jpg"
+---
+
+In August, Salesforce published a help article saying that for four months its billing instrument had counted some Data 360 work that should not have been billable.
+
+The article is called Data 360 Consumption Credits Billing Adjustment (August 2026). It reads like a defect notice: what broke, when it stopped, what was refunded [^1].
+
+I read it twice, because the word doing the work is some.
+
+Between 5 March and 14 July, it says, a billing instrument regression caused some activation-related Data Federation queries to be incorrectly metered as billable consumption [^1]. Salesforce did not say how many orgs that covered, and I could not find a count anywhere on the help site.
+
+If you were in one of those orgs, no page in your own setup would have said so.
+
+**A Data 360 bill is a meter reading, and the meter is software.**
+
+- What broke: some orgs were charged credits they did not owe from 5 March to 14 July 2026, refunded to Digital Wallet by 17 August without anyone asking [^1].
+- What it costs: unification, the step that decides two records describe the same person, bills at 75,000 credits per million rows. A query over a million rows bills at 3 [^4].
+- What to do: find the usage type holding your credits, then activate the Consumption Threshold Alerts flow, which ships as a template that does nothing until someone turns it on [^9].
+
+## What the August note says, and what it leaves out
+
+Data Federation is Data 360 fetching records from a source system at the moment it needs them, rather than copying them in first. Activation is the step that pushes a segment or a profile out to another system.
+
+Put those two terms back in the sentence and the note says something narrow. On some orgs, the meter billed part of the work that fetches records for an activation, and it should not have [^1].
+
+Four dates come out of it. The regression ran from 5 March to 14 July, and the fix began reaching affected orgs on 13 July.
+
+Refunded credits landed on the Data Services or Flex Credits for Data 360 consumption card in Digital Wallet, available by 17 August. Affected orgs did not have to ask for one, and the note sends anyone with questions to their account executive [^1].
+
+Which usage type carried the wrong charge? The note does not say, and neither does it give a count of affected orgs or a size for the overcharge.
+
+That silence is normal in a billing defect notice, and it leaves you with the only question you can answer yourself.
+
+Did this happen to us, and would we have noticed?
+
+Here is the part that costs you an afternoon. The card is not the bill. Digital Wallet updates consumption several times a day, and Salesforce's help says that when the card and the invoice disagree, your monthly statement is the definitive source of truth [^3].
+
+A refund arriving on the card is an adjustment to a running estimate. The corrected number lands on the statement.
+
+I put a question to the note that it does not answer: what would an org have seen on 6 March? A usage type moving in a week when nobody rebuilt a ruleset and nobody changed a schedule.
+
+Watching for that takes a person who opens the Consumption Insights page on a Tuesday with no reason to. Most orgs open it when finance asks a question.
+
+![Five dates in Salesforce's August billing note: the regression, the fix, the disclosure and the refund](</diagrams/data-360-credit-meter-2026/1-billing-adjustment-timeline.png>)
+
+## What a million rows costs, and how to measure your own
+
+The document that decides your bill is a single table. Salesforce publishes it as the Flex Credits rate card, updated on 30 November 2026, and the Data 360 section lists eleven usage types, plus a twelfth whose multiplier reads TBA [^4].
+
+The card also says that usage types, tiers and multipliers may be updated from time to time, so a multiplier you modelled last quarter can be reissued before you defend the budget [^4].
+
+Start with the price of a credit. Data 360 lists Flex Credits at $500 per 100,000, so a credit on your bill costs half a cent [^5]. Every multiplier in the table is applied at that rate.
+
+Prep is 40 credits per million rows processed, so a million prepped rows cost 20 cents. Segmentation is 50, and activation 60. Unstructured processing is 150 credits per megabyte, 75 cents, and intelligent processing is 600, or $3 a megabyte.
+
+Queries are 3 credits per million rows. Then come the two rows with the biggest multipliers. Unification, which is identity resolution, is 75,000 credits per million rows, $375. The real-time pipeline is 250,000 per million combined events, API calls and actions, $1,250 [^4].
+
+Seventy-five thousand is the number to carry into your own arithmetic. A query over a million rows costs 3 credits, so unifying the same million costs 25,000 times as much.
+
+Only the real-time pipeline carries a higher multiplier, and it counts events rather than rows. That gap is not a pricing error. A query looks for what you asked for.
+
+Identity resolution compares records against each other to work out which ones describe the same person. That comparison is the most expensive work in the platform, and it is the line to read first on your own card.
+
+![Cost of a million rows or units by usage type at list price and base tier; unification costs 25,000 times a query](</diagrams/data-360-credit-meter-2026/2-cost-ladder.png>)
+
+A multiplier means nothing without its unit. Unification counts source profiles processed by an identity resolution ruleset, and after a ruleset's first run only new or modified source profiles count [^6].
+
+Prep counts rows by object type. For an external data lake object it counts the rows actually read, which can exceed the number of rows in the object when a transform reads the same object more than once in one run [^6].
+
+Queries count records processed, and how many that is depends on the shape of the query and the size of the objects behind it [^6]. A million rows in this table is not a quantity sitting in storage. It is a count of work, and the same data read twice is two million rows.
+
+If you are still deciding what to ingest, the sequence matters more than the rate, and [Data 360 implementation patterns](/field-notes/data-360-implementation-patterns) covers the order I would choose.
+
+What does that gap look like over a month? Put numbers on it, because the shape of a month is easier to see than a rate.
+
+Suppose your ruleset processes 2 million source profiles on its first run, then 50,000 new or changed profiles a night for thirty nights. Suppose your org also queries 40 million rows and activates 2 million records over the month.
+
+At base multipliers that month consumes 262,740 credits. The first unification run is 150,000 of them, the nightly runs 112,500, queries 120 and activation 120.
+
+At half a cent a credit that is $1,313.70. Unification is 99.9% of the total, which is the shape of almost every Data 360 bill that turns identity resolution on.
+
+![A month of Data 360 credits at list price: the first unification run and thirty nightly runs beside queries and activation](</diagrams/data-360-credit-meter-2026/3-worked-month.png>)
+
+Volume tiers lower the multiplier, and the ladder starts at 300,000 credits for a usage type in the month. Each usage type carries its own ladder that resets on the first day of each calendar month [^4].
+
+Unification drops from 75,000 to 60,000 once that usage type passes 300,000 credits in the month, then to 30,000 past 1.5 million and 15,000 past 12.5 million. Sandboxes get no tiers and bill at 60,000 [^4].
+
+In the example above, unification used 262,500 credits, just under the 300,000 line, so the discount never entered the arithmetic. A month that crosses the line gets cheaper per row from that point on, and the ladder starts again on the first.
+
+There is a second pricing model, and someone in finance will ask about it. Data 360 Profiles costs $240 per 1,000 profiles per year, or $420 for Enterprise Profiles [^5].
+
+On that licence, prep, unification, segmentation, batch activation and batch transforms stop consuming credits, in exchange for limits on transforms, calculated insights and segments [^7].
+
+The billable profile count is larger than the number on your Identity Resolution summary. It is known unified profiles, plus 4% of anonymous profiles, plus records in data lake objects mapped to Profile-category model objects that identity resolution does not use [^7].
+
+Would the Profiles licence be cheaper for you? Run the small comparison first. A thousand profiles unified once on Flex Credits costs 75 credits, 37.5 cents, and once a month for a year it is $4.50. The same thousand profiles on the Profiles licence cost $240 a year.
+
+The Profiles licence also stops meters that the Flex arithmetic leaves running, and it caps work the Flex card does not. Whether it wins is a multiplication, not an opinion: your monthly rows times the multipliers, against your billable profile count times 24 cents.
+
+Two lines at the top of the rate card are easy to skip. Flex Credits must be used before the order end date and there is no rollover [^4]. Flex Credits are also one pool shared with Agentforce, so an agent rollout and a data pipeline draw on the same card [^5].
+
+## Where to see the meter before the invoice
+
+Open Digital Wallet. The Consumption Cards tab holds one card per credit pool, showing credits consumed, credits remaining, the contract behind them and the pricing model [^3].
+
+Digital Wallet and the consumption dashboards behind it are available in Enterprise, Performance and Unlimited editions, so an org on a lower edition sends its pricing and billing questions to its account executive instead [^3][^10].
+
+Click into the Flex Credits card and the Consumption Insights page breaks usage down by usage type and by day, with tables, bar charts and pie charts of consumption by service or resource type [^3].
+
+The Consumption By Type table multiplies your units by the multiplier, and the arithmetic on screen will not always come back exact. Salesforce rounds credits to a whole number and back-calculates the units from the rounded credit figure, while the billing records keep full precision [^8].
+
+Units multiplied by multiplier can miss the credits shown by a few. You do not open a ticket over two credits. You do when a usage type jumps by a third in a quiet week.
+
+Then turn on the alert, because nothing else will stop the spend. Salesforce's Digital Wallet FAQ says plainly that it does not block or throttle a service, does not turn anything off when consumption reaches 100%, and does not stop users from signing in.
+
+You get billed for the overage. The same FAQ points at the one brake: pause Data 360 services when an alert arrives, built as a Flow [^8].
+
+The alert is a Flow template that does nothing until someone activates it [^9]. In Setup, go to Flows, click New Flow and choose Consumption Threshold Alerts.
+
+Out of the box it checks every card with an active entitlement once a day and fires at 50, 70, 80, 85, 90, 95 and 100% of the purchased entitlement, notifying everyone on the System Administrator profile [^9].
+
+If the first warning arrives at half your entitlement, what does that leave you? Change the recipients to a public group or a permission set, and add lower thresholds so a warning lands while the month can still change.
+
+Two checks before you save it. The org's Default Workflow User has to be an active user with a verified email address, and it cannot be the Integration User. The flow also runs only in a production org with Digital Wallet, because the actions it calls are not supported in a sandbox [^9].
+
+Consumption tags give you the breakdown a total cannot. Standard tags attach metadata to each usage event, and the Consumption Insights dashboard built on Data 360 reports and the Consumption Analytics dashboard on Tableau Next slice consumption by usage type, feature and source. Viewing and refreshing both is free [^10].
+
+Custom tags let you define your own categories, such as department or cost centre, and report consumption by them [^11].
+
+Two numbers you find will not agree, and both will be right. The Monthly Usage Summary goes to the billing contact and shows usage for the current contract period.
+
+Setup, Company Information, Usage-Based Entitlements shows amount used since your first contract started, so a renewing org sees a larger total in Setup than in the email. Salesforce's own article tells you to ask your account executive which start date the summary is counting from [^2].
+
+![Four places that show Data 360 consumption, what each answers, and where each answer stops](</diagrams/data-360-credit-meter-2026/4-four-places.png>)
+
+Check which credits you hold before you send any of this to anyone. Orgs that purchased credits before 24 February 2026 consume Data Services credits. Orgs that purchased or renewed after that date can have either Data Services or Flex Credits, and the Data Services card has a rate card of its own [^12].
+
+Digital Wallet names the card you have, and the rate card you read has to match it [^12].
+
+If finance wants the argument settled, the path is the account executive. Salesforce's billing article says questions about billing or pricing cannot be advised on by Data 360 Technical Support teams, and routes them to the account executive [^2].
+
+A case opened on a billing query is the wrong door. A written question to your account executive, with the card and the summary side by side, is the right one.
+
+Three things to do this week, all of them inside your own org:
+
+- Open Digital Wallet (Enterprise, Performance or Unlimited editions), open the Consumption By Type table for the last three closed months, and write down the usage type holding the most credits. Find the week it moved and name what you changed that week.
+- Activate the Consumption Threshold Alerts flow in production. Change the recipients from System Administrators to a group that includes the budget owner, and add a threshold below 50% if a warning at half your entitlement is too late.
+- Send your account executive four questions: which credit type the contract draws on, your contracted rate against the rate card, the start date your Monthly Usage Summary uses, and whether the Profiles licence was priced against your real unification volume.
+
+[^1]: Salesforce Help, "Data 360 Consumption Credits Billing Adjustment (August 2026)," article 005390953, published 12 August 2026. The dates, the billing instrument regression, the fix and the refund. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=005390953&language=en_US&type=1)
+[^2]: Salesforce Help, "Data 360: Billing and Pricing Questions," article 000983244, published 12 November 2025. Technical Support cannot advise on billing; the Monthly Usage Summary and the Usage-Based Entitlements page count from different start dates. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=000983244&language=en_US&type=1)
+[^3]: Salesforce Help, "Monitor Usage for Consumption-Based Products in Digital Wallet." The consumption cards, the Consumption Insights page, and the monthly statement as the definitive source of truth. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.wallet_monitor_usage.htm&language=en_US&type=5)
+[^4]: Salesforce, "Flex Credits Rate Card," updated 30 November 2026. The Data 360 multipliers, the volume tiers, the sandbox rates, the no-rollover term and the notice that multipliers may change. [salesforce.com](https://www.salesforce.com/en-us/wp-content/uploads/sites/4/assets/pdf/agentforce/Flex-Credits-Rate-Card-11.3.2026.pdf)
+[^5]: Salesforce, "Data 360 Pricing." Flex Credits at $500 per 100,000, Profiles at $240 and Enterprise Profiles at $420 per 1,000 profiles per year, free batch ingestion, a shared Flex Credits pool with Agentforce. [salesforce.com](https://www.salesforce.com/data/pricing/)
+[^6]: Salesforce Help, "Flex Credits Billable Usage Types for Data 360." What each usage type counts, including source profiles for unification and rows read for an external data lake object. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=data.c360_a_flex_credits_for_data360.htm&language=en_US)
+[^7]: Salesforce Help, "Data 360 Profiles License Billing Considerations." The usage types that stop consuming credits, the 4% of anonymous profiles in the billable count, and the limits on transforms, calculated insights and segments. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=data.c360_a_d360_profile_billing_considerations.htm&language=en_US)
+[^8]: Salesforce Help, "FAQ: Digital Wallet Credits and Entitlements." Rounding between units and credits, no blocking or throttling at 100%, overage billing, and pausing Data 360 services on an alert. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.wallet_faq_entitlements.htm&language=en_US)
+[^9]: Salesforce Help, "Configure and Activate the Consumption Threshold Alerts Flow." The flow template, its default thresholds, the System Administrator recipients, the production-only restriction and the Default Workflow User check. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.wallet_consumption_alerts_create.htm&language=en_US)
+[^10]: Salesforce Help, "Get Actionable Insights with Standard Consumption Tags." The Consumption Insights and Consumption Analytics dashboards and the note that viewing and refreshing their data costs nothing. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.wallet_usage_tags_overview.htm&language=en_US)
+[^11]: Salesforce Help, "Manage and Report on Business-Specific Custom Tags." Creating your own consumption categories. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=xcloud.wallet_custom_tags_intro.htm&language=en_US)
+[^12]: Salesforce Help, "Data Services Billable Usage Types for Data 360." The 24 February 2026 cutoff between Data Services credits and Flex Credits, and the separate Data Services rate card. [help.salesforce.com](https://help.salesforce.com/s/articleView?id=sf.c360_a_data_usage_types.htm&language=en_US)
