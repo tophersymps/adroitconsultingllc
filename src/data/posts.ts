@@ -2,6 +2,31 @@ import { BlogPost } from "./types";
 
 export const posts: BlogPost[] = [
   {
+    "slug": "state-of-the-stack-january-2027",
+    "title": "What Stops Working in January and February",
+    "excerpt": "Three frontier launches shipped at unchanged prices. The same month set end dates for five Salesforce logins, several model IDs and one bundler.",
+    "category": "AI & Consulting",
+    "categoryColor": "ai",
+    "categoryGradient": "from-amber to-amber-dark",
+    "date": "January 01, 2027",
+    "author": "Adroit Consulting",
+    "authorInitials": "AC",
+    "readTime": "13 min read",
+    "featured": false,
+    "tags": [
+      "AI Agents",
+      "Salesforce",
+      "DevOps",
+      "Next.js",
+      "Design Systems",
+      "Project Management",
+      "AI Infrastructure"
+    ],
+    "bannerImage": "/banners/state-of-the-stack-january-2027.webp",
+    "ogImage": "/banners/state-of-the-stack-january-2027-og.jpg",
+    "status": "published"
+  },
+  {
     "slug": "data-360-credit-meter-2026",
     "title": "Some Data 360 Bills Were Wrong for Four Months",
     "excerpt": "Salesforce counted some Data 360 credits wrong for four months in 2026. A bill is a row meter with eleven readings, and the big one costs 25,000 times a query.",
