@@ -5,6 +5,7 @@ import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import { buildMetadata } from "@/lib/seo";
 import { posts } from "@/data/posts";
+import { categoryHref } from "@/lib/field-notes-topics";
 
 export const metadata: Metadata = buildMetadata({
   title: "Categories | Field Notes",
@@ -89,10 +90,13 @@ const categoryDefs = [
   },
 ];
 
-// Derive post counts from actual data
+// Derive post counts from actual data, and the card's link target: a category
+// with posts links to its prerendered topic route, an empty one to the hub's
+// legacy ?category= filter (it has no topic page).
 const categories = categoryDefs.map((cat) => ({
   ...cat,
   postCount: posts.filter((p) => p.categoryColor === cat.key).length,
+  href: categoryHref(cat.key, posts),
 }));
 
 export default function CategoriesPage() {
@@ -128,7 +132,7 @@ export default function CategoriesPage() {
             {categories.map((cat) => (
               <Link
                 key={cat.key}
-                href={`/field-notes?category=${cat.key}`}
+                href={cat.href}
                 className={`group relative rounded-xl overflow-hidden border border-gray-200 bg-white shadow-card hover:-translate-y-1 ${cat.glow} transition-all duration-300 cursor-pointer no-underline block`}
               >
                 {/* Photographic band */}
