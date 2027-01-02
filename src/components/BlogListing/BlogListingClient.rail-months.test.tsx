@@ -285,12 +285,11 @@ describe("three-up featured rail (AC-1)", () => {
 });
 
 describe("rail visibility on filtered views (AC-2)", () => {
-  it("hides the rail when a category pill is selected and returns its posts to the grid", async () => {
-    const user = userEvent.setup();
+  it("hides the rail on a filtered view and returns the rail posts to the grid", () => {
+    // Category views are their own topic routes now (UX pass part 5); the
+    // legacy ?category= deep link still filters client-side, same as before.
+    window.history.replaceState({}, "", "/field-notes?category=sf");
     renderListing();
-    expect(railEl()).not.toBeNull();
-
-    await user.click(screen.getByRole("button", { name: /^Salesforce/ }));
     expect(railEl()).toBeNull();
     // 11 Salesforce posts all join the grid, including post-1 (was in the rail).
     expect(gridHrefs()[0]).toBe("/field-notes/post-1");
@@ -337,8 +336,8 @@ describe("rail visibility on filtered views (AC-2)", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /^Salesforce/ }),
-      ).toHaveAttribute("aria-pressed", "true"),
+        screen.getByRole("link", { name: /^Salesforce/ }),
+      ).toHaveAttribute("aria-current", "true"),
     );
     expect(railEl()).toBeNull();
   });
@@ -426,16 +425,14 @@ describe("new since your last visit (AC-3, AC-4)", () => {
     expect(newSinceEl()).not.toBeNull();
   });
 
-  it("hides the row on filtered views", async () => {
+  it("hides the row on filtered views", () => {
     window.localStorage.setItem(
       LAST_VISIT_KEY,
       JSON.stringify(new Date(2026, 11, 30, 12, 0, 0).getTime()),
     );
-    const user = userEvent.setup();
+    // Legacy ?category= deep link (pills navigate to topic routes now).
+    window.history.replaceState({}, "", "/field-notes?category=sf");
     renderListing();
-    expect(newSinceEl()).not.toBeNull();
-
-    await user.click(screen.getByRole("button", { name: /^Salesforce/ }));
     expect(newSinceEl()).toBeNull();
   });
 
@@ -460,8 +457,8 @@ describe("new since your last visit (AC-3, AC-4)", () => {
       });
       await waitFor(() =>
         expect(
-          within(container).getByRole("button", { name: /^Salesforce/ }),
-        ).toHaveAttribute("aria-pressed", "true"),
+          within(container).getByRole("link", { name: /^Salesforce/ }),
+        ).toHaveAttribute("aria-current", "true"),
       );
       await new Promise((r) => setTimeout(r, 30));
 

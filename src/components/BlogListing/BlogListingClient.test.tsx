@@ -120,24 +120,41 @@ describe("BlogListingClient (t_f7e84aca)", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides the featured hero outside the All Posts view", async () => {
-    const user = userEvent.setup();
+  it("hides the featured hero outside the All Posts view", () => {
+    // Category views are their own topic routes now (UX pass part 5); the
+    // legacy ?category= deep link still filters client-side, so this render is
+    // what such a link (or a topic page) shows.
+    window.history.replaceState({}, "", "/field-notes?category=pm");
     renderListing();
-    expect(
-      screen.getByRole("link", { name: /Featured headline post/i }),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /Project Management/i }));
-    // Featured post is ai-category, so selecting pm removes it entirely.
+    // Featured post is ai-category, so the pm view must not show it.
     expect(
       screen.queryByRole("link", { name: /Featured headline post/i }),
     ).toBeNull();
   });
 
-  it("filters cards by category via the pills", async () => {
-    const user = userEvent.setup();
+  it("links every category pill to its prerendered topic route", () => {
     renderListing();
-    await user.click(screen.getByRole("button", { name: /React & Web Dev/i }));
+    const expected: [RegExp, string][] = [
+      [/^Salesforce/, "/field-notes/topics/salesforce"],
+      [/^React & Web Dev/, "/field-notes/topics/react-web-dev"],
+      [/^AI & Consulting/, "/field-notes/topics/ai-consulting"],
+      [/^Marketing/, "/field-notes/topics/marketing"],
+      [/^UI\/UX/, "/field-notes/topics/ui-ux"],
+      [/^Project Management/, "/field-notes/topics/project-management"],
+    ];
+    for (const [name, href] of expected) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
+    // "All Posts" is the one pill that still filters in place on the hub.
+    expect(screen.getByRole("button", { name: /All Posts/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("filters cards by category from a ?category= deep link and marks its pill", () => {
+    window.history.replaceState({}, "", "/field-notes?category=react");
+    renderListing();
     const links = cardLinks();
     expect(links.length).toBeGreaterThan(0);
     expect(links.length).toBeLessThan(8);
@@ -145,6 +162,9 @@ describe("BlogListingClient (t_f7e84aca)", () => {
     for (const link of links) {
       expect((link as HTMLAnchorElement).getAttribute("href")).toMatch(/^\/field-notes\/post-\d+$/);
     }
+    const pill = screen.getByRole("link", { name: /React & Web Dev/i });
+    expect(pill).toHaveAttribute("href", "/field-notes/topics/react-web-dev");
+    expect(pill).toHaveAttribute("aria-current", "true");
   });
 
   it("shows pagination controls when more than one page exists", () => {
@@ -165,22 +185,22 @@ describe("BlogListingClient (t_f7e84aca)", () => {
     );
   });
 
-  it("initializes the active category from the threaded searchParams prop", async () => {
-    const user = userEvent.setup();
+  it("initializes the active category from the threaded searchParams prop", () => {
     // Select "React & Web Dev" deep-link; featured hero (ai) must be absent.
     renderListing({ category: "react" });
     expect(
       screen.queryByRole("link", { name: /Featured headline post/i }),
     ).toBeNull();
-    expect(screen.getByRole("button", { name: /React & Web Dev/i })).toHaveAttribute(
+    expect(
+      screen.getByRole("link", { name: /React & Web Dev/i }),
+    ).toHaveAttribute("aria-current", "true");
+    // A non-matching category pill is not marked, and "All Posts" is off.
+    expect(
+      screen.getByRole("link", { name: /Salesforce/i }),
+    ).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: /All Posts/i })).toHaveAttribute(
       "aria-pressed",
-      "true",
-    );
-    // Category still switches interactively from a deep-linked start.
-    await user.click(screen.getByRole("button", { name: /Salesforce/i }));
-    expect(screen.getByRole("button", { name: /Salesforce/i })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+      "false",
     );
   });
 
@@ -225,8 +245,8 @@ describe("BlogListingClient — URL-driven filters (t_dc2f7d85)", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: /React & Web Dev/i }),
-      ).toHaveAttribute("aria-pressed", "true"),
+        screen.getByRole("link", { name: /React & Web Dev/i }),
+      ).toHaveAttribute("aria-current", "true"),
     );
     // Featured post is ai-category, so the react view must not show it.
     expect(
@@ -252,12 +272,10 @@ describe("BlogListingClient — URL-driven filters (t_dc2f7d85)", () => {
 
   it("writes filters into one accumulating query string", async () => {
     const user = userEvent.setup();
+    // Start on a legacy ?category= deep link (pills navigate to topic routes
+    // now, so ?category= only ever originates from an old link).
+    window.history.replaceState({}, "", "/field-notes?category=sf");
     renderListing();
-
-    await user.click(screen.getByRole("button", { name: /Salesforce/i }));
-    expect(replaceMock).toHaveBeenLastCalledWith("/field-notes?category=sf", {
-      scroll: false,
-    });
 
     await user.click(screen.getByRole("button", { name: "Oldest" }));
     expect(replaceMock).toHaveBeenLastCalledWith(

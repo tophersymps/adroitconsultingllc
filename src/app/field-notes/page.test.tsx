@@ -91,7 +91,9 @@ describe("/field-notes — unfiltered first page is in the initial HTML", () => 
     const out = await html();
     // One link per card in the initial HTML: 3 in the featured rail (the 3
     // newest posts) plus 8/page in the paginated grid below (UX pass part 3).
-    const cardLinks = out.match(/href="\/field-notes\//g) ?? [];
+    // Category pills now link to /field-notes/topics/<slug> (part 5), so the
+    // article `/field-notes/<slug>` pattern excludes the topics segment.
+    const cardLinks = out.match(/href="\/field-notes\/(?!topics\/)/g) ?? [];
     expect(cardLinks).toHaveLength(11);
   });
 

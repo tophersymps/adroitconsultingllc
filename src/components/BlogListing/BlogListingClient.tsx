@@ -25,12 +25,24 @@
  * client-side rendering and drop the first page of cards from the initial HTML —
  * the exact CWV regression B-08 fixed.
  *
- * This component owns the interactive state (category pills, read filter, sort
- * toggle, in-page search, pagination) and writes `?category=` / `?read=` /
- * `?sort=` / `?q=` back to the URL via `router.replace` so filter choices stay
- * shareable and survive refresh. The search box is in-page and posts only: it
- * filters the listing below, never the tools/blueprints/lessons in the header
- * SearchOverlay.
+ * This component owns the interactive state (read filter, sort toggle, in-page
+ * search, pagination) and writes `?read=` / `?sort=` / `?q=` back to the URL
+ * via `router.replace` so filter choices stay shareable and survive refresh.
+ * The search box is in-page and posts only: it filters the listing below, never
+ * the tools/blueprints/lessons in the header SearchOverlay.
+ *
+ * t_a2c765bb (UX pass part 5, option 6a): the category pills are now LINKS to
+ * the prerendered topic routes (/field-notes/topics/<slug>), so a category view
+ * is a real crawlable URL that renders filtered on the server. Two modes:
+ *
+ *   - hub  (no `topic` prop): pills link out to the topic routes; the legacy
+ *     `?category=<key>` deep link still filters client-side for back-compat and
+ *     the island repoints <link rel="canonical"> at the topic route so the old
+ *     URL consolidates instead of competing with it.
+ *   - topic (`topic` prop, /field-notes/topics/[category]): the listing is
+ *     locked to one category, the hero is the topic's own h1 + description,
+ *     and the hub-only furniture (featured rail, new-since strip, continue
+ *     reading, last-visit write) stays off.
  */
 import {
   useCallback,
@@ -69,15 +81,29 @@ import BlogReadProgress from "@/components/Progress/BlogReadProgress";
 import BookmarkButton from "@/components/Bookmarks/BookmarkButton";
 import { useProgressSummary } from "@/lib/hooks/useProgressSummary";
 import { useAuth } from "@/lib/hooks/useAuth";
+import {
+  ALL_POSTS_KEY,
+  ALL_POSTS_LABEL,
+  FIELD_NOTES_HUB_PATH,
+  FIELD_NOTES_TOPICS,
+  topicByKey,
+  topicPath,
+  type FieldNotesTopic,
+} from "@/lib/field-notes-topics";
+import { siteConfig } from "@/lib/seo";
 
-const categories = [
-  { key: "all", label: "All Posts" },
-  { key: "sf", label: "Salesforce" },
-  { key: "react", label: "React & Web Dev" },
-  { key: "ai", label: "AI & Consulting" },
-  { key: "mkt", label: "Marketing" },
-  { key: "ux", label: "UI/UX" },
-  { key: "pm", label: "Project Management" },
+/**
+ * Pill list: "All Posts" plus one entry per topic in the shared registry, so
+ * the pill label, the topic route slug and the sitemap entry can never drift.
+ * `slug` is null for "All Posts".
+ */
+const categories: { key: string; label: string; slug: string | null }[] = [
+  { key: ALL_POSTS_KEY, label: ALL_POSTS_LABEL, slug: null },
+  ...FIELD_NOTES_TOPICS.map((topic) => ({
+    key: topic.key as string,
+    label: topic.label,
+    slug: topic.slug as string | null,
+  })),
 ];
 
 /** The server-threaded page `searchParams` shape (values may be repeated). */
@@ -291,11 +317,19 @@ interface BlogListingClientProps {
    * here. Once the URL carries params they win.
    */
   searchParams?: SearchParams;
+  /**
+   * Topic landing-page mode (UX pass part 5). Locks the listing to this
+   * category, renders the topic's own h1 + description instead of the hub hero
+   * and makes the category pills links between topic routes. Absent = the
+   * /field-notes hub.
+   */
+  topic?: FieldNotesTopic;
 }
 
 function BlogListingContent({
   posts,
   searchParams: seed = {},
+  topic,
 }: BlogListingClientProps) {
   const router = useRouter();
 
@@ -306,10 +340,11 @@ function BlogListingContent({
   );
   const params = urlSearch ? fromSearchParams(new URLSearchParams(urlSearch)) : seed;
 
-  const categoryParam = getParam(params, "category") || "all";
+  // A topic route IS the category filter, so its URL never carries ?category=.
+  const categoryParam = topic ? topic.key : getParam(params, "category") || ALL_POSTS_KEY;
   const urlCategory = categories.some((c) => c.key === categoryParam)
     ? categoryParam
-    : "all";
+    : ALL_POSTS_KEY;
   // Read filter from ?read=all|unread|read|saved (design brief §4.2)
   const readParam = getParam(params, "read");
   const urlRead: ReadFilterValue =
@@ -331,9 +366,44 @@ function BlogListingContent({
     sort?: SortOrder;
   }>({});
 
-  const activeCategory = clicked.category ?? urlCategory;
+  const activeCategory = topic ? topic.key : (clicked.category ?? urlCategory);
   const readFilter = clicked.read ?? urlRead;
   const sortOrder = clicked.sort ?? urlSort;
+
+  // Published-post count per category pill. A category with zero posts has no
+  // pill: a 0-count pill looks like a filter that does something and only
+  // produces the empty state when clicked.
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const post of posts) {
+      counts.set(post.categoryColor, (counts.get(post.categoryColor) ?? 0) + 1);
+    }
+    return counts;
+  }, [posts]);
+
+  /**
+   * Back-compat canonical (UX pass part 5). Old links carry the category as a
+   * query param (/field-notes?category=sf). The client-side filter below keeps
+   * them working, and this repoints <link rel="canonical"> at the category's
+   * topic route so crawlers consolidate the two URLs instead of indexing a
+   * filtered copy of the hub. Only a category that actually has a topic route
+   * (at least one post, see topicsWithPosts) is pointed at — the empty category
+   * has no page. /field-notes is prerendered, so the query string is only
+   * visible to the client and this effect is the one place it can react.
+   */
+  const legacyCategoryTopic =
+    !topic && activeCategory !== ALL_POSTS_KEY && (categoryCounts.get(activeCategory) ?? 0) > 0
+      ? topicByKey(activeCategory)
+      : undefined;
+  useEffect(() => {
+    if (topic || typeof document === "undefined") return;
+    const link = document.querySelector('link[rel="canonical"]');
+    if (!link) return;
+    const href = legacyCategoryTopic
+      ? `${siteConfig.url}${topicPath(legacyCategoryTopic.slug)}`
+      : `${siteConfig.url}${FIELD_NOTES_HUB_PATH}`;
+    if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+  }, [topic, legacyCategoryTopic]);
 
   /**
    * Typed search. `null` means "follow the URL", the same convention as
@@ -360,17 +430,6 @@ function BlogListingContent({
     if (searchActive && !postMatchesQuery(post, settledQuery)) return false;
     return true;
   });
-
-  // Published-post count per category pill. A category with zero posts has no
-  // pill: a 0-count pill looks like a filter that does something and only
-  // produces the empty state when clicked.
-  const categoryCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const post of posts) {
-      counts.set(post.categoryColor, (counts.get(post.categoryColor) ?? 0) + 1);
-    }
-    return counts;
-  }, [posts]);
 
   // Canonical read keys for the visible category set (cheap — ≤13 posts)
   const readKeys = filtered.map((post) => `blog/${post.slug}`);
@@ -469,32 +528,43 @@ function BlogListingContent({
 
   /**
    * The query string the currently-visible view corresponds to. Every filter,
-   * including a non-empty query, accumulates so the URL stays shareable.
+   * including a non-empty query, accumulates so the URL stays shareable. A
+   * topic route IS the category, so it never writes ?category=.
    */
   const visibleParams = useCallback((): SearchParams => {
     let p: SearchParams = {};
-    if (activeCategory !== "all") p = withParam(p, "category", activeCategory);
+    if (!topic && activeCategory !== ALL_POSTS_KEY) {
+      p = withParam(p, "category", activeCategory);
+    }
     if (readFilter !== "all") p = withParam(p, "read", readFilter);
     if (sortOrder !== "newest") p = withParam(p, "sort", sortOrder);
     if (settledQuery) p = withParam(p, "q", settledQuery);
     return p;
-  }, [activeCategory, readFilter, sortOrder, settledQuery]);
+  }, [topic, activeCategory, readFilter, sortOrder, settledQuery]);
+
+  /** The route the filters rewrite: the hub, or this topic page. */
+  const basePath = topic ? topicPath(topic.slug) : FIELD_NOTES_HUB_PATH;
 
   /** Rewrite the URL the filters produce, so the view stays shareable. */
   const commitParams = useCallback(
     (next: SearchParams) => {
       const qs = toSearchParams(next).toString();
-      router.replace(qs ? `/field-notes?${qs}` : "/field-notes", {
+      router.replace(qs ? `${basePath}?${qs}` : basePath, {
         scroll: false,
       });
     },
-    [router],
+    [router, basePath],
   );
 
+  /**
+   * Only the hub's "All Posts" pill still filters in place: it clears a legacy
+   * ?category= param on the same route. Category pills are links to the topic
+   * routes now.
+   */
   function handleCategoryClick(key: string) {
     setClicked((prev) => ({ ...prev, category: key }));
     setCurrentPage(1);
-    commitParams(withParam(visibleParams(), "category", key === "all" ? null : key));
+    commitParams(withParam(visibleParams(), "category", key === ALL_POSTS_KEY ? null : key));
   }
 
   function handleReadFilterChange(value: ReadFilterValue) {
@@ -592,16 +662,28 @@ function BlogListingContent({
             and now sits in the site footer (the head carries the autodiscovery
             link instead). */}
         <div className="max-w-[1120px] mx-auto px-6 pt-5 sm:pt-14 pb-0 relative hero-fade-in">
+          {/* Topic pages (UX pass part 5): a back link to the hub, the topic's
+              own h1 and its category description. The hub's featured rail and
+              visit furniture never render here. */}
+          {topic && (
+            <Link
+              href={FIELD_NOTES_HUB_PATH}
+              className="flex w-fit items-center gap-1.5 text-gray-500 text-xs font-medium no-underline mb-3 hover:text-navy dark:text-[var(--ink-muted)] dark:hover:text-[var(--ink-primary)] transition-colors duration-150"
+            >
+              &larr; All Field Notes
+            </Link>
+          )}
           <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold text-red uppercase tracking-[0.08em] mb-2.5 sm:mb-[14px]">
             <span className="w-1.5 h-1.5 rounded-full bg-red" />
-            Adroit Consulting &mdash; Field Notes
+            {topic ? "Field Notes" : "Adroit Consulting — Field Notes"}
           </div>
           <h1 className="text-[clamp(2.25rem,5vw,3rem)] font-extrabold text-navy tracking-[-0.03em] leading-[1.05] mb-1.5 sm:mb-3 bg-gradient-to-r from-navy to-navy-light dark:from-slate-100 dark:to-slate-300 bg-clip-text text-transparent">
-            Field Notes
+            {topic ? topic.label : "Field Notes"}
           </h1>
           <p className="text-[1.0625rem] text-gray-500 max-w-[560px] leading-relaxed">
-            Insights on Salesforce, React, AI, and digital transformation to
-            help your business scale smarter.
+            {topic
+              ? topic.description
+              : "Insights on Salesforce, React, AI, and digital transformation to help your business scale smarter."}
           </p>
 
           {/* Hub search + Category Pills + Read Filter + Sort. The search box
@@ -616,33 +698,60 @@ function BlogListingContent({
             <div className="flex flex-wrap gap-2">
               {categories.map((cat) => {
                 const count =
-                  cat.key === "all"
+                  cat.key === ALL_POSTS_KEY
                     ? posts.length
                     : (categoryCounts.get(cat.key) ?? 0);
                 if (count === 0) return null;
                 const active = activeCategory === cat.key;
-                return (
-                  <button
-                    key={cat.key}
-                    onClick={() => handleCategoryClick(cat.key)}
-                    aria-pressed={active}
-                    className={`group inline-flex items-center gap-1.5 pl-4 pr-1.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer no-underline transition-all duration-150 active:scale-[0.98] ${
+                const pillClass = `group inline-flex items-center gap-1.5 pl-4 pr-1.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer no-underline transition-all duration-150 active:scale-[0.98] ${
+                  active
+                    ? "bg-navy text-white shadow-md shadow-navy/20"
+                    : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50 hover:border-gray-300 hover:-translate-y-px dark:bg-[var(--surface-card)] dark:text-[var(--ink-body)] dark:border-[var(--border-default)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:border-[var(--border-strong)]"
+                }`;
+                const badge = (
+                  <span
+                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full font-mono text-[10.5px] font-bold tabular-nums transition-colors duration-150 ${
                       active
-                        ? "bg-navy text-white shadow-md shadow-navy/20"
-                        : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50 hover:border-gray-300 hover:-translate-y-px dark:bg-[var(--surface-card)] dark:text-[var(--ink-body)] dark:border-[var(--border-default)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:border-[var(--border-strong)]"
+                        ? "bg-white/15 text-white"
+                        : "bg-gray-100 text-gray-600 group-hover:bg-gray-200 group-hover:text-gray-700 dark:bg-[var(--surface-sunken)] dark:text-[var(--ink-muted)] dark:group-hover:bg-[var(--surface-sunken)] dark:group-hover:text-[var(--ink-body)]"
                     }`}
                   >
-                    {cat.label}
-                    <span
-                      className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full font-mono text-[10.5px] font-bold tabular-nums transition-colors duration-150 ${
-                        active
-                          ? "bg-white/15 text-white"
-                          : "bg-gray-100 text-gray-600 group-hover:bg-gray-200 group-hover:text-gray-700 dark:bg-[var(--surface-sunken)] dark:text-[var(--ink-muted)] dark:group-hover:bg-[var(--surface-sunken)] dark:group-hover:text-[var(--ink-body)]"
-                      }`}
+                    {count}
+                  </span>
+                );
+
+                // On the hub, "All Posts" is the one pill that still filters in
+                // place: it clears a legacy ?category= param on the same route.
+                if (cat.key === ALL_POSTS_KEY && !topic) {
+                  return (
+                    <button
+                      key={cat.key}
+                      type="button"
+                      onClick={() => handleCategoryClick(ALL_POSTS_KEY)}
+                      aria-pressed={active}
+                      className={pillClass}
                     >
-                      {count}
-                    </span>
-                  </button>
+                      {cat.label}
+                      {badge}
+                    </button>
+                  );
+                }
+
+                // Every category pill is a real link to its prerendered topic
+                // route (UX pass part 5). On a topic page the active pill is
+                // aria-current="page"; on the hub a back-compat ?category=
+                // deep link marks its pill aria-current="true".
+                const href = cat.slug ? topicPath(cat.slug) : FIELD_NOTES_HUB_PATH;
+                return (
+                  <Link
+                    key={cat.key}
+                    href={href}
+                    aria-current={active ? (topic ? "page" : "true") : undefined}
+                    className={pillClass}
+                  >
+                    {cat.label}
+                    {badge}
+                  </Link>
                 );
               })}
             </div>
@@ -667,7 +776,7 @@ function BlogListingContent({
                     Progress is saved on this device.{" "}
                   </span>
                   <Link
-                    href="/login?next=/field-notes"
+                    href={`/login?next=${basePath}`}
                     className="text-navy dark:text-[var(--ink-primary)] underline underline-offset-2 decoration-red/40 hover:decoration-red transition-colors duration-150"
                   >
                     Sign in to sync
@@ -891,6 +1000,9 @@ function BlogListingContent({
 export default function BlogListingClient({
   posts,
   searchParams,
+  topic,
 }: BlogListingClientProps) {
-  return <BlogListingContent posts={posts} searchParams={searchParams} />;
+  return (
+    <BlogListingContent posts={posts} searchParams={searchParams} topic={topic} />
+  );
 }

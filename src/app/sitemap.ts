@@ -5,6 +5,7 @@ import { getCertExam, getKnowledgeChecks } from "@/lib/quiz";
 import { getCramSheet } from "@/lib/cram-sheets";
 import { getAllTags } from "@/lib/tags";
 import { siteConfig } from "@/lib/seo";
+import { topicLastModified, topicPath, topicsWithPosts } from "@/lib/field-notes-topics";
 import { BLUEPRINTS } from "@/lib/blueprints";
 import { getSiteFeatures } from "@/lib/feature-flags-server";
 import {
@@ -129,6 +130,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
+  // Field Notes topic landing pages (UX pass part 5): one entry per category
+  // that has posts — the exact set /field-notes/topics/[category] prerenders
+  // (and the route 404s for anything else, so an empty category is never
+  // submitted). lastmod is the newest post in that category, the same rule the
+  // per-post entries above follow.
+  const topicPages: MetadataRoute.Sitemap = topicsWithPosts(posts).map((topic) => {
+    const newest = topicLastModified(posts, topic.key);
+    return {
+      url: `${siteConfig.url}${topicPath(topic.slug)}`,
+      ...(newest ? { lastModified: new Date(newest) } : {}),
+      changeFrequency: "weekly" as const,
+      priority: 0.7,
+    };
+  });
+
   // Tag pages — B-15: emit ONLY tags with >=3 posts (176 one-post thin tag
   // pages dilute crawl budget). Tags have no natural publish date, so lastmod
   // is omitted; /tags remains the full "browse all" disclosure.
@@ -195,6 +211,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     ...staticPages,
     ...blogPages,
+    ...topicPages,
     ...tagPages,
     ...learnHubPages,
     ...learnLessonPages,
