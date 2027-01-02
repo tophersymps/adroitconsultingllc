@@ -87,12 +87,12 @@ describe("/field-notes — unfiltered first page is in the initial HTML", () => 
     expect(out).toContain(`href="/field-notes/${featured!.slug}"`);
   });
 
-  it("renders the first 8 post cards alongside the featured hero", async () => {
+  it("renders the three-up featured rail and the first 8 grid cards", async () => {
     const out = await html();
-    // One link per card (PostCard / FeaturedPost) in the 2-column grid: featured
-    // + 8/page, i.e. the pagination contract the island renders server-side.
+    // One link per card in the initial HTML: 3 in the featured rail (the 3
+    // newest posts) plus 8/page in the paginated grid below (UX pass part 3).
     const cardLinks = out.match(/href="\/field-notes\//g) ?? [];
-    expect(cardLinks).toHaveLength(9);
+    expect(cardLinks).toHaveLength(11);
   });
 
   it("does not emit the Suspense/CSR fallback that useSearchParams() would force", async () => {

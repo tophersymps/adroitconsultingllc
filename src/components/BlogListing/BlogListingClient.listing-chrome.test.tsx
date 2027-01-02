@@ -91,7 +91,7 @@ function renderListing(
   return render(<BlogListingClient posts={posts} searchParams={searchParams} />);
 }
 
-const posts: BlogPost[] = Array.from({ length: 9 }, (_, i) => makePost(i + 1));
+const posts: BlogPost[] = Array.from({ length: 12 }, (_, i) => makePost(i + 1));
 
 const SIGNIN_KEY = "adroit:field-notes:signin-prompt-dismissed";
 
@@ -367,14 +367,15 @@ describe("bookmark button on hub cards (AC-4)", () => {
   it("renders a bookmark button next to the read circle, named with the post title", () => {
     renderListing(posts);
 
+    // post-4 is the newest GRID card: the 3 newest posts live in the rail.
     const bookmark = screen.getByRole("button", {
-      name: "Save for review: Post title 1",
+      name: "Save for review: Post title 4",
     });
     expect(bookmark).toHaveAttribute("aria-pressed", "false");
     expect(bookmark).toHaveAttribute("type", "button");
 
     const read = screen.getByRole("button", {
-      name: "Mark as read: Post title 1",
+      name: "Mark as read: Post title 4",
     });
     expect(bookmark.parentElement).toBe(read.parentElement);
 
@@ -396,28 +397,28 @@ describe("bookmark button on hub cards (AC-4)", () => {
     ).toHaveTextContent("Saved0");
 
     await user.click(
-      screen.getByRole("button", { name: "Save for review: Post title 1" }),
+      screen.getByRole("button", { name: "Save for review: Post title 4" }),
     );
 
     expect(
       within(readGroup).getByRole("button", { name: /^Saved/ }),
     ).toHaveTextContent("Saved1");
     expect(
-      screen.getByRole("button", { name: "Saved for review: Post title 1" }),
+      screen.getByRole("button", { name: "Saved for review: Post title 4" }),
     ).toHaveAttribute("aria-pressed", "true");
 
     const saved = getBookmarksSnapshot();
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({
-      id: "blog/post-1",
+      id: "blog/post-4",
       kind: "post",
-      href: "/field-notes/post-1",
-      title: "Post title 1",
+      href: "/field-notes/post-4",
+      title: "Post title 4",
     });
 
     // Toggling back clears the count again (no reload, no extra state).
     await user.click(
-      screen.getByRole("button", { name: "Saved for review: Post title 1" }),
+      screen.getByRole("button", { name: "Saved for review: Post title 4" }),
     );
     expect(
       within(readGroup).getByRole("button", { name: /^Saved/ }),
@@ -429,13 +430,13 @@ describe("bookmark button on hub cards (AC-4)", () => {
     renderListing(posts);
 
     const bookmark = screen.getByRole("button", {
-      name: "Save for review: Post title 2",
+      name: "Save for review: Post title 4",
     });
     bookmark.focus();
     expect(bookmark).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(
-      screen.getByRole("button", { name: "Saved for review: Post title 2" }),
+      screen.getByRole("button", { name: "Saved for review: Post title 4" }),
     ).toHaveAttribute("aria-pressed", "true");
   });
 });

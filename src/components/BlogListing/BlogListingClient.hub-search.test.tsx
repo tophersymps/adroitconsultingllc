@@ -534,9 +534,10 @@ describe("card tag chips (AC-5)", () => {
 
   it("links each chip to the same slug the /tags index builds", () => {
     renderListing();
-    const chip = screen.getByRole("link", { name: "Tag: Next.js" });
-    expect(chip).toHaveAttribute("href", `/tags/${tagSlug("Next.js")}`);
-    expect(chip).toHaveAttribute("href", "/tags/next-js");
+    // Grid cards carry the chips; the 3 newest posts sit in the rail above.
+    const chip = screen.getByRole("link", { name: "Tag: Design Systems" });
+    expect(chip).toHaveAttribute("href", `/tags/${tagSlug("Design Systems")}`);
+    expect(chip).toHaveAttribute("href", "/tags/design-systems");
     // Every slug the index emits equals the helper's output.
     for (const t of getAllTags()) {
       expect(t.slug).toBe(tagSlug(t.tag));
@@ -566,17 +567,17 @@ describe("card tag chips (AC-5)", () => {
 
   it("renders the same no-nested-anchor markup on the server", () => {
     const html = renderToString(<BlogListingClient posts={posts} />);
-    expect(html).toContain('href="/tags/next-js"');
+    expect(html).toContain('href="/tags/design-systems"');
     // An anchor opened inside another anchor would show as nested <a in the
     // server string; the chips are rendered after the card link closes.
-    const cardAnchor = /<a[^>]*href="\/field-notes\/flow-faults"[\s\S]*?<\/a>/;
+    const cardAnchor = /<a[^>]*href="\/field-notes\/design-tokens"[\s\S]*?<\/a>/;
     const match = html.match(cardAnchor);
     expect(match).not.toBeNull();
     expect((match as RegExpMatchArray)[0].match(/<a[\s>]/g)).toHaveLength(1);
     // The chip for that same card sits outside its anchor.
-    const flowTag = html.indexOf('href="/tags/flow"');
-    const cardEnd = html.indexOf("</a>", html.indexOf('href="/field-notes/flow-faults"'));
-    expect(flowTag).toBeGreaterThan(cardEnd);
+    const cardTag = html.indexOf('href="/tags/design-systems"');
+    const cardEnd = html.indexOf("</a>", html.indexOf('href="/field-notes/design-tokens"'));
+    expect(cardTag).toBeGreaterThan(cardEnd);
   });
 
   it("renders nothing for a post with no tags", () => {
@@ -587,7 +588,14 @@ describe("card tag chips (AC-5)", () => {
   });
 
   it("keeps chips out of the card when a post has one tag", () => {
-    renderListing([makePost(9, { tags: ["Design Systems"] })]);
+    // The tagged post is the oldest so it renders as a grid card (the 3 newest
+    // posts go to the featured rail, which carries no tag chips).
+    renderListing([
+      makePost(6),
+      makePost(7),
+      makePost(8),
+      makePost(9, { tags: ["Design Systems"] }),
+    ]);
     const chips = screen.getAllByRole("link", { name: /^Tag: / });
     expect(chips).toHaveLength(1);
     expect(chips[0]).toHaveAttribute("href", "/tags/design-systems");
