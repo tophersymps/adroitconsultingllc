@@ -141,6 +141,25 @@ export function topicsWithPosts<T extends { categoryColor: string }>(
 }
 
 /**
+ * Link target for a category card or CTA.
+ *
+ * A category that has posts also has a prerendered topic route (it is in
+ * `generateStaticParams`), so it links there. A category with no posts has no
+ * topic page — `dynamicParams = false` makes that URL a 404 — so it falls back
+ * to the hub's legacy `?category=` filter, which the listing island still
+ * applies client-side. The choice is derived from the posts, so the first post
+ * in an empty category flips its card to the topic route with no code change.
+ */
+export function categoryHref(
+  key: string,
+  posts: readonly { categoryColor: string }[],
+): string {
+  const topic = topicByKey(key);
+  if (topic && topicPostCount(posts, topic.key) > 0) return topicPath(topic.slug);
+  return `${FIELD_NOTES_HUB_PATH}?category=${encodeURIComponent(key)}`;
+}
+
+/**
  * The publish date of the newest post in a topic — the sitemap lastmod for that
  * topic page. `undefined` when the topic has no posts (or none with a parsable
  * date), so the caller omits lastmod rather than inventing one.

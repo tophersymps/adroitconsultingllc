@@ -9,6 +9,7 @@
 import { describe, it, expect } from "vitest";
 import {
   ALL_POSTS_KEY,
+  categoryHref,
   FIELD_NOTES_HUB_PATH,
   FIELD_NOTES_TOPIC_BASE,
   FIELD_NOTES_TOPICS,
@@ -78,6 +79,21 @@ describe("field-notes topics registry", () => {
     const withPosts = topicsWithPosts(sample).map((t) => t.key);
     expect(withPosts).toEqual(["sf", "react"]);
     expect(withPosts).not.toContain("mkt");
+  });
+
+  it("links a populated category to its topic route, an empty one to the hub filter", () => {
+    // sf and react have posts in the sample -> their prerendered topic route.
+    expect(categoryHref("sf", sample)).toBe("/field-notes/topics/salesforce");
+    expect(categoryHref("react", sample)).toBe("/field-notes/topics/react-web-dev");
+    // mkt has no posts, so it has no topic page (dynamicParams = false -> 404);
+    // it keeps the hub's legacy filter, which the island still applies.
+    expect(categoryHref("mkt", sample)).toBe("/field-notes?category=mkt");
+    // A key outside the registry has no topic either -> hub fallback.
+    expect(categoryHref("nope", sample)).toBe("/field-notes?category=nope");
+    // The choice follows the data: the first mkt post flips the card.
+    expect(categoryHref("mkt", [...sample, { slug: "m", categoryColor: "mkt", date: "January 02, 2027" }])).toBe(
+      "/field-notes/topics/marketing",
+    );
   });
 
   it("derives lastmod from the newest parsable post date", () => {

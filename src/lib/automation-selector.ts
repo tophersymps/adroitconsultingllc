@@ -1,4 +1,9 @@
 import type { BlueprintSlug } from "@/lib/blueprints";
+import {
+  topicByKey,
+  topicPath,
+  type FieldNotesCategoryKey,
+} from "@/lib/field-notes-topics";
 
 export type Modality = "structured" | "unstructured" | "conversational";
 export type CommitSemantics = "all-or-nothing" | "partial-success-and-retry";
@@ -226,12 +231,24 @@ interface PatternTemplate {
   watchOuts: readonly string[];
 }
 
+/**
+ * Field Notes landing page for a selector outcome. Both selector categories
+ * (Salesforce and AI) are populated, so each has a prerendered topic route at
+ * /field-notes/topics/<slug> and links there instead of the legacy
+ * /field-notes?category=<key> filter. The registry owns the key -> slug map.
+ */
+function topicRouteFor(key: FieldNotesCategoryKey): string {
+  const topic = topicByKey(key);
+  if (!topic) throw new Error(`Unknown Field Notes category key: ${key}`);
+  return topicPath(topic.slug);
+}
+
 const PLATFORM_SERVICE = {
   blueprintSlug: "salesforce-agentforce-readiness" as BlueprintSlug,
   blueprintTitle: "Salesforce & Agentforce Readiness Checklist",
   serviceName: "Salesforce Platform Strategy" as const,
   serviceHref: "/platform-strategy" as const,
-  fieldNotesHref: "/field-notes?category=sf",
+  fieldNotesHref: topicRouteFor("sf"),
   fieldNotesLabel: "Explore Salesforce Field Notes",
 };
 
@@ -318,7 +335,7 @@ const PATTERN_TEMPLATES: Record<AutomationPatternId, PatternTemplate> = {
     blueprintTitle: "Workflow Automation & AI Guardrail Blueprint",
     serviceName: "Operational Intelligence",
     serviceHref: "/operational-intelligence",
-    fieldNotesHref: "/field-notes?category=ai",
+    fieldNotesHref: topicRouteFor("ai"),
     fieldNotesLabel: "Explore AI Systems Field Notes",
     watchOuts: [
       "Never let a model retry a state-changing call without an idempotency key on the target record.",

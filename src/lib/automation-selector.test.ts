@@ -13,6 +13,12 @@ import {
   type AutomationRecommendation,
   type AutomationSelectorAnswers,
 } from "./automation-selector";
+import { posts } from "@/data/posts";
+import {
+  topicByKey,
+  topicPath,
+  topicPostCount,
+} from "@/lib/field-notes-topics";
 
 function enumerateAll5832(): AutomationSelectorAnswers[] {
   const out: AutomationSelectorAnswers[] = [];
@@ -971,6 +977,32 @@ describe("automation-selector v2 architecture invariants", () => {
     expect(partialRows).toBe(2916);
     expect(approvalLicenceRows).toBe(3888);
     expect(invokedRows).toBe(1152);
+  });
+
+  it("links each outcome to its Field Notes topic route, never the legacy ?category= filter", () => {
+    // Every recommendation resolves to one of the two selector categories.
+    const hrefs = new Set<string>();
+    for (const answers of enumerateAll5832()) {
+      hrefs.add(evaluateAutomationArchitecture(answers).fieldNotesHref);
+    }
+    expect(hrefs.size).toBe(2);
+
+    const expected = new Map<string, string>([
+      ["sf", "/field-notes/topics/salesforce"],
+      ["ai", "/field-notes/topics/ai-consulting"],
+    ]);
+    for (const [key, path] of expected) {
+      // The registry owns the slug, and the topic has posts, so the
+      // prerendered route exists (an empty category would 404).
+      expect(topicPath(topicByKey(key)!.slug)).toBe(path);
+      expect(topicPostCount(posts, key)).toBeGreaterThan(0);
+      expect(hrefs.has(path)).toBe(true);
+    }
+    for (const href of hrefs) {
+      expect(href).not.toContain("?");
+      expect(href).not.toContain("category=");
+      expect(href.startsWith(`/field-notes/topics/`)).toBe(true);
+    }
   });
 
   it("URL codec uses v=2, rejects unversioned legacy params, and never fabricates missing fields", () => {
