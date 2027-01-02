@@ -34,6 +34,7 @@ export default function FeaturedPost({ post }: FeaturedPostProps) {
               className="h-full min-h-[160px] md:min-h-[240px]"
               watermark
               priority
+              decorative
             />
           </div>
           {/* Category chip on image */}

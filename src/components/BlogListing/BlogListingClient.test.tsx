@@ -9,7 +9,7 @@
  * (progress/auth) are mocked so the test exercises pure listing logic.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { BlogPost } from "@/data/types";
 import BlogListingClient from "./BlogListingClient";
@@ -282,7 +282,11 @@ describe("BlogListingClient — URL-driven filters (t_dc2f7d85)", () => {
     const user = userEvent.setup();
     renderListing();
 
-    const savedBtn = screen.getByRole("button", { name: /Saved/ });
+    // Scope to the read-filter group: a saved card's own bookmark button is
+    // also named "Saved for review: <title>" now that hub cards carry one.
+    const savedBtn = within(
+      screen.getByRole("group", { name: "Filter by read status" }),
+    ).getByRole("button", { name: /^Saved/ });
     await user.click(savedBtn);
 
     expect(replaceMock).toHaveBeenLastCalledWith("/field-notes?read=saved", {

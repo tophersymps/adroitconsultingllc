@@ -25,6 +25,7 @@ export default function PostCard({ post, read = false }: PostCardProps) {
             post={post}
             className="h-[100px] md:h-[140px]"
             watermark={false}
+            decorative
           />
         </div>
         <span className="absolute bottom-2.5 left-3 bg-white/20 backdrop-blur-sm px-2 py-0.5 rounded text-[0.65rem] font-semibold text-white z-10">
