@@ -115,7 +115,7 @@ const FAQS = [
   {
     question: "Do we need a full-time Salesforce admin before working with you?",
     answer:
-      "No. Many engagements start without dedicated internal staff—we stabilize the org, establish release and permission conventions, and train your operations lead or future admin on how to run it safely.",
+      "No. Many engagements start without dedicated internal staff. We stabilize the org, establish release and permission conventions, and train your operations lead or future admin on how to run it safely.",
   },
   {
     question: "Can you work alongside our existing internal IT or RevOps team?",
@@ -125,10 +125,10 @@ const FAQS = [
   {
     question: "Are we too early for Agentforce if our org still has legacy automation?",
     answer:
-      "Often yes—and telling you where to clean up first saves wasted licensing and failed pilots. Our readiness diagnostic maps exact prerequisites across data model, permissions, and Flow/Apex boundaries before enabling agents.",
+      "Often yes, and telling you where to clean up first saves wasted licensing and failed pilots. Our readiness diagnostic maps exact prerequisites across data model, permissions, and Flow/Apex boundaries before enabling agents.",
   },
   {
-    question: "How are engagements structured—fixed scope or retainer?",
+    question: "How are engagements structured: fixed scope or retainer?",
     answer:
       "We start with a fixed-scope 2-week diagnostic so deliverables, timeline, and budget are explicit upfront. Ongoing implementation runs in bounded 4-to-12-week delivery sprints.",
   },
@@ -186,7 +186,7 @@ export default function PlatformStrategy() {
           <StarterEngagementCard
             title="2-Week Salesforce Org & Agentforce Readiness Audit"
             duration="2 Weeks · Fixed Scope"
-            summary="A bounded diagnostic of your production org, automation surface, permission boundaries, and AI prerequisites—built for leadership teams planning their next 90 days."
+            summary="A bounded diagnostic of your production org, automation surface, permission boundaries, and AI prerequisites, built for leadership teams planning their next 90 days."
             examines={[
               "Core object model, data hygiene, and integration touchpoints across Sales and Service Clouds",
               "Flow, Apex, and trigger execution order alongside technical debt hotspots",

@@ -67,7 +67,7 @@ const PILLARS = [
   {
     title: "Operational Intelligence",
     description:
-      "Replace manual effort with intelligent automation, AI-augmented workflows, and real-time visibility.",
+      "Replace manual effort with workflow automation and AI-augmented processes your team can monitor in real time.",
     href: "/operational-intelligence",
     icon: <IntelligenceIcon />,
   },
@@ -94,7 +94,7 @@ const WHY_ITEMS = [
   {
     title: "AI-Ready Delivery",
     description:
-      "We build platforms and processes for AI readiness, so you can adopt Agentforce, intelligent automation, and predictive capabilities on your timeline.",
+      "We build platforms and processes for AI readiness, so you can adopt Agentforce and automation when your data and processes are ready for it.",
     icon: (
       <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 00-2.455 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z" />
@@ -118,7 +118,7 @@ const HOW_WE_WORK = [
     step: "01 · 45 Minutes",
     title: "Discovery Call",
     description:
-      "We map your current systems, operational bottlenecks, and priorities together so you leave with clear next steps—not a generic sales deck.",
+      "We map your current systems, operational bottlenecks, and priorities together so you leave with clear next steps, not a generic sales deck.",
   },
   {
     step: "02 · 2 Weeks",
@@ -145,7 +145,7 @@ export default function Home() {
     <MarketingPage>
       <HeroSection
         title="Modernize Operations with Salesforce and AI"
-        subtitle="Adroit Consulting modernizes operations through Salesforce strategy, intelligent automation, and AI-enhanced digital experiences that connect your systems to how your teams actually work."
+        subtitle="We modernize operations with Salesforce, workflow automation, and digital experiences wired into the systems your teams already run."
         primaryCta={{
           label: "Request a Strategy Consultation",
           href: "/contact",
@@ -232,7 +232,7 @@ export default function Home() {
         <ScrollReveal>
           <ProofOfCraftSection
             heading="Field Notes & Architecture Playbooks"
-            subtitle="Technical notes and structured curricula from our practice—covering Salesforce architecture, integrations, and production AI."
+            subtitle="Technical notes and structured curricula from our practice, covering Salesforce architecture, integrations, and production AI."
             posts={proofPosts}
             atlasPaths={atlasPaths}
             showHubLinks
