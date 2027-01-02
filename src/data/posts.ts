@@ -12,7 +12,7 @@ export const posts: BlogPost[] = [
     "author": "Adroit Consulting",
     "authorInitials": "AC",
     "readTime": "13 min read",
-    "featured": false,
+    "featured": true,
     "tags": [
       "AI Agents",
       "Salesforce",
@@ -4832,7 +4832,7 @@ export const posts: BlogPost[] = [
     "author": "Adroit Consulting",
     "authorInitials": "AC",
     "readTime": "8 min read",
-    "featured": true,
+    "featured": false,
     "tags": [
       "AI at Work",
       "Digital Transformation",

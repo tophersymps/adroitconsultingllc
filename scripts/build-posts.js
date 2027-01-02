@@ -95,7 +95,10 @@ for (const file of files) {
     author: fm.author || "Adroit Consulting",
     authorInitials: fm.authorInitials || "AC",
     readTime: fm.readTime || "5 min read",
-    featured: fm.featured || false,
+    // Derived below: the newest published post is the featured one. A frontmatter
+    // `featured: true` is no longer the selector (it never rotated, so the hero
+    // stayed on the same article for months).
+    featured: false,
     tags: fm.tags || [],
     bannerImage: fm.bannerImage || undefined,
     ogImage: fm.ogImage || undefined,
@@ -113,7 +116,20 @@ if (categoryErrors.length) {
   process.exit(1);
 }
 
-posts.sort((a, b) => new Date(b.date) - new Date(a.date));
+// Newest first. Ties break on slug so the order (and therefore the featured
+// post) is deterministic when two articles share a date.
+posts.sort((a, b) => {
+  const diff = new Date(b.date).getTime() - new Date(a.date).getTime();
+  if (!Number.isNaN(diff) && diff !== 0) return diff;
+  return a.slug.localeCompare(b.slug);
+});
+
+// Auto-featured: exactly one post carries featured=true, the newest published
+// one. `status: draft` files never reach this array, so a draft cannot take the
+// featured slot before it is published.
+posts.forEach((post, index) => {
+  post.featured = index === 0;
+});
 
 const content = `import { BlogPost } from "./types";
 

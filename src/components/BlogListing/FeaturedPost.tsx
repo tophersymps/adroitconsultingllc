@@ -26,12 +26,12 @@ export default function FeaturedPost({ post }: FeaturedPostProps) {
         style={{ boxShadow: `var(--shadow-glow-${glow})` }}
         className="group block rounded-xl overflow-hidden bg-navy border border-gray-200 dark:border-[var(--border-default)] grid grid-cols-1 md:grid-cols-2 hover:-translate-y-1 transition-all duration-300 no-underline"
       >
-        {/* Image side */}
-        <div className="relative overflow-hidden">
-          <div className="transition-transform duration-500 ease-out group-hover:scale-[1.04]">
+        {/* Image side: fills the grid cell edge to edge */}
+        <div className="relative overflow-hidden h-full">
+          <div className="h-full transition-transform duration-500 ease-out group-hover:scale-[1.04]">
             <BannerImage
               post={post}
-              className="min-h-[160px] md:min-h-[240px]"
+              className="h-full min-h-[160px] md:min-h-[240px]"
               watermark
               priority
             />
