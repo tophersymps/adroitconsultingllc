@@ -284,22 +284,25 @@ describe("hub search — composition and pagination (AC-2)", () => {
     }),
   );
 
-  it("composes with the category pill", async () => {
+  it("composes with a legacy ?category= deep link", async () => {
     const user = userEvent.setup();
+    // Category pills link to topic routes now (part 5); ?category= still
+    // filters client-side for old links, and the query composes with it.
+    window.history.replaceState({}, "", "/field-notes?category=sf");
     renderListing();
 
-    // "salesforce" hits the featured post (tag + ai label) and the sf post.
+    // "salesforce" hits the featured post (tag + ai label) and the sf post;
+    // the sf category filter leaves only the sf post. Wait on the URL write —
+    // the category filter alone already shows one card before the debounce.
     await user.type(searchInput(), "salesforce");
-    await waitFor(() => expect(cardTitles()).toHaveLength(2));
-
-    await user.click(screen.getByRole("button", { name: /^Salesforce/ }));
-    await waitFor(() => expect(cardTitles()).toHaveLength(1));
-    expect(cardTitles()[0]).toContain("Flow error handling");
-    // The pill choice and query share the URL.
-    expect(replaceMock).toHaveBeenLastCalledWith(
-      "/field-notes?category=sf&q=salesforce",
-      { scroll: false },
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenLastCalledWith(
+        "/field-notes?category=sf&q=salesforce",
+        { scroll: false },
+      ),
     );
+    expect(cardTitles()).toHaveLength(1);
+    expect(cardTitles()[0]).toContain("Flow error handling");
   });
 
   it("composes with the read filter (Saved)", async () => {
@@ -360,22 +363,35 @@ describe("hub search — composition and pagination (AC-2)", () => {
     expect(cardTitles()[0]).toContain("Queue post 1");
   });
 
-  it("resets to page 1 when a category changes while a query is active", async () => {
+  it("resets to page 1 when the query changes on a topic page while on page 2", async () => {
     const user = userEvent.setup();
-    renderListing(many);
+    // Topic pages pollute their own URL with ?q= instead of ?category=, so the
+    // composition lives here (UX pass part 5).
+    window.history.replaceState({}, "", "/field-notes/topics/salesforce");
+    render(
+      <BlogListingClient
+        posts={many}
+        topic={{
+          key: "sf",
+          slug: "salesforce",
+          label: "Salesforce",
+          description: "Flow and Apex notes.",
+        }}
+      />,
+    );
 
-    await user.type(searchInput(), "queue");
-    await waitFor(() => expect(cardTitles()).toHaveLength(8));
     await user.click(screen.getByRole("button", { name: "Next page" }));
     expect(screen.getByRole("button", { name: "Page 2" })).toHaveAttribute(
       "aria-current",
       "page",
     );
 
-    await user.click(screen.getByRole("button", { name: /^Salesforce/ }));
-    expect(screen.getByRole("button", { name: "Page 1" })).toHaveAttribute(
-      "aria-current",
-      "page",
+    await user.type(searchInput(), "queue");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Page 1" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      ),
     );
   });
 });
@@ -442,8 +458,8 @@ describe("hub search — URL sync and reload (AC-3)", () => {
     expect(cardTitles()).toHaveLength(1);
     expect(cardTitles()[0]).toContain("Flow error handling");
     expect(
-      screen.getByRole("button", { name: /^Salesforce/ }),
-    ).toHaveAttribute("aria-pressed", "true");
+      screen.getByRole("link", { name: /^Salesforce/ }),
+    ).toHaveAttribute("aria-current", "true");
   });
 });
 

@@ -30,6 +30,15 @@ import { learnSeries } from "@/data/learn";
 import { getGuestVisibleSeries } from "@/lib/learn-visibility";
 import { posts } from "@/data/posts";
 import { siteConfig } from "@/lib/seo";
+import {
+  FIELD_NOTES_TOPICS,
+  topicLastModified,
+  topicPath,
+  topicPostCount,
+  topicPosts,
+  topicsWithPosts,
+} from "@/lib/field-notes-topics";
+import { sortPosts } from "@/lib/sort";
 
 const VISIBLE = [
   "agentic-ai",
@@ -148,5 +157,43 @@ describe("sitemap — healthy path (guest-visible only)", () => {
     expect(flippedUrls).toContain(
       `${siteConfig.url}/tools/workflow-savings-estimator`,
     );
+  });
+});
+
+/**
+ * Field Notes topic landing pages (UX pass part 5, option 6a): sitemap.xml
+ * carries one entry per category that has posts — the same set the topic route
+ * prerenders — with lastmod taken from that category's newest post.
+ */
+describe("sitemap — Field Notes topic routes (part 5)", () => {
+  it("lists every non-empty topic route and omits the empty one", async () => {
+    const entries = await sitemap();
+    const urls = entries.map((e) => e.url);
+
+    const withPosts = topicsWithPosts(posts);
+    expect(withPosts.length).toBeGreaterThan(0);
+    for (const topic of withPosts) {
+      expect(urls).toContain(`${siteConfig.url}${topicPath(topic.slug)}`);
+    }
+
+    // The empty category is the reason this assertion exists: it has no page.
+    const empty = FIELD_NOTES_TOPICS.filter((t) => topicPostCount(posts, t.key) === 0);
+    expect(empty.map((t) => t.slug)).toContain("marketing");
+    for (const topic of empty) {
+      expect(urls).not.toContain(`${siteConfig.url}${topicPath(topic.slug)}`);
+    }
+  });
+
+  it("derives each topic lastmod from that category's newest post", async () => {
+    const entries = await sitemap();
+    for (const topic of topicsWithPosts(posts)) {
+      const entry = entries.find(
+        (e) => e.url === `${siteConfig.url}${topicPath(topic.slug)}`,
+      );
+      expect(entry, `${topic.slug} entry missing`).toBeDefined();
+      const newest = sortPosts(topicPosts(posts, topic.key), "newest")[0];
+      expect(topicLastModified(posts, topic.key)).toBe(newest.date);
+      expect(entry!.lastModified).toEqual(new Date(newest.date));
+    }
   });
 });

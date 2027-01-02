@@ -113,11 +113,12 @@ describe("category pills (AC-1)", () => {
       makePost(2, { category: "React & Web Dev", categoryColor: "react" }),
     ]);
 
-    expect(screen.queryByRole("button", { name: /UI\/UX/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Marketing/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /AI & Consulting/i })).toBeNull();
+    // Category pills are links to the topic routes (UX pass part 5).
+    expect(screen.queryByRole("link", { name: /UI\/UX/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Marketing/i })).toBeNull();
+    expect(screen.queryByRole("link", { name: /AI & Consulting/i })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: /Project Management/i }),
+      screen.queryByRole("link", { name: /Project Management/i }),
     ).toBeNull();
   });
 
@@ -131,10 +132,14 @@ describe("category pills (AC-1)", () => {
     expect(screen.getByRole("button", { name: /All Posts/i })).toHaveTextContent(
       "All Posts3",
     );
-    expect(screen.getByRole("button", { name: /Salesforce/i })).toHaveTextContent(
+    // Scope to the pill row: a card link's accessible name also carries the
+    // post's category label.
+    const pillRow = screen.getByRole("button", { name: /All Posts/i })
+      .parentElement as HTMLElement;
+    expect(within(pillRow).getByRole("link", { name: /Salesforce/ })).toHaveTextContent(
       "Salesforce2",
     );
-    expect(screen.getByRole("button", { name: /UI\/UX/i })).toHaveTextContent(
+    expect(within(pillRow).getByRole("link", { name: /UI\/UX/ })).toHaveTextContent(
       "UI/UX1",
     );
   });
