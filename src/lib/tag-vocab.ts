@@ -11,17 +11,17 @@
  * ~40 to keep the /tags cloud and per-tag pages meaningful (companion to B-15).
  */
 
+import { tagSlug } from "@/lib/tag-slug";
+
 export interface TagDefinition {
   tag: string;
   slug: string;
   definition: string;
 }
 
-/** Slugify a tag the same way src/lib/tags.ts does. */
+/** Slugify a tag with the app-wide rule (src/lib/tag-slug.ts). */
 function slugOf(tag: string): string {
-  // Strip all non-word chars (spaces, slashes, ampersands, etc.) so single
-  // and multi-word tags always produce a single URL segment (B-22: UI/UX→ui-ux).
-  return tag.toLowerCase().replace(/[^\w]+/g, "-");
+  return tagSlug(tag);
 }
 
 const RAW_DEFINITIONS: Array<[string, string]> = [

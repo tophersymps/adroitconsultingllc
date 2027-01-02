@@ -4,6 +4,7 @@
 
 import { posts } from "@/data/posts";
 import { BlogPost } from "@/data/types";
+import { tagSlug } from "@/lib/tag-slug";
 
 export interface TagInfo {
   tag: string;
@@ -30,9 +31,9 @@ export function getAllTags(): TagInfo[] {
   return Array.from(map.entries())
     .map(([tag, taggedPosts]) => ({
       tag,
-      // Strip all non-word chars (spaces, slashes, etc.) so every tag maps to
-      // a single URL segment — matches src/lib/tag-vocab.ts slugOf (B-22: UI/UX→ui-ux).
-      slug: tag.toLowerCase().replace(/[^\w]+/g, "-"),
+      // One slug rule for the whole app (see src/lib/tag-slug.ts) so the hub's
+      // tag chips link to the same /tags/<slug> the index builds.
+      slug: tagSlug(tag),
       count: taggedPosts.length,
       posts: taggedPosts,
     }))
