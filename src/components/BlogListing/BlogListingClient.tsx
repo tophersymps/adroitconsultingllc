@@ -26,10 +26,19 @@
  * the exact CWV regression B-08 fixed.
  *
  * This component owns the interactive state (category pills, read filter, sort
- * toggle, pagination) and writes `?category=` / `?read=` / `?sort=` back to the
- * URL via `router.replace` so filter choices stay shareable and survive refresh.
+ * toggle, in-page search, pagination) and writes `?category=` / `?read=` /
+ * `?sort=` / `?q=` back to the URL via `router.replace` so filter choices stay
+ * shareable and survive refresh. The search box is in-page and posts only: it
+ * filters the listing below, never the tools/blueprints/lessons in the header
+ * SearchOverlay.
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   getBookmarksSnapshot,
   getServerBookmarksSnapshot,
@@ -41,7 +50,9 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { BlogPost } from "@/data/types";
 import FeaturedPost from "@/components/BlogListing/FeaturedPost";
+import HubSearch from "@/components/BlogListing/HubSearch";
 import PostCardWithRead from "@/components/BlogListing/PostCardWithRead";
+import PostTagChips from "@/components/BlogListing/PostTagChips";
 import ReadFilter, { type ReadFilterValue } from "@/components/BlogListing/ReadFilter";
 import SortToggle from "@/components/BlogListing/SortToggle";
 import { sortPosts, type SortOrder } from "@/lib/sort";
@@ -63,6 +74,38 @@ const categories = [
 
 /** The server-threaded page `searchParams` shape (values may be repeated). */
 type SearchParams = { [key: string]: string | string[] | undefined };
+
+/** Minimum characters before the hub search narrows the listing. */
+export const HUB_SEARCH_MIN_CHARS = 2;
+/** Quiet period after the last keystroke before the query filters and hits ?q=. */
+export const HUB_SEARCH_DEBOUNCE_MS = 150;
+
+/** Trim, collapse whitespace and lowercase a query so tokens compare cleanly. */
+export function normalizeQuery(raw: string): string {
+  return raw.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Does a post match the hub query? Every whitespace-separated token must hit
+ * somewhere in the title, excerpt, tags or category label, so "agentforce
+ * flow" narrows to posts that mention both.
+ */
+export function postMatchesQuery(post: BlogPost, query: string): boolean {
+  const tokens = normalizeQuery(query).split(" ").filter(Boolean);
+  if (tokens.length === 0) return true;
+  const label =
+    categories.find((c) => c.key === post.categoryColor)?.label ?? post.category;
+  const haystack = [
+    post.title,
+    post.excerpt,
+    post.category,
+    label,
+    ...(post.tags ?? []),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return tokens.every((token) => haystack.includes(token));
+}
 
 /** Read a single value for a key (first value when repeated). */
 function getParam(searchParams: SearchParams, key: string): string | null {
@@ -243,6 +286,7 @@ function BlogListingContent({
       : "all";
   const urlSort: SortOrder =
     getParam(params, "sort") === "oldest" ? "oldest" : "newest";
+  const urlQuery = (getParam(params, "q") ?? "").trim();
 
   /**
    * Interaction state: the fields a click has touched. Absent means "follow the
@@ -258,13 +302,31 @@ function BlogListingContent({
   const activeCategory = clicked.category ?? urlCategory;
   const readFilter = clicked.read ?? urlRead;
   const sortOrder = clicked.sort ?? urlSort;
+
+  /**
+   * Typed search. `null` means "follow the URL", the same convention as
+   * `clicked`: the field echoes ?q= until the reader types. Once they do,
+   * `value` is what the input shows and `settled` is the debounced value that
+   * filters the list, resets the page and is written back to ?q=.
+   */
+  const [typed, setTyped] = useState<{
+    value: string;
+    settled: string;
+  } | null>(null);
+  const queryInput = typed ? typed.value : urlQuery;
+  const settledQuery = (typed ? typed.settled : urlQuery).trim();
+  const searchActive = settledQuery.length >= HUB_SEARCH_MIN_CHARS;
+
   const [currentPage, setCurrentPage] = useState(1);
   // B-08: bump 4/page -> 8/page.
   const postsPerPage = 8;
 
   const filtered = posts.filter((post) => {
-    if (activeCategory === "all") return true;
-    return post.categoryColor === activeCategory;
+    if (activeCategory !== "all" && post.categoryColor !== activeCategory) {
+      return false;
+    }
+    if (searchActive && !postMatchesQuery(post, settledQuery)) return false;
+    return true;
   });
 
   // Published-post count per category pill. A category with zero posts has no
@@ -303,7 +365,15 @@ function BlogListingContent({
   // Defensive sort — never trust generated array order in a view.
   const sorted = sortPosts(readFiltered, sortOrder);
   const featured = sorted.find((p) => p.featured);
+  // An active query hides the featured hero (the grid is the answer), and the
+  // featured post joins the grid so search can still find it.
+  const showHero =
+    !!featured &&
+    activeCategory === "all" &&
+    readFilter === "all" &&
+    !searchActive;
   const nonFeatured = sorted.filter((p) => !p.featured);
+  const gridPosts = searchActive ? sorted : nonFeatured;
 
   /*
    * "Continue reading" — only on the unfiltered All Posts / All status view,
@@ -313,6 +383,7 @@ function BlogListingContent({
    * most likely wants next.
    */
   const newestUnread = useMemo(() => {
+    if (searchActive) return null;
     if (activeCategory !== "all" || readFilter !== "all") return null;
     if (posts.length === 0) return null;
     const byNewest = sortPosts(posts, "newest");
@@ -320,29 +391,38 @@ function BlogListingContent({
     if (unread.length === 0) return null;
     if (unread.length === posts.length) return null;
     return unread[0];
-  }, [activeCategory, readFilter, posts, merge.read]);
+  }, [searchActive, activeCategory, readFilter, posts, merge.read]);
 
   const totalPages = Math.max(
     1,
-    Math.ceil(nonFeatured.length / postsPerPage),
+    Math.ceil(gridPosts.length / postsPerPage),
   );
   const startIdx = (currentPage - 1) * postsPerPage;
-  const paginatedPosts = nonFeatured.slice(startIdx, startIdx + postsPerPage);
+  const paginatedPosts = gridPosts.slice(startIdx, startIdx + postsPerPage);
 
-  /** The query string the currently-visible view corresponds to. */
-  function visibleParams(): SearchParams {
+  /**
+   * The query string the currently-visible view corresponds to. Every filter,
+   * including a non-empty query, accumulates so the URL stays shareable.
+   */
+  const visibleParams = useCallback((): SearchParams => {
     let p: SearchParams = {};
     if (activeCategory !== "all") p = withParam(p, "category", activeCategory);
     if (readFilter !== "all") p = withParam(p, "read", readFilter);
     if (sortOrder !== "newest") p = withParam(p, "sort", sortOrder);
+    if (settledQuery) p = withParam(p, "q", settledQuery);
     return p;
-  }
+  }, [activeCategory, readFilter, sortOrder, settledQuery]);
 
   /** Rewrite the URL the filters produce, so the view stays shareable. */
-  function commitParams(next: SearchParams) {
-    const qs = toSearchParams(next).toString();
-    router.replace(qs ? `/field-notes?${qs}` : "/field-notes", { scroll: false });
-  }
+  const commitParams = useCallback(
+    (next: SearchParams) => {
+      const qs = toSearchParams(next).toString();
+      router.replace(qs ? `/field-notes?${qs}` : "/field-notes", {
+        scroll: false,
+      });
+    },
+    [router],
+  );
 
   function handleCategoryClick(key: string) {
     setClicked((prev) => ({ ...prev, category: key }));
@@ -360,6 +440,41 @@ function BlogListingContent({
     setClicked((prev) => ({ ...prev, sort: order }));
     commitParams(withParam(visibleParams(), "sort", order === "newest" ? null : order));
   }
+
+  /** Keystroke: the input echoes immediately, the filter waits for the debounce. */
+  function handleQueryChange(value: string) {
+    setTyped((prev) => ({
+      value,
+      settled: prev ? prev.settled : urlQuery,
+    }));
+  }
+
+  function handleQueryClear() {
+    setTyped({ value: "", settled: "" });
+    setCurrentPage(1);
+    commitParams(withParam(visibleParams(), "q", null));
+  }
+
+  // Debounce: once the input has been quiet for HUB_SEARCH_DEBOUNCE_MS the
+  // query settles, filtering the grid and resetting to page 1.
+  useEffect(() => {
+    if (typed === null || typed.value === typed.settled) return;
+    const handle = setTimeout(() => {
+      setTyped((prev) =>
+        prev ? { value: prev.value, settled: prev.value } : prev,
+      );
+      setCurrentPage(1);
+    }, HUB_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(handle);
+  }, [typed]);
+
+  // Write the settled query to ?q= (the query string also feeds a reloaded or
+  // shared view). Only a settle the URL does not already carry is written.
+  useEffect(() => {
+    if (typed === null || typed.value !== typed.settled) return;
+    if (settledQuery === urlQuery) return;
+    commitParams(visibleParams());
+  }, [typed, settledQuery, urlQuery, visibleParams, commitParams]);
 
   const { user, isLoading: authLoading } = useAuth();
   const signInPromptDismissed = useSyncExternalStore(
@@ -416,8 +531,15 @@ function BlogListingContent({
             RSS Feed
           </a>
 
-          {/* Category Pills + Read Filter + Sort */}
+          {/* Hub search + Category Pills + Read Filter + Sort. The search box
+              leads the control row so typing never moves it; an active query
+              hides the featured hero instead of jumping the input. */}
           <div className="flex flex-wrap items-center gap-2 mt-7 pb-8 border-b border-gray-200">
+            <HubSearch
+              value={queryInput}
+              onChange={handleQueryChange}
+              onClear={handleQueryClear}
+            />
             <div className="flex flex-wrap gap-2">
               {categories.map((cat) => {
                 const count =
@@ -493,7 +615,7 @@ function BlogListingContent({
       </div>
 
       {/* Featured Post */}
-      {featured && activeCategory === "all" && readFilter === "all" && (
+      {showHero && featured && (
         <div className="mt-8" data-seasonal-mask="true">
           <FeaturedPost post={featured} />
         </div>
@@ -525,36 +647,57 @@ function BlogListingContent({
       >
         {paginatedPosts.length === 0 ? (
           <div className="mt-6 rounded-2xl border border-dashed border-gray-300 bg-white/60 px-6 py-12 text-center dark:border-[var(--border-default)] dark:bg-[var(--surface-card)]">
-            <p className="text-[14.5px] font-semibold text-gray-700">
-              {readFilter === "unread"
-                ? "No unread posts in this category."
-                : readFilter === "read"
-                  ? "No read posts in this category yet."
-                  : "No posts in this category yet."}
-            </p>
-            <p className="text-[12.5px] text-gray-500 mt-1.5">
-              {readFilter !== "all" ? (
-                <>
-                  Try the{" "}
+            {searchActive ? (
+              <>
+                <p className="text-[14.5px] font-semibold text-gray-700 dark:text-[var(--ink-body)]">
+                  No posts match &ldquo;{settledQuery}&rdquo;.
+                </p>
+                <p className="text-[12.5px] text-gray-500 mt-1.5">
+                  Try a different keyword or{" "}
                   <button
-                    onClick={() => handleReadFilterChange("all")}
-                    className="font-semibold text-navy underline underline-offset-2 decoration-red/40 hover:decoration-red cursor-pointer bg-none border-none"
+                    type="button"
+                    onClick={handleQueryClear}
+                    className="font-semibold text-navy underline underline-offset-2 decoration-red/40 hover:decoration-red cursor-pointer bg-none border-none dark:text-[var(--ink-primary)]"
                   >
-                    All
-                  </button>{" "}
-                  filter to see everything.
-                </>
-              ) : (
-                "Check back soon for new posts."
-              )}
-            </p>
+                    Clear search
+                  </button>
+                  .
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-[14.5px] font-semibold text-gray-700">
+                  {readFilter === "unread"
+                    ? "No unread posts in this category."
+                    : readFilter === "read"
+                      ? "No read posts in this category yet."
+                      : "No posts in this category yet."}
+                </p>
+                <p className="text-[12.5px] text-gray-500 mt-1.5">
+                  {readFilter !== "all" ? (
+                    <>
+                      Try the{" "}
+                      <button
+                        onClick={() => handleReadFilterChange("all")}
+                        className="font-semibold text-navy underline underline-offset-2 decoration-red/40 hover:decoration-red cursor-pointer bg-none border-none"
+                      >
+                        All
+                      </button>{" "}
+                      filter to see everything.
+                    </>
+                  ) : (
+                    "Check back soon for new posts."
+                  )}
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {paginatedPosts.map((post) => (
               <div key={post.slug} className="relative">
                 <PostCardWithRead post={post} />
-                <div className="mt-2 px-1 flex items-center gap-2">
+                <div className="mt-2 px-1 flex flex-wrap items-center gap-2">
                   <MarkAsRead slug={`blog/${post.slug}`} contentType="blog" showLabel={false} label={post.title} />
                   <BookmarkButton
                     id={`blog/${post.slug}`}
@@ -564,6 +707,10 @@ function BlogListingContent({
                     title={post.title}
                     href={`/field-notes/${post.slug}`}
                   />
+                  {/* Tag chips sit outside the card link — a card is a Link
+                      wrapping the whole tile, so a chip anchor inside it
+                      would be an anchor inside an anchor. */}
+                  <PostTagChips tags={post.tags ?? []} />
                 </div>
               </div>
             ))}
