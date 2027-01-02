@@ -17,6 +17,16 @@ interface BannerImageProps {
    * /field-notes hub). Keep false for below-fold cards to stay lazy.
    */
   priority?: boolean;
+  /**
+   * Render the image with `alt=""` (decorative).
+   *
+   * Opt-in for listing cards, where the post title is the adjacent link text
+   * and the banner adds no information a screen reader would miss. The article
+   * hero and every other caller keep the descriptive
+   * `alt="Banner image for <title>"`, because there the banner is the only
+   * content of the media block. Defaults to false.
+   */
+  decorative?: boolean;
 }
 
 const gradientMap: Record<string, string> = {
@@ -38,6 +48,7 @@ export default function BannerImage({
   className = "",
   watermark = true,
   priority = false,
+  decorative = false,
 }: BannerImageProps) {
   const grad = gradientMap[post.categoryColor] || gradientMap.sf;
 
@@ -48,7 +59,7 @@ export default function BannerImage({
       {post.bannerImage ? (
         <Image
           src={post.bannerImage}
-          alt={`Banner image for ${post.title}`}
+          alt={decorative ? "" : `Banner image for ${post.title}`}
           fill
           sizes="(max-width: 768px) 100vw, 560px"
           className="object-cover"

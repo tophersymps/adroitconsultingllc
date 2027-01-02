@@ -47,6 +47,7 @@ import SortToggle from "@/components/BlogListing/SortToggle";
 import { sortPosts, type SortOrder } from "@/lib/sort";
 import MarkAsRead from "@/components/Progress/MarkAsRead";
 import BlogReadProgress from "@/components/Progress/BlogReadProgress";
+import BookmarkButton from "@/components/Bookmarks/BookmarkButton";
 import { useProgressSummary } from "@/lib/hooks/useProgressSummary";
 import { useAuth } from "@/lib/hooks/useAuth";
 
@@ -130,6 +131,81 @@ function withParam(
   return fromSearchParams(next);
 }
 
+/** One entry in the pagination row: a page number or a gap marker. */
+export type PaginationItem = number | "ellipsis";
+
+/**
+ * Windowed page list: first, last, current and its immediate neighbours, with
+ * an ellipsis wherever the gap is wider than one page.
+ *
+ * A 223-post hub at 8/page is 28 pages; rendering every page number produced a
+ * block of 28 buttons. This never yields more than 5 numbers (1, current-1,
+ * current, current+1, last), so prev + numbers + next + two gap markers stays
+ * a single row on a 375px viewport.
+ */
+export function buildPaginationRange(
+  currentPage: number,
+  totalPages: number,
+): PaginationItem[] {
+  if (totalPages <= 0) return [];
+  const pages = new Set<number>([1, totalPages]);
+  for (const page of [currentPage - 1, currentPage, currentPage + 1]) {
+    if (page >= 1 && page <= totalPages) pages.add(page);
+  }
+  const sorted = [...pages].sort((a, b) => a - b);
+  const items: PaginationItem[] = [];
+  let previous: number | undefined;
+  for (const page of sorted) {
+    if (previous !== undefined && page - previous > 1) items.push("ellipsis");
+    items.push(page);
+    previous = page;
+  }
+  return items;
+}
+
+/**
+ * The sign-in prompt is dismissible, and the dismissal survives reloads.
+ * Stored as a flag in localStorage; read through `useSyncExternalStore` so the
+ * server snapshot (not dismissed) matches the hydration render and the stored
+ * value is adopted right after — the same pattern as the URL read above.
+ */
+const SIGNIN_PROMPT_KEY = "adroit:field-notes:signin-prompt-dismissed";
+const SIGNIN_PROMPT_EVENT = "adroit:field-notes:signin-prompt-changed";
+
+function subscribeSignInPrompt(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === SIGNIN_PROMPT_KEY) callback();
+  };
+  window.addEventListener(SIGNIN_PROMPT_EVENT, callback);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(SIGNIN_PROMPT_EVENT, callback);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function getSignInPromptDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(SIGNIN_PROMPT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function getServerSignInPromptDismissed(): boolean {
+  return false;
+}
+
+function dismissSignInPrompt(): void {
+  try {
+    window.localStorage.setItem(SIGNIN_PROMPT_KEY, "1");
+  } catch {
+    // storage blocked: the prompt just comes back next load
+  }
+  window.dispatchEvent(new Event(SIGNIN_PROMPT_EVENT));
+}
+
 interface BlogListingClientProps {
   /** Full published post dataset, server-serialized into the RSC payload. */
   posts: BlogPost[];
@@ -191,6 +267,17 @@ function BlogListingContent({
     return post.categoryColor === activeCategory;
   });
 
+  // Published-post count per category pill. A category with zero posts has no
+  // pill: a 0-count pill looks like a filter that does something and only
+  // produces the empty state when clicked.
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const post of posts) {
+      counts.set(post.categoryColor, (counts.get(post.categoryColor) ?? 0) + 1);
+    }
+    return counts;
+  }, [posts]);
+
   // Canonical read keys for the visible category set (cheap — ≤13 posts)
   const readKeys = filtered.map((post) => `blog/${post.slug}`);
 
@@ -217,6 +304,23 @@ function BlogListingContent({
   const sorted = sortPosts(readFiltered, sortOrder);
   const featured = sorted.find((p) => p.featured);
   const nonFeatured = sorted.filter((p) => !p.featured);
+
+  /*
+   * "Continue reading" — only on the unfiltered All Posts / All status view,
+   * and only when the reader is part-way through (at least one read, at least
+   * one unread). It points at the NEWEST unread post by date, regardless of
+   * the sort toggle: the newest unread article is what a returning reader
+   * most likely wants next.
+   */
+  const newestUnread = useMemo(() => {
+    if (activeCategory !== "all" || readFilter !== "all") return null;
+    if (posts.length === 0) return null;
+    const byNewest = sortPosts(posts, "newest");
+    const unread = byNewest.filter((p) => !merge.read.has(`blog/${p.slug}`));
+    if (unread.length === 0) return null;
+    if (unread.length === posts.length) return null;
+    return unread[0];
+  }, [activeCategory, readFilter, posts, merge.read]);
 
   const totalPages = Math.max(
     1,
@@ -258,6 +362,12 @@ function BlogListingContent({
   }
 
   const { user, isLoading: authLoading } = useAuth();
+  const signInPromptDismissed = useSyncExternalStore(
+    subscribeSignInPrompt,
+    getSignInPromptDismissed,
+    getServerSignInPromptDismissed,
+  );
+  const showSignInPrompt = !authLoading && !user && !signInPromptDismissed;
 
   useEffect(() => {
     if (user || readFilter === "saved") {
@@ -313,8 +423,8 @@ function BlogListingContent({
                 const count =
                   cat.key === "all"
                     ? posts.length
-                    : posts.filter((p) => p.categoryColor === cat.key)
-                        .length;
+                    : (categoryCounts.get(cat.key) ?? 0);
+                if (count === 0) return null;
                 const active = activeCategory === cat.key;
                 return (
                   <button
@@ -351,6 +461,33 @@ function BlogListingContent({
               />
               <SortToggle sort={sortOrder} onChange={handleSortChange} />
             </div>
+            {/* Sign-in prompt — compact, one line, inside the filter row so it
+                does not push the grid down like the old standalone band. Guests
+                only (useAuth gates it); dismissible, and the dismissal sticks
+                across reloads. */}
+            {showSignInPrompt && (
+              <div className="w-full flex items-center justify-between gap-3">
+                <p className="text-[11px] font-semibold text-gray-500 dark:text-[var(--ink-muted)]">
+                  <span className="hidden sm:inline">
+                    Progress is saved on this device.{" "}
+                  </span>
+                  <Link
+                    href="/login?next=/field-notes"
+                    className="text-navy dark:text-[var(--ink-primary)] underline underline-offset-2 decoration-red/40 hover:decoration-red transition-colors duration-150"
+                  >
+                    Sign in to sync
+                  </Link>
+                </p>
+                <button
+                  type="button"
+                  onClick={dismissSignInPrompt}
+                  aria-label="Dismiss sign-in prompt"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-full text-gray-500 hover:bg-gray-100 hover:text-navy cursor-pointer dark:text-[var(--ink-muted)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:text-[var(--ink-primary)]"
+                >
+                  <span aria-hidden="true">&times;</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -362,26 +499,24 @@ function BlogListingContent({
         </div>
       )}
 
-      {/* Reading progress — real merged read count across the listing */}
-      <BlogReadProgress postSlugs={filtered.map((p) => p.slug)} />
-
-      {/* Sign-in prompt — per-user cross-device sync (design brief §4.3) */}
-      {!authLoading && !user && (
-        <div className="max-w-[1120px] mx-auto px-6 mb-6">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-3">
-            <p className="text-[12.5px] text-gray-500 leading-relaxed">
-              Progress is saved on this device.{" "}
-              <span className="hidden sm:inline">Sign in to sync across devices.</span>
-            </p>
-            <Link
-              href="/login?next=/field-notes"
-              className="flex-shrink-0 text-[12px] font-bold text-navy underline underline-offset-2 decoration-red/40 hover:decoration-red no-underline transition-colors duration-150"
-            >
-              Sign in
-            </Link>
-          </div>
+      {/* Reading progress — real merged read count across the listing, with a
+          "Continue reading" jump to the newest unread post once the reader is
+          part-way through on the unfiltered view. */}
+      <div className="max-w-[1120px] mx-auto flex items-center gap-3 sm:gap-4">
+        <div className="flex-1 min-w-0">
+          <BlogReadProgress postSlugs={filtered.map((p) => p.slug)} />
         </div>
-      )}
+        {newestUnread && (
+          <Link
+            href={`/field-notes/${newestUnread.slug}`}
+            className="mr-6 shrink-0 whitespace-nowrap inline-flex items-center gap-1 text-[11px] font-semibold text-navy dark:text-[var(--ink-primary)] underline underline-offset-2 decoration-red/40 hover:decoration-red transition-colors duration-150"
+          >
+            Continue reading
+            <span className="sr-only">: {newestUnread.title}</span>
+            <span aria-hidden="true">&rarr;</span>
+          </Link>
+        )}
+      </div>
 
       {/* Post Cards Grid */}
       <div
@@ -419,52 +554,79 @@ function BlogListingContent({
             {paginatedPosts.map((post) => (
               <div key={post.slug} className="relative">
                 <PostCardWithRead post={post} />
-                <div className="mt-2 px-1">
+                <div className="mt-2 px-1 flex items-center gap-2">
                   <MarkAsRead slug={`blog/${post.slug}`} contentType="blog" showLabel={false} label={post.title} />
+                  <BookmarkButton
+                    id={`blog/${post.slug}`}
+                    kind="post"
+                    compact
+                    label={post.title}
+                    title={post.title}
+                    href={`/field-notes/${post.slug}`}
+                  />
                 </div>
               </div>
             ))}
           </div>
         )}
 
-        {/* Pagination */}
+        {/* Pagination — windowed: first, last, current ±1 and an ellipsis per
+            gap. A 28-page hub no longer renders 28 buttons. Neighbour pages
+            collapse on mobile so the row stays one line at 375px (5 x 44px
+            buttons + 2 x 16px gaps = 288px inside a 327px grid). */}
         {totalPages > 1 && paginatedPosts.length > 0 && (
           <nav
             aria-label="Pagination"
-            className="flex flex-wrap items-center justify-center gap-1.5 mt-8"
+            className="flex items-center justify-center gap-1.5 mt-8"
           >
             <button
               onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
               disabled={currentPage === 1}
               aria-label="Previous page"
-              className="min-w-[44px] min-h-[44px] rounded-md border border-gray-200 bg-white flex items-center justify-center text-xs font-medium text-gray-600 cursor-pointer hover:bg-gray-50 hover:border-gray-300 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] dark:bg-[var(--surface-card)] dark:border-[var(--border-default)] dark:text-[var(--ink-body)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:border-[var(--border-strong)]"
+              className="inline-flex min-w-[44px] min-h-[44px] rounded-md border border-gray-200 bg-white items-center justify-center text-xs font-medium text-gray-600 cursor-pointer hover:bg-gray-50 hover:border-gray-300 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] dark:bg-[var(--surface-card)] dark:border-[var(--border-default)] dark:text-[var(--ink-body)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:border-[var(--border-strong)]"
             >
               &lsaquo;
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(
-              (page) => (
+            {buildPaginationRange(currentPage, totalPages).map((item, index) => {
+              if (item === "ellipsis") {
+                return (
+                  <span
+                    key={`ellipsis-${index}`}
+                    aria-hidden="true"
+                    className="inline-flex w-4 items-center justify-center text-xs text-gray-500 select-none"
+                  >
+                    &hellip;
+                  </span>
+                );
+              }
+              const page = item;
+              const isCurrent = page === currentPage;
+              const isNeighbour = !isCurrent && page !== 1 && page !== totalPages;
+              return (
                 <button
                   key={page}
                   onClick={() => setCurrentPage(page)}
-                  aria-current={page === currentPage ? "page" : undefined}
+                  aria-current={isCurrent ? "page" : undefined}
                   aria-label={`Page ${page}`}
-                  className={`min-w-[44px] min-h-[44px] rounded-md border flex items-center justify-center text-xs font-medium cursor-pointer transition-all duration-150 active:scale-[0.98] ${
-                    page === currentPage
+                  className={`min-w-[44px] min-h-[44px] rounded-md border ${
+                    isNeighbour ? "hidden sm:inline-flex" : "inline-flex"
+                  } items-center justify-center text-xs font-medium cursor-pointer transition-all duration-150 active:scale-[0.98] ${
+                    isCurrent
                       ? "bg-navy text-white border-navy dark:bg-[var(--surface-inverse)] dark:border-[var(--surface-inverse)]"
                       : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 hover:border-gray-300 dark:bg-[var(--surface-card)] dark:border-[var(--border-default)] dark:text-[var(--ink-body)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:border-[var(--border-strong)]"
                   }`}
                 >
                   {page}
                 </button>
-              ),
-            )}
+              );
+            })}
             <button
               onClick={() =>
                 setCurrentPage(Math.min(totalPages, currentPage + 1))
               }
               disabled={currentPage === totalPages}
               aria-label="Next page"
-              className="min-w-[44px] min-h-[44px] rounded-md border border-gray-200 bg-white flex items-center justify-center text-sm font-medium text-gray-600 cursor-pointer hover:bg-gray-50 hover:border-gray-300 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] dark:bg-[var(--surface-card)] dark:border-[var(--border-default)] dark:text-[var(--ink-body)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:border-[var(--border-strong)]"
+              className="inline-flex min-w-[44px] min-h-[44px] rounded-md border border-gray-200 bg-white items-center justify-center text-sm font-medium text-gray-600 cursor-pointer hover:bg-gray-50 hover:border-gray-300 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] dark:bg-[var(--surface-card)] dark:border-[var(--border-default)] dark:text-[var(--ink-body)] dark:hover:bg-[var(--surface-card-soft)] dark:hover:border-[var(--border-strong)]"
             >
               &rsaquo;
             </button>

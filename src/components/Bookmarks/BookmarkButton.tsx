@@ -14,12 +14,32 @@ interface BookmarkButtonProps {
   id: string;
   kind: BookmarkKind;
   compact?: boolean;
+  /**
+   * Name of the thing being saved (e.g. the post title), appended to the
+   * button's accessible name so a list of cards does not read as N identical
+   * "Save for review" buttons. Omit to keep the plain label.
+   */
+  label?: string;
+  /**
+   * Title stored with the bookmark. Defaults to the current document title —
+   * pass the post title from a listing card, where the document title is the
+   * hub's, not the post's.
+   */
+  title?: string;
+  /**
+   * Href stored with the bookmark. Defaults to the current pathname — pass
+   * the post URL from a listing card, where the pathname is the hub's.
+   */
+  href?: string;
 }
 
 export default function BookmarkButton({
   id,
   kind,
   compact = false,
+  label,
+  title,
+  href,
 }: BookmarkButtonProps) {
   const items = useSyncExternalStore(
     subscribeBookmarks,
@@ -33,20 +53,30 @@ export default function BookmarkButton({
   }, []);
 
   function handleToggle() {
-    const href =
-      typeof window !== "undefined" ? window.location.pathname : "/";
+    const resolvedHref =
+      href ??
+      (typeof window !== "undefined" ? window.location.pathname : "/");
     const rawTitle =
-      typeof document !== "undefined" ? document.title : id;
-    const title = rawTitle.split(" | ")[0]?.trim() || id;
-    toggleBookmark({ id, kind, href, title });
+      title ??
+      (typeof document !== "undefined" ? document.title : id);
+    const resolvedTitle = rawTitle.split(" | ")[0]?.trim() || id;
+    toggleBookmark({
+      id,
+      kind,
+      href: resolvedHref,
+      title: resolvedTitle,
+    });
   }
+
+  const baseLabel = saved ? "Saved for review" : "Save for review";
+  const accessibleName = label ? `${baseLabel}: ${label}` : baseLabel;
 
   return (
     <button
       type="button"
       onClick={handleToggle}
       aria-pressed={saved}
-      aria-label={saved ? "Saved for review" : "Save for review"}
+      aria-label={accessibleName}
       className={`inline-flex items-center gap-1.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer print:hidden ${
         compact ? "px-3 min-h-9" : "px-3.5 min-h-9"
       } ${
