@@ -16,6 +16,23 @@ export const siteConfig = {
   defaultOgImage: "/adroit-og-image-1200x630.png",
 } as const;
 
+/**
+ * RSS autodiscovery descriptor (UX pass part 4, option 10a).
+ *
+ * The visible "RSS Feed" link moved from the /field-notes hero to the site
+ * footer, so feed discovery now depends on the head: every page built through
+ * `buildMetadata` emits
+ *   <link rel="alternate" type="application/rss+xml" href="/feed.xml" title="Adroit Field Notes">
+ * (Next resolves the href against `metadataBase`, so the rendered attribute is
+ * the absolute https://adroit.io/feed.xml). Feed readers key off `type`, and
+ * the title is what they show in their subscription list.
+ */
+export const FEED_AUTODISCOVERY = {
+  type: "application/rss+xml",
+  url: "/feed.xml",
+  title: "Adroit Field Notes",
+} as const;
+
 export interface PageSEO {
   title: string;
   description: string;
@@ -35,7 +52,14 @@ export function buildMetadata(page: PageSEO) {
   return {
     title: page.title,
     description: page.description,
-    alternates: { canonical: url },
+    alternates: {
+      canonical: url,
+      types: {
+        [FEED_AUTODISCOVERY.type]: [
+          { url: FEED_AUTODISCOVERY.url, title: FEED_AUTODISCOVERY.title },
+        ],
+      },
+    },
     metadataBase: new URL(siteConfig.url),
     openGraph: {
       title: page.title,
