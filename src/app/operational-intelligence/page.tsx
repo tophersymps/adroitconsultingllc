@@ -117,7 +117,7 @@ const FAQS = [
   {
     question: "How do you decide what is worth automating first?",
     answer:
-      "We score each candidate workflow by volume, manual rework cost, failure blast radius, and integration readiness—shipping the highest-leverage bottlenecks before touching edge cases.",
+      "We score each candidate workflow by volume, manual rework cost, failure blast radius, and integration readiness, shipping the highest-leverage bottlenecks before touching edge cases.",
   },
   {
     question: "Where should AI sit inside an operational workflow vs. deterministic rules?",
@@ -179,7 +179,7 @@ export default function OperationalIntelligence() {
                     Workflow Savings &amp; Capacity Estimator
                   </div>
                   <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                    Estimate hours reclaimed and realistic savings potential—accounting for exceptions and human review.
+                    Estimate hours reclaimed and realistic savings potential, accounting for exceptions and human review.
                   </p>
                 </div>
                 <Link
@@ -209,7 +209,7 @@ export default function OperationalIntelligence() {
           <StarterEngagementCard
             title="2-Week Workflow Bottleneck & Automation Blueprint"
             duration="2 Weeks · Fixed Scope"
-            summary="An end-to-end mapping of your highest-friction operational workflow across CRM, service desk, and back-office tools—identifying exactly where deterministic automation and AI earn their keep."
+            summary="An end-to-end mapping of your highest-friction operational workflow across CRM, service desk, and back-office tools, identifying exactly where deterministic automation and AI earn their keep."
             examines={[
               "End-to-end handoffs, approval queues, and manual reconciliation steps across core teams",
               "Existing Flow triggers, API sync patterns, and failure recovery behavior",

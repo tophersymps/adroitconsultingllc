@@ -448,7 +448,7 @@ export default function Contact() {
                       Response within one business day
                     </div>
                     <p className="mt-0.5 text-sm leading-relaxed text-[var(--ink-muted)]">
-                      A principal architect reviews your note directly — no automated sales sequences.
+                      A principal architect reviews your note directly, with no automated sales sequences.
                     </p>
                   </div>
                 </li>

@@ -56,7 +56,7 @@ const TRIGGERS = [
   {
     title: "Accessibility and Security Treated as Afterthoughts",
     description:
-      "No automated testing guards your forms, navigation, or contrast before release—creating legal exposure and brittle user flows.",
+      "No automated testing guards your forms, navigation, or contrast before release, which creates legal exposure and brittle user flows.",
   },
 ];
 
@@ -120,7 +120,7 @@ const FAQS = [
   {
     question: "Can we modernize incrementally without a disruptive full rebuild?",
     answer:
-      "Yes. We frequently start by fixing conversion flows, CRM lead capture, Core Web Vitals, or high-traffic landing pages first—or shipping a new web surface alongside your existing stack.",
+      "Yes. We frequently start by fixing conversion flows, CRM lead capture, Core Web Vitals, or high-traffic landing pages first, or shipping a new web surface alongside your existing stack.",
   },
   {
     question: "What does your audited delivery chain check before launch?",
@@ -130,7 +130,7 @@ const FAQS = [
   {
     question: "Do you handle Salesforce lead routing and analytics instrumentation too?",
     answer:
-      "Yes. Form submissions, UTM attribution, server-side validation, anti-spam protection, and clean Salesforce CRM routing are built as one connected flow—not tossed across separate vendors.",
+      "Yes. Form submissions, UTM attribution, server-side validation, anti-spam protection, and clean Salesforce CRM routing are built as one connected flow, not tossed across separate vendors.",
   },
 ];
 
@@ -162,10 +162,9 @@ export default function DigitalExperience() {
             <p className="mt-6 text-lg leading-relaxed text-[var(--ink-muted)]">
               Your digital experience should work as both a brand asset and an
               operational system. Adroit designs and builds experiences that
-              stay fast under load and are maintainable, with the security and
-              governance your business requires. We build sites that adapt to
-              each visitor, personalize their path, and connect directly to your
-              operational systems.
+              stay fast under load, with the security and governance your
+              business requires, and content that adapts to each visitor while
+              leads land straight in Salesforce.
             </p>
           </div>
         </ScrollReveal>
@@ -186,7 +185,7 @@ export default function DigitalExperience() {
           <StarterEngagementCard
             title="2-Week Digital Experience & Lead-Flow Audit"
             duration="2 Weeks · Fixed Scope"
-            summary="A hands-on review of your conversion paths, Core Web Vitals, accessibility compliance, and CRM lead handoff—resulting in a prioritized ship plan instead of vague design opinions."
+            summary="A hands-on review of your conversion paths, Core Web Vitals, accessibility compliance, and CRM lead handoff, resulting in a prioritized ship plan instead of vague design opinions."
             examines={[
               "Information architecture, key buyer journeys, and CTA clarity across mobile and desktop",
               "Core Web Vitals, bundle composition, rendering strategy, and caching headers",
