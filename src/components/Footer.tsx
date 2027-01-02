@@ -58,6 +58,20 @@ export default function Footer() {
                   {link.label}
                 </FooterLink>
               ))}
+              {/* RSS Feed moved here from the /field-notes hero (UX pass part 4,
+                  option 10a). It leaves the site, so it opens in a new tab with
+                  noopener/noreferrer; the feed's autodiscovery <link> lives in
+                  the document head (buildMetadata in src/lib/seo.ts). */}
+              <li>
+                <a
+                  href="/feed.xml"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--ink-band-muted)] text-xs no-underline hover:text-[var(--ink-band)] transition-colors duration-150"
+                >
+                  RSS Feed
+                </a>
+              </li>
             </ul>
           </nav>
 
