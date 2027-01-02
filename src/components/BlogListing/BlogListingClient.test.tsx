@@ -82,17 +82,20 @@ const featuredPost: BlogPost = makePost(0, {
 
 const posts: BlogPost[] = [
   featuredPost,
-  ...Array.from({ length: 9 }, (_, i) => makePost(i + 1)),
+  // 14 numbered posts so the grid still holds more than one 8-card page after
+  // the featured rail removes the 3 newest posts (12 grid posts, 2 pages).
+  ...Array.from({ length: 14 }, (_, i) => makePost(i + 1)),
 ];
 
 function renderListing(searchParams: SearchParams = {}) {
   return render(<BlogListingClient posts={posts} searchParams={searchParams} />);
 }
 
-/** All rendered card links to a numbered post (excludes the featured hero). */
+/** All rendered GRID card links to a numbered post (excludes the featured rail). */
 function cardLinks() {
   return screen
     .getAllByRole("link")
+    .filter((l) => !l.closest("[data-field-notes-rail]"))
     .filter((l) =>
       /^\/field-notes\/post-\d+$/.test((l as HTMLAnchorElement).getAttribute("href") || ""),
     );

@@ -49,8 +49,16 @@ import {
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { BlogPost } from "@/data/types";
-import FeaturedPost from "@/components/BlogListing/FeaturedPost";
+import FeaturedRail from "@/components/BlogListing/FeaturedRail";
 import HubSearch from "@/components/BlogListing/HubSearch";
+import NewSinceLastVisit from "@/components/BlogListing/NewSinceLastVisit";
+import { groupPostsByMonth, computeNewSinceVisit } from "@/lib/field-notes-feed";
+import {
+  getLastVisitSnapshot,
+  getServerLastVisitSnapshot,
+  subscribeLastVisit,
+  writeLastVisit,
+} from "@/lib/field-notes-visit";
 import PostCardWithRead from "@/components/BlogListing/PostCardWithRead";
 import PostTagChips from "@/components/BlogListing/PostTagChips";
 import ReadFilter, { type ReadFilterValue } from "@/components/BlogListing/ReadFilter";
@@ -160,6 +168,30 @@ function getUrlSearch(): string {
 
 function getServerUrlSearch(): string {
   return "";
+}
+
+/**
+ * Does the LIVE browser URL describe the unfiltered hub?
+ *
+ * Used only by the last-visit write effect. On a hydrated /field-notes deep
+ * link (?category= or ?read= or ?q=) the first client render still carries the
+ * server snapshot of the URL (empty), so the component state briefly reads
+ * "unfiltered" before the URL is adopted; reading window.location here keeps a
+ * filtered deep link from being recorded as a full-hub visit.
+ */
+function isUnfilteredLocation(): boolean {
+  if (typeof window === "undefined") return false;
+  const live = new URLSearchParams(window.location.search);
+  const category = live.get("category");
+  const read = live.get("read");
+  const q = (live.get("q") ?? "").trim();
+  const categoryOk =
+    !category ||
+    category === "all" ||
+    !categories.some((c) => c.key === category);
+  const readOk =
+    !read || read === "all" || (read !== "unread" && read !== "read" && read !== "saved");
+  return categoryOk && readOk && q.length < HUB_SEARCH_MIN_CHARS;
 }
 
 /** Set (or delete, when `value` is null) one param, preserving all others. */
@@ -364,16 +396,51 @@ function BlogListingContent({
 
   // Defensive sort — never trust generated array order in a view.
   const sorted = sortPosts(readFiltered, sortOrder);
-  const featured = sorted.find((p) => p.featured);
-  // An active query hides the featured hero (the grid is the answer), and the
-  // featured post joins the grid so search can still find it.
-  const showHero =
-    !!featured &&
-    activeCategory === "all" &&
-    readFilter === "all" &&
-    !searchActive;
-  const nonFeatured = sorted.filter((p) => !p.featured);
-  const gridPosts = searchActive ? sorted : nonFeatured;
+
+  /*
+   * The unfiltered hub: no category pill, no read filter and no active query.
+   * The three-up featured rail, the "new since your last visit" strip and the
+   * visit timestamp only apply to this view — the same rule the old single
+   * featured hero followed.
+   */
+  const unfilteredHub =
+    activeCategory === "all" && readFilter === "all" && !searchActive;
+
+  // Three newest posts (newest first), independent of the sort toggle: the
+  // rail is always "the newest", even when the grid below is sorted oldest.
+  const railPosts = useMemo(
+    () =>
+      unfilteredHub ? sortPosts(readFiltered, "newest").slice(0, 3) : [],
+    [unfilteredHub, readFiltered],
+  );
+  const showRail = railPosts.length > 0;
+  const railSlugs = new Set(railPosts.map((post) => post.slug));
+  // When the rail is shown its three posts are removed from the grid; on any
+  // filtered or searched view the rail is gone and every match is a grid card.
+  const gridPosts = showRail
+    ? sorted.filter((post) => !railSlugs.has(post.slug))
+    : sorted;
+
+  /*
+   * "New since your last visit". `previousVisit` is the timestamp stored by
+   * the PREVIOUS visit (frozen for this page session so writing the current
+   * visit cannot empty the strip mid-session). The write happens in the effect
+   * below, after the new list has been computed from that previous value.
+   */
+  const previousVisit = useSyncExternalStore(
+    subscribeLastVisit,
+    getLastVisitSnapshot,
+    getServerLastVisitSnapshot,
+  );
+  const newSinceVisit = useMemo(
+    () =>
+      previousVisit === null
+        ? []
+        : computeNewSinceVisit(posts, previousVisit),
+    [posts, previousVisit],
+  );
+  const showNewSince =
+    unfilteredHub && previousVisit !== null && newSinceVisit.length > 0;
 
   /*
    * "Continue reading" — only on the unfiltered All Posts / All status view,
@@ -489,6 +556,21 @@ function BlogListingContent({
       void hydrateBookmarksFromServer();
     }
   }, [user, readFilter]);
+
+  /*
+   * Record this visit AFTER the new-since list above has been derived from the
+   * previous timestamp. Only an unfiltered hub counts as a visit (a deep-linked
+   * category, read filter or query is not the full hub), and the live URL is
+   * checked so the pre-adoption hydration render of a deep link cannot record
+   * one either.
+   */
+  useEffect(() => {
+    if (!unfilteredHub || !isUnfilteredLocation()) return;
+    writeLastVisit(Date.now());
+  }, [unfilteredHub, urlSearch]);
+
+  const monthGroups = groupPostsByMonth(paginatedPosts);
+  const showEmptyState = paginatedPosts.length === 0 && !showRail;
 
   return (
     <>
@@ -614,10 +696,11 @@ function BlogListingContent({
         </div>
       </div>
 
-      {/* Featured Post */}
-      {showHero && featured && (
+      {/* Three-up featured rail: the 3 newest posts (1 large + 2 compact).
+          Unfiltered view only, same rule as the old single featured hero. */}
+      {showRail && (
         <div className="mt-8" data-seasonal-mask="true">
-          <FeaturedPost post={featured} />
+          <FeaturedRail posts={railPosts} />
         </div>
       )}
 
@@ -645,7 +728,11 @@ function BlogListingContent({
         data-seasonal-mask="true"
         className="max-w-[1120px] mx-auto px-6 pb-24"
       >
-        {paginatedPosts.length === 0 ? (
+        {/* "New since your last visit" — client-only strip above the grid,
+            unfiltered view only. Derived from the previous visit timestamp. */}
+        {showNewSince && <NewSinceLastVisit posts={newSinceVisit} />}
+
+        {showEmptyState ? (
           <div className="mt-6 rounded-2xl border border-dashed border-gray-300 bg-white/60 px-6 py-12 text-center dark:border-[var(--border-default)] dark:bg-[var(--surface-card)]">
             {searchActive ? (
               <>
@@ -692,30 +779,56 @@ function BlogListingContent({
               </>
             )}
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {paginatedPosts.map((post) => (
-              <div key={post.slug} className="relative">
-                <PostCardWithRead post={post} />
-                <div className="mt-2 px-1 flex flex-wrap items-center gap-2">
-                  <MarkAsRead slug={`blog/${post.slug}`} contentType="blog" showLabel={false} label={post.title} />
-                  <BookmarkButton
-                    id={`blog/${post.slug}`}
-                    kind="post"
-                    compact
-                    label={post.title}
-                    title={post.title}
-                    href={`/field-notes/${post.slug}`}
+        ) : monthGroups.length > 0 ? (
+          /* Cards grouped under month/year dividers. Groups follow the current
+             sort order (newest or oldest); the month label is an h2 inside a
+             labelled section, above the h3 card titles, so the outline stays
+             h1 (page) -> h2 (month) -> h3 (card). */
+          <div className="mt-6 flex flex-col gap-8">
+            {monthGroups.map((group) => (
+              <section
+                key={group.key}
+                aria-labelledby={`field-notes-month-${group.key}`}
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <h2
+                    id={`field-notes-month-${group.key}`}
+                    data-field-notes-month={group.key}
+                    className="text-[13px] font-semibold text-navy dark:text-[var(--ink-primary)]"
+                  >
+                    {group.label}
+                  </h2>
+                  <span
+                    aria-hidden="true"
+                    className="h-px flex-1 bg-gray-200 dark:bg-[var(--border-default)]"
                   />
-                  {/* Tag chips sit outside the card link — a card is a Link
-                      wrapping the whole tile, so a chip anchor inside it
-                      would be an anchor inside an anchor. */}
-                  <PostTagChips tags={post.tags ?? []} />
                 </div>
-              </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {group.posts.map((post) => (
+                    <div key={post.slug} className="relative">
+                      <PostCardWithRead post={post} />
+                      <div className="mt-2 px-1 flex flex-wrap items-center gap-2">
+                        <MarkAsRead slug={`blog/${post.slug}`} contentType="blog" showLabel={false} label={post.title} />
+                        <BookmarkButton
+                          id={`blog/${post.slug}`}
+                          kind="post"
+                          compact
+                          label={post.title}
+                          title={post.title}
+                          href={`/field-notes/${post.slug}`}
+                        />
+                        {/* Tag chips sit outside the card link — a card is a Link
+                            wrapping the whole tile, so a chip anchor inside it
+                            would be an anchor inside an anchor. */}
+                        <PostTagChips tags={post.tags ?? []} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
             ))}
           </div>
-        )}
+        ) : null}
 
         {/* Pagination — windowed: first, last, current ±1 and an ellipsis per
             gap. A 28-page hub no longer renders 28 buttons. Neighbour pages
